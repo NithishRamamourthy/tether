@@ -1,0 +1,28 @@
+Loopback latency benchmark
+  GPU       Intel(R) Iris(R) Xe Graphics
+  Display   2880x1800 at 90 Hz
+  Stream    HEVC, limit 90 fps, target 47 Mbps
+  Present   immediate, fullscreen
+  Motion    drawn at 89.3 fps
+  Build     release
+  Measured  20.0 s after the warm-up
+
+  Latency in ms             frames      p50      p95      p99      max
+  composed -> captured        1758     0.50     1.98     5.36    20.80
+  captured -> encoded         1758     6.96     9.41    10.11    13.02
+  encoded -> decoded          1758     1.27     3.41     5.37    14.58
+  decoded -> presented        1758     3.55     5.41     5.80     6.68
+  captured -> presented       1758    12.50    15.39    17.18    25.51
+  composed -> presented       1758    13.21    16.39    19.58    29.97
+
+  Frames    1758 captured and encoded (0 keyframes), 1758 decoded, 1758 presented
+  Dropped   0 decoded but replaced by a newer frame, 0 not decoded
+  Held back 0 captures waited for a slow viewer, longest 0.00 ms
+  Resizes   0 in the whole run
+  Achieved  87.9 fps presented, 50.7 Mbps, 72120 bytes per frame
+
+  Target    PASS: captured -> presented p50 12.50 ms (limit 16), p95 15.39 ms (limit 25)
+
+  Loopback has no network, so a real connection adds to these numbers.
+  `presented` means that the GPU finished drawing the frame.
+  Light leaves the screen later still.
