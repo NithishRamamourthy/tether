@@ -1,0 +1,108 @@
+# Tasks: Tether V1
+
+Every task also requires: `cargo test --workspace`, clippy and fmt pass.
+Sizes: S = 1–2 files, M = 3–5 files.
+
+## Phase 1: Latency proof
+
+- [x] **T1. Workspace** (S, no dependencies)
+  - Accept: git repository, the crates Phase 1 needs (others are added when used), and FFmpeg fetched by `scripts/setup.ps1`
+  - Verify: `cargo build --release` succeeds from a clean clone
+- [ ] **T2. Screen capture** (M, needs T1)
+  - Accept: Desktop Duplication delivers D3D11 textures with timestamps; survives a resolution change; CPU never reads pixels
+  - Verify: a 60-second run reports frame count, drops and capture time
+- [ ] **T3. Hardware encode** (M, needs T2)
+  - Accept: HEVC through AMF on the PC and Quick Sync on the laptop; GPU colour conversion; one frame in gives one frame out; AV1 on the PC is measured
+  - Verify: output file plays correctly; encode time p50/p95 recorded on both machines
+- [ ] **T4. Decode and present** (M, needs T3)
+  - Accept: D3D11VA decode, straight to a flip-model swapchain; newest frame wins; tearing and V-sync modes both work
+  - Verify: live desktop mirror in a window on one machine
+- [ ] **T5. Benchmark** (M, needs T4)
+  - Accept: per-stage p50/p95/p99 as text and CSV; 2880x1800 at 90 fps; HEVC against AV1 where supported
+  - Verify: results from both machines saved in `docs/benchmarks/`
+
+### Checkpoint 1: go or no-go
+- [ ] Capture + encode + decode + present fits the 16 ms median target with room for the network
+- [ ] Codec chosen and spec targets corrected from real data
+- [ ] You review the numbers before Phase 2
+
+## Phase 2: Secure streaming
+
+- [ ] **T6. Packets and error correction** (M, needs T1)
+  - Accept: versioned headers, AES-GCM with replay protection, Reed-Solomon recovery; malformed input returns an error, never a panic
+  - Verify: unit tests plus a fuzz run on every parser
+- [ ] **T7. Discovery and pairing** (M, needs T6)
+  - Accept: devices appear on LAN; a one-time PIN pairs them through a password-authenticated exchange; keys stored with Windows DPAPI; guesses are rate limited
+  - Verify: tests for wrong PIN, reused PIN, changed identity and unpaired connection
+- [ ] **T8. Video over the network** (M, needs T5, T7)
+  - Accept: PC to laptop and laptop to PC; paced sending; reconnects after a network drop
+  - Verify: benchmark over wired LAN and Wi-Fi, both directions
+- [ ] **T9. Loss recovery and bitrate** (M, needs T8)
+  - Accept: error correction adapts to loss; keyframe requested only when repair fails; bitrate falls before delay builds up
+  - Verify: 2% loss test shows no freeze above 100 ms
+
+### Checkpoint 2
+- [ ] Success criteria 1, 2 and 3 measured, including against Sunshine + Moonlight
+
+## Phase 3: Remote control
+
+- [ ] **T10. Keyboard and mouse** (M, needs T8)
+  - Accept: absolute and relative mouse, scroll, scan codes, Win key and Alt+Tab capture; all keys released on disconnect
+  - Verify: injection tests plus a manual check in a text editor and a game
+- [ ] **T11. Local cursor** (S, needs T10)
+  - Accept: viewer draws the host's cursor shape without waiting for video; hidden when a game hides it
+  - Verify: text, resize, custom and hidden cursors checked
+- [ ] **T12. Audio** (M, needs T8)
+  - Accept: system audio through Opus; small adaptive buffer; follows output device changes
+  - Verify: 30-minute drift test stays under 50 ms
+- [ ] **T13. Main UI** (M, needs T8)
+  - Accept: device list, pairing, connect, quality settings and tray icon; keyboard navigable
+  - Verify: pair and connect from a fresh state without the command line
+- [ ] **T14. In-stream overlay** (S, needs T13)
+  - Accept: shortcut shows latency by stage, fps, loss, bitrate, fullscreen and disconnect; costs under 0.5 ms per frame
+  - Verify: benchmark with overlay on and off
+
+### Checkpoint 3
+- [ ] You use it as a daily remote desktop for a few days and report problems
+
+## Phase 4: Full feature set
+
+- [ ] **T15. Windows service** (M, needs T13)
+  - Accept: starts at boot, launches the agent in the active session, follows user switching; clean uninstall
+  - Verify: reboot, then connect without touching the host
+- [ ] **T16. Lock screen and UAC** (M, needs T15)
+  - Accept: view and control both screens; Ctrl+Alt+Del can be sent
+  - Verify: unlock and approve a UAC prompt remotely on both machines
+- [ ] **T17. Display matching** (M, needs T13)
+  - Accept: host switches to the viewer's resolution and refresh rate, using a virtual display when needed; original layout is always restored
+  - Verify: kill the agent mid-stream and confirm the layout returns
+- [ ] **T18. Clipboard** (S, needs T13)
+  - Accept: text and images both ways, no echo loops, can be disabled, size limit enforced
+  - Verify: unit tests plus manual copy in both directions
+- [ ] **T19. File transfer** (M, needs T18)
+  - Accept: drag and drop with progress and cancel; transfers never delay video; unsafe paths rejected
+  - Verify: hash match on a 5 GB file while benchmarking the stream; path traversal tests
+- [ ] **T20. Gamepad** (M, needs T10)
+  - Accept: viewer's controller appears on the host as an Xbox pad, with rumble; driver installed only with consent
+  - Verify: play a game for 15 minutes
+- [ ] **T21. Wake and remote access** (M, needs T13)
+  - Accept: Wake-on-LAN; Tailscale devices listed; connection labelled direct or relayed
+  - Verify: connect from a phone hotspot; wake the PC from sleep
+
+### Checkpoint 4
+- [ ] Success criteria 4 and 5 pass on both machines
+
+## Phase 5: Release
+
+- [ ] **T22. Security review** (M, needs T7, T16, T19)
+  - Accept: service, pairing, parsers and file handling reviewed; dependency audit clean; all high findings fixed
+  - Verify: success criterion 6 demonstrated by tests
+- [ ] **T23. Soak and tuning** (M, needs T22)
+  - Accept: two-hour session meets success criterion 7; no latency regression from Checkpoint 2
+  - Verify: saved soak log and benchmark comparison
+- [ ] **T24. Installer** (M, needs T23)
+  - Accept: one installer for both machines; adds the service and a private-network firewall rule; full uninstall
+  - Verify: install, use and uninstall on both machines
+
+### Checkpoint 5
+- [ ] All seven success criteria pass
