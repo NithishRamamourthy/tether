@@ -1,5 +1,4 @@
 //! Owning wrappers for the few FFmpeg objects shared by the encoder and decoder.
-#![allow(dead_code)] // Remove once both users have landed.
 
 use crate::{Gpu, MediaError, Result};
 use ffmpeg_sys_next as sys;
