@@ -145,6 +145,10 @@ fn main() -> Result<(), Error> {
         {
             let before = clock::now();
             let presented = presenter.present(&frame)?;
+            // Nothing was shown because the window is hidden.
+            let Some(presented) = presented else {
+                continue;
+            };
             present.push(presented - before);
             total.push(presented - frame.times.encoded);
         }

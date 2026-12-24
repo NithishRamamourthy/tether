@@ -109,15 +109,16 @@ impl Presenter {
 
     /// Scales the frame to the window, keeping its aspect ratio. Returns when `Present` returned.
     ///
-    /// Nothing is shown while the window is minimised, or hidden in V-sync mode. Present the
-    /// last frame again when the window is resized or restored, since no new one may arrive.
-    pub fn present(&mut self, frame: &DecodedFrame) -> Result<Ns> {
+    /// Returns `None`, and shows nothing, while the window is minimised, or hidden in V-sync
+    /// mode. Present the last frame again when the window is resized or restored, since no new
+    /// one may arrive.
+    pub fn present(&mut self, frame: &DecodedFrame) -> Result<Option<Ns>> {
         let size = client_size(self.hwnd)?;
         if size.width == 0 || size.height == 0 {
-            return Ok(clock::now());
+            return Ok(None);
         }
         if !self.ready(VSYNC_TIMEOUT) {
-            return Ok(clock::now());
+            return Ok(None);
         }
         let target = self.target_for(size)?;
         self.renderer.draw(frame, &target, size)?;
@@ -132,7 +133,7 @@ impl Presenter {
         if let Some(gate) = &mut self.vsync {
             gate.open = false;
         }
-        Ok(presented)
+        Ok(Some(presented))
     }
 
     /// The back buffer, resized first if the window has changed.
@@ -709,7 +710,8 @@ pub(crate) mod tests {
                 // SAFETY: a live window owned by this thread.
                 unsafe { SetWindowPos(hwnd, None, 0, 0, width, height, SWP_NOACTIVATE) }.unwrap();
                 for _ in 0..5 {
-                    assert!(presenter.present(&frame).unwrap() > 0);
+                    let shown = presenter.present(&frame).unwrap().is_some();
+                    assert_eq!(shown, width > 0, "{width}x{height}");
                 }
                 if width > 0 {
                     let (width, height) = (width as u32, height as u32);

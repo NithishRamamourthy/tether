@@ -18,6 +18,8 @@ pub struct Context {
     pub fps: u32,
     pub bitrate_mbps: u32,
     pub present: PresentMode,
+    /// `presented` was taken after the GPU finished, not when `Present` returned.
+    pub wait_gpu: bool,
     pub fullscreen: bool,
     pub release: bool,
     /// Rate of the motion window, if there was one.
@@ -150,9 +152,14 @@ fn write_report(
     writeln!(out, "  {}\n", verdict(s.captured_to_presented, c.release))?;
     writeln!(
         out,
-        "  Loopback has no network, so a real connection adds to these numbers.\n  \
-         `presented` means that the Present call returned, not that light left the screen.\n  \
-         The GPU may still be working on a frame when a timestamp is taken."
+        "  Loopback has no network, so a real connection adds to these numbers.\n  {}\n  \
+         Light leaves the screen later still.",
+        if c.wait_gpu {
+            "`presented` means that the GPU finished drawing the frame."
+        } else {
+            "`presented` means that the Present call returned. The GPU may still be working,\n  \
+             so real latency is higher; use --wait-gpu to include that."
+        }
     )
 }
 
@@ -284,6 +291,7 @@ mod tests {
             fps: 60,
             bitrate_mbps: 10,
             present: PresentMode::Vsync,
+            wait_gpu: false,
             fullscreen: false,
             release: false,
             motion_fps: None,
