@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/media", "tools/bench"]
+members = ["crates/media", "crates/proto", "tools/bench"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 media = { path = "crates/media" }
+ring = "0.17"
 thiserror = "2"
 ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec"] }
 
