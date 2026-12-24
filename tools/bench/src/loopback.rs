@@ -283,7 +283,6 @@ fn run_host(shared: &Shared, options: &Options) -> Result<HostReport> {
             CaptureEvent::Idle => {}
             CaptureEvent::Resized(new_size) => {
                 // Free the old hardware session before opening another.
-                #[allow(clippy::drop_non_drop)] // Remove once T3 gives it a destructor.
                 drop(encoder);
                 encoder = create_encoder(new_size)?;
                 size = new_size;
