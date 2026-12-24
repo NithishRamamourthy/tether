@@ -399,7 +399,8 @@ mod tests {
         for timeout in [0, 5, 50].map(Duration::from_millis) {
             let start = Instant::now();
             capturer.next_frame(timeout).unwrap();
-            let limit = timeout + Duration::from_millis(100);
+            // Generous, because other tests load the CPU and GPU. This is about not hanging.
+            let limit = timeout + Duration::from_secs(1);
             assert!(
                 start.elapsed() < limit,
                 "{:?} for {timeout:?}",

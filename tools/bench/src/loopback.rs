@@ -17,7 +17,7 @@ use media::clock::{self, Ns};
 use media::decode::Decoder;
 use media::encode::{Encoder, EncoderConfig};
 use media::present::Presenter;
-use media::{EncodedFrame, FrameTimes, Gpu, Size};
+use media::{DecodedFrame, EncodedFrame, FrameTimes, Gpu, Size};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -38,6 +38,8 @@ const MAX_PENDING: usize = 2;
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(50);
 /// Longest time between two looks at the window's messages.
 const PUMP_INTERVAL: Duration = Duration::from_millis(5);
+/// Longest wait for the display before looking for a newer frame again.
+const READY_INTERVAL: Duration = Duration::from_millis(1);
 const START_LIMIT: Duration = Duration::from_secs(15);
 const STOP_LIMIT: Duration = Duration::from_secs(5);
 
@@ -327,37 +329,53 @@ fn run_viewer(shared: &Shared, options: &Options) -> Result<Vec<Shown>> {
     let window = Window::stream(layout.stream, options.fullscreen)?;
     let mut decoder = Decoder::new(&gpu, options.codec)?;
     let mut presenter = Presenter::new(&gpu, window.handle(), options.present)?;
-    let mut shown = Vec::new();
+    let mut shown: Vec<Shown> = Vec::new();
+    // The newest decoded frame, until it is presented.
+    let mut newest: Option<DecodedFrame> = None;
 
     loop {
         if window.pump() {
             // The host closes the hand-off once it sees this; until then keep decoding.
             shared.stop();
         }
-        let frames = match shared.handoff.take_all(PUMP_INTERVAL) {
-            Taken::Items(frames) => frames,
-            Taken::TimedOut => continue,
-            Taken::Closed => return Ok(shown),
+        // With a frame in hand, only look for a newer one; `ready` below does the waiting.
+        let wait = if newest.is_some() {
+            Duration::ZERO
+        } else {
+            PUMP_INTERVAL
         };
-        // Later frames need earlier ones, so decode them all, but present only the newest.
-        let mut newest = None;
-        for encoded in frames {
-            let decoded = decoder.decode(&encoded)?;
-            if decoded.id != encoded.id {
-                return Err(BenchError::WrongFrame {
-                    sent: encoded.id,
-                    got: decoded.id,
-                });
+        match shared.handoff.take_all(wait) {
+            // Later frames need earlier ones, so decode them all, but present only the newest.
+            Taken::Items(frames) => {
+                for encoded in frames {
+                    let decoded = decoder.decode(&encoded)?;
+                    if decoded.id != encoded.id {
+                        return Err(BenchError::WrongFrame {
+                            sent: encoded.id,
+                            got: decoded.id,
+                        });
+                    }
+                    shown.push(Shown {
+                        id: decoded.id,
+                        decoded: decoded.times.decoded,
+                        presented: None,
+                    });
+                    newest = Some(decoded);
+                }
             }
-            shown.push(Shown {
-                id: decoded.id,
-                decoded: decoded.times.decoded,
-                presented: None,
-            });
-            newest = Some(decoded);
+            Taken::TimedOut => {}
+            Taken::Closed => return Ok(shown),
         }
-        if let (Some(frame), Some(entry)) = (newest, shown.last_mut()) {
-            let presented = presenter.present(&frame)?;
+        if newest.is_none() || !presenter.ready(READY_INTERVAL) {
+            continue;
+        }
+        if let (Some(frame), Some(entry)) = (newest.take(), shown.last_mut()) {
+            let Some(mut presented) = presenter.present(&frame)? else {
+                continue;
+            };
+            if options.wait_gpu {
+                presented = gpu.wait_idle()?;
+            }
             entry.presented = Some(presented);
             // Only the first call has an effect.
             let _ = shared.first_presented.compare_exchange(
@@ -448,6 +466,7 @@ fn publish(
         fps: host.fps,
         bitrate_mbps: host.bitrate_mbps,
         present: options.present,
+        wait_gpu: options.wait_gpu,
         fullscreen: options.fullscreen,
         release: !cfg!(debug_assertions),
         motion_fps: motion.map(|m| m.fps()),

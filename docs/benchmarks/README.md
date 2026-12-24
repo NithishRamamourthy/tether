@@ -63,7 +63,7 @@ The CSV has one row per encoded frame, warm-up included. Times are nanoseconds o
 ## What loopback does not measure
 
 - **The network.** There is none. A real connection adds its own delay, plus packet pacing and error correction.
-- **Light leaving the screen.** `presented` means that the `Present` call returned. Composition, scan-out and the panel's response come after it. Only a camera or a light sensor can measure those.
+- **Light leaving the screen.** `presented` means that the `Present` call returned. Add `--wait-gpu` to take that time once the GPU has finished the frame, which is the truer figure and the one to compare with the target. Composition, scan-out and the panel's response come after it. Only a camera or a light sensor can measure those.
 - **Exact GPU completion.** The GPU may still be working on a frame when a timestamp is taken, so part of one stage's cost can show up in the next.
 - **Two separate machines.** Here one GPU encodes, decodes and draws at the same time, which can be slower than the real case. It also hides that the other machine's encoder or decoder may be faster or slower.
 - **Desktop images that were skipped.** If Windows composed several images between two captures, only the newest is seen and the others are not counted.

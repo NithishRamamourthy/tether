@@ -1,5 +1,6 @@
 //! The D3D11 device behind each side of the pipeline.
 
+use crate::clock::{self, Ns};
 use crate::{MediaError, Result};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{
@@ -52,6 +53,37 @@ impl Gpu {
         Err(MediaError::NoSuchDisplay(index))
     }
 
+    /// Blocks until the GPU has finished everything submitted so far, and returns the time.
+    ///
+    /// For measurement only: it stops the CPU from preparing the next frame meanwhile.
+    pub fn wait_idle(&self) -> Result<Ns> {
+        let desc = D3D11_QUERY_DESC {
+            Query: D3D11_QUERY_EVENT,
+            MiscFlags: 0,
+        };
+        let mut query = None;
+        // SAFETY: a valid descriptor and out-parameter.
+        unsafe { self.device.CreateQuery(&desc, Some(&mut query))? };
+        let query =
+            query.ok_or_else(|| MediaError::Unsupported("D3D11 returned no query".into()))?;
+        let mut done = 0i32;
+        // SAFETY: the query is live, and an event query writes one 32-bit BOOL.
+        unsafe {
+            self.context.End(&query);
+            self.context.Flush();
+            while done == 0 {
+                self.context.GetData(
+                    &query,
+                    Some((&raw mut done).cast()),
+                    size_of_val(&done) as u32,
+                    0,
+                )?;
+                std::hint::spin_loop();
+            }
+        }
+        Ok(clock::now())
+    }
+
     fn create(adapter: &IDXGIAdapter1, output: IDXGIOutput1) -> Result<Self> {
         let mut device = None;
         let mut context = None;
@@ -79,6 +111,8 @@ impl Gpu {
             let _ = context
                 .cast::<ID3D11Multithread>()?
                 .SetMultithreadProtected(true);
+            // Lets our small jobs run ahead of a busy game. Only a hint, so failure is harmless.
+            let _ = device.cast::<IDXGIDevice>()?.SetGPUThreadPriority(7);
         }
         let end = desc
             .Description
@@ -107,6 +141,12 @@ mod tests {
     fn opens_the_primary_display() {
         let gpu = Gpu::for_display(0).unwrap();
         assert!(!gpu.name.is_empty());
+    }
+
+    #[test]
+    fn waits_for_the_gpu() {
+        let before = clock::now();
+        assert!(Gpu::for_display(0).unwrap().wait_idle().unwrap() >= before);
     }
 
     #[test]

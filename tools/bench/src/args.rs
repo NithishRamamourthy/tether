@@ -18,6 +18,8 @@ reports the latency of each stage. Press Esc or close the window to stop early.
   --fps N                   Capture rate limit (default: the display's refresh rate)
   --bitrate N               Target in Mbps (default: 0.1 bits per pixel, 10 to 150)
   --present immediate|vsync Presentation mode (default immediate)
+  --wait-gpu                Count a frame as presented once the GPU has finished it.
+                            Truer latency, but it lowers the highest possible rate
   --csv PATH                Write one row per frame, and a .txt summary next to it
   --no-motion               Do not open the animated window
   --fullscreen              Cover the display with the stream window
@@ -32,6 +34,7 @@ pub struct Options {
     pub fps: Option<u32>,
     pub bitrate_mbps: Option<u32>,
     pub present: PresentMode,
+    pub wait_gpu: bool,
     pub csv: Option<PathBuf>,
     pub motion: bool,
     pub fullscreen: bool,
@@ -47,6 +50,7 @@ impl Default for Options {
             fps: None,
             bitrate_mbps: None,
             present: PresentMode::Immediate,
+            wait_gpu: false,
             csv: None,
             motion: true,
             fullscreen: false,
@@ -105,6 +109,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             "--csv" => options.csv = Some(csv_path(value()?)?),
+            "--wait-gpu" => options.wait_gpu = true,
             "--no-motion" => options.motion = false,
             "--fullscreen" => options.fullscreen = true,
             other => return Err(format!("unknown option `{other}`")),
@@ -173,6 +178,7 @@ mod tests {
                 fps: Some(90),
                 bitrate_mbps: Some(60),
                 present: PresentMode::Vsync,
+                wait_gpu: false,
                 csv: Some("out/a.csv".into()),
                 motion: false,
                 fullscreen: true,
