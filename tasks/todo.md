@@ -34,7 +34,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
 
 ## Phase 2: Secure streaming
 
-- [ ] **T6. Packets and error correction** (M, needs T1)
+- [x] **T6. Packets and error correction** (M, needs T1)
   - Accept: versioned headers, AES-GCM with replay protection, Reed-Solomon recovery; malformed input returns an error, never a panic
   - Verify: unit tests plus a fuzz run on every parser
 - [ ] **T7. Discovery and pairing** (M, needs T6)
