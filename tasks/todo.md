@@ -8,9 +8,13 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [x] **T1. Workspace** (S, no dependencies)
   - Accept: git repository, the crates Phase 1 needs (others are added when used), and FFmpeg fetched by `scripts/setup.ps1`
   - Verify: `cargo build --release` succeeds from a clean clone
-- [ ] **T2. Screen capture** (M, needs T1)
+- [x] **T2. Screen capture** (M, needs T1)
   - Accept: Desktop Duplication delivers D3D11 textures with timestamps; survives a resolution change; CPU never reads pixels
   - Verify: a 60-second run reports frame count, drops and capture time
+  - Still to check by hand: a real resolution change, UAC prompt and Win+L while `capture_stats` runs
+- [ ] **T2b. Portrait displays** (S, needs T2, T3)
+  - Accept: a rotated display is captured upright through a GPU rotation pass; today it returns an error
+  - Verify: `capture_stats` and the benchmark on a display set to portrait
 - [ ] **T3. Hardware encode** (M, needs T2)
   - Accept: HEVC through AMF on the PC and Quick Sync on the laptop; GPU colour conversion; one frame in gives one frame out; AV1 on the PC is measured
   - Verify: output file plays correctly; encode time p50/p95 recorded on both machines
