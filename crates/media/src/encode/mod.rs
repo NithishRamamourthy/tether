@@ -1,0 +1,492 @@
+//! BGRA to NV12 conversion and hardware encoding.
+//!
+//! The converter draws into one NV12 texture that the encoder reads in place, so no frame is
+//! copied and none can queue up. AMF takes that D3D11 texture directly. Quick Sync takes a QSV
+//! frame that is only a mapping of it.
+//!
+//! The stream is BT.709 matrix, primaries and transfer, limited range, 8-bit 4:2:0, with chroma
+//! at the codecs' default position: on the even luma columns, halfway between two rows.
+
+mod convert;
+
+use crate::ff::{self, Buffer, Frame, check};
+use crate::gpu::Vendor;
+use crate::{CapturedFrame, Codec, EncodedFrame, Gpu, MediaError, Result, Size, clock};
+use convert::Converter;
+use ffmpeg_sys_next as sys;
+use std::ffi::{CStr, c_int};
+use std::time::{Duration, Instant};
+use std::{ptr, thread};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, ID3D11Texture2D,
+};
+use windows::core::Interface;
+
+/// Far longer than any healthy encode, so reaching it means the encoder stalled.
+const PACKET_TIMEOUT: Duration = Duration::from_millis(250);
+
+#[derive(Clone, Copy, Debug)]
+pub struct EncoderConfig {
+    pub codec: Codec,
+    pub size: Size,
+    pub fps: u32,
+    pub bitrate_bps: u64,
+}
+
+pub struct Encoder {
+    codec: CodecContext,
+    packet: Packet,
+    converter: Converter,
+    /// The one input frame. It wraps the texture the converter draws into.
+    input: Frame,
+    name: &'static CStr,
+    size: Size,
+    next_pts: i64,
+}
+
+impl Encoder {
+    pub fn new(gpu: &Gpu, config: &EncoderConfig) -> Result<Self> {
+        let name = encoder_name(gpu.vendor, config.codec)?;
+        Self::open(gpu, config, name).map_err(|error| {
+            MediaError::Unsupported(format!(
+                "{} on {} cannot encode {}x{} at {} fps and {} bit/s: {error}",
+                name.to_string_lossy(),
+                gpu.name,
+                config.size.width,
+                config.size.height,
+                config.fps,
+                config.bitrate_bps,
+            ))
+        })
+    }
+
+    fn open(gpu: &Gpu, config: &EncoderConfig, name: &'static CStr) -> Result<Self> {
+        let Size { width, height } = config.size;
+        // D3D11 textures end at 16384. Checking first also keeps the arithmetic below in range.
+        if width == 0 || height == 0 || width > 16384 || height > 16384 {
+            return Err(MediaError::Unsupported("size out of range".into()));
+        }
+        if config.fps == 0 || config.fps > 1000 {
+            return Err(MediaError::Unsupported("frame rate out of range".into()));
+        }
+        if config.bitrate_bps == 0 || config.bitrate_bps > i32::MAX as u64 {
+            return Err(MediaError::Unsupported("bitrate out of range".into()));
+        }
+
+        let device = ff::hw_device(gpu)?;
+        let frames = texture_pool(&device, config.size)?;
+        let texture_frame = Frame::new()?;
+        // SAFETY: `frames` is an initialised frame pool and `texture_frame` is blank.
+        check("av_hwframe_get_buffer", unsafe {
+            sys::av_hwframe_get_buffer(frames.as_ptr(), texture_frame.as_ptr(), 0)
+        })?;
+        let converter = Converter::new(gpu, config.size, &frame_texture(&texture_frame)?)?;
+
+        let (input, frames) = if gpu.vendor == Vendor::Intel {
+            map_to_qsv(&device, &frames, &texture_frame)?
+        } else {
+            (texture_frame, frames)
+        };
+        let codec = open_codec(name, config, &input, &frames)?;
+        Ok(Self {
+            codec,
+            packet: Packet::new()?,
+            converter,
+            input,
+            name,
+            size: config.size,
+            next_pts: 0,
+        })
+    }
+
+    /// FFmpeg's name for the encoder in use, such as `hevc_qsv`.
+    pub fn name(&self) -> &'static str {
+        self.name.to_str().unwrap_or("unknown")
+    }
+
+    /// Encodes one frame and blocks until its compressed data is ready.
+    ///
+    /// The texture needs `D3D11_BIND_SHADER_RESOURCE`. The device context's state is cleared.
+    pub fn encode(&mut self, frame: &CapturedFrame, force_keyframe: bool) -> Result<EncodedFrame> {
+        self.converter.convert(&frame.texture)?;
+
+        let pts = self.next_pts;
+        self.next_pts += 1;
+        // SAFETY: we own the frame. Nothing reads it between calls, because the previous call
+        // returned only after that frame's packet was complete.
+        unsafe {
+            let input = self.input.as_ptr();
+            (*input).pts = pts;
+            (*input).pict_type = if force_keyframe || pts == 0 {
+                sys::AVPictureType::AV_PICTURE_TYPE_I
+            } else {
+                sys::AVPictureType::AV_PICTURE_TYPE_NONE
+            };
+            check(
+                "avcodec_send_frame",
+                sys::avcodec_send_frame(self.codec.0, input),
+            )?;
+        }
+        self.receive()?;
+
+        // SAFETY: the packet is live, and only this call changes it.
+        let packet = unsafe { &*self.packet.0 };
+        if packet.pts != pts || packet.data.is_null() {
+            return Err(MediaError::Ffmpeg {
+                call: "avcodec_receive_packet",
+                message: format!("got the packet of frame {} instead of {pts}", packet.pts),
+            });
+        }
+        // SAFETY: a received packet holds `size` readable bytes until it is reused.
+        let data = unsafe { std::slice::from_raw_parts(packet.data, packet.size as usize) };
+        let data = data.to_vec();
+        let keyframe = packet.flags & sys::AV_PKT_FLAG_KEY != 0;
+        let mut times = frame.times;
+        times.encoded = clock::now();
+        Ok(EncodedFrame {
+            data,
+            keyframe,
+            size: self.size,
+            id: frame.id,
+            times,
+        })
+    }
+
+    /// Waits for the packet of the frame just sent.
+    fn receive(&mut self) -> Result<()> {
+        let deadline = Instant::now() + PACKET_TIMEOUT;
+        loop {
+            // SAFETY: both objects are live. The call drops the packet's previous contents.
+            let code = unsafe { sys::avcodec_receive_packet(self.codec.0, self.packet.0) };
+            if code != sys::AVERROR(sys::EAGAIN) {
+                return check("avcodec_receive_packet", code).map(drop);
+            }
+            if Instant::now() >= deadline {
+                return Err(MediaError::Ffmpeg {
+                    call: "avcodec_receive_packet",
+                    message: format!("no packet within {PACKET_TIMEOUT:?}"),
+                });
+            }
+            thread::yield_now();
+        }
+    }
+}
+
+fn encoder_name(vendor: Vendor, codec: Codec) -> Result<&'static CStr> {
+    match (vendor, codec) {
+        (Vendor::Intel, Codec::Hevc) => Ok(c"hevc_qsv"),
+        (Vendor::Amd, Codec::Hevc) => Ok(c"hevc_amf"),
+        (Vendor::Amd, Codec::Av1) => Ok(c"av1_amf"),
+        (Vendor::Intel, Codec::Av1) => Err(MediaError::Unsupported(
+            "AV1 encoding on Intel; use HEVC".into(),
+        )),
+        (Vendor::Other(id), _) => Err(MediaError::Unsupported(format!(
+            "encoding on GPU vendor {id:#06x}; only AMD and Intel are supported"
+        ))),
+    }
+}
+
+/// 4:2:0 video has even dimensions, so an odd edge is repeated once.
+fn coded_size(size: Size) -> Size {
+    Size {
+        width: size.width.next_multiple_of(2),
+        height: size.height.next_multiple_of(2),
+    }
+}
+
+/// A pool holding a single NV12 render target, padded to whole 16-pixel blocks.
+fn texture_pool(device: &Buffer, size: Size) -> Result<Buffer> {
+    // SAFETY: the context is freshly allocated for a D3D11VA device, so `hwctx` has the type
+    // used here, and it is configured before it is initialised.
+    unsafe {
+        let frames = Buffer::from_raw(
+            "av_hwframe_ctx_alloc",
+            sys::av_hwframe_ctx_alloc(device.as_ptr()),
+        )?;
+        let context = (*frames.as_ptr()).data.cast::<sys::AVHWFramesContext>();
+        (*context).format = sys::AVPixelFormat::AV_PIX_FMT_D3D11;
+        (*context).sw_format = sys::AVPixelFormat::AV_PIX_FMT_NV12;
+        (*context).width = size.width.next_multiple_of(16) as c_int;
+        (*context).height = size.height.next_multiple_of(16) as c_int;
+        (*context).initial_pool_size = 1;
+        let d3d11 = (*context).hwctx.cast::<sys::AVD3D11VAFramesContext>();
+        (*d3d11).BindFlags = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
+        check(
+            "av_hwframe_ctx_init",
+            sys::av_hwframe_ctx_init(frames.as_ptr()),
+        )?;
+        Ok(frames)
+    }
+}
+
+fn frame_texture(frame: &Frame) -> Result<ID3D11Texture2D> {
+    // SAFETY: a D3D11 frame's `data[0]` is an ID3D11Texture2D that the frame keeps alive while
+    // it is borrowed here. Cloning takes a reference of our own.
+    unsafe {
+        ID3D11Texture2D::from_raw_borrowed(&(*frame.as_ptr()).data[0].cast())
+            .cloned()
+            .ok_or_else(|| MediaError::Unsupported("FFmpeg returned no texture".into()))
+    }
+}
+
+/// Wraps a D3D11 frame as a QSV frame over the same texture, and returns it with its pool.
+fn map_to_qsv(device: &Buffer, frames: &Buffer, texture: &Frame) -> Result<(Frame, Buffer)> {
+    let flags = sys::AV_HWFRAME_MAP_READ as c_int | sys::AV_HWFRAME_MAP_DIRECT as c_int;
+    // SAFETY: all inputs are live and initialised, and each out-parameter is a valid local that
+    // receives a reference we then own.
+    unsafe {
+        let mut raw = ptr::null_mut();
+        check(
+            "av_hwdevice_ctx_create_derived",
+            sys::av_hwdevice_ctx_create_derived(
+                &mut raw,
+                sys::AVHWDeviceType::AV_HWDEVICE_TYPE_QSV,
+                device.as_ptr(),
+                0,
+            ),
+        )?;
+        let qsv_device = Buffer::from_raw("av_hwdevice_ctx_create_derived", raw)?;
+
+        let mut raw = ptr::null_mut();
+        check(
+            "av_hwframe_ctx_create_derived",
+            sys::av_hwframe_ctx_create_derived(
+                &mut raw,
+                sys::AVPixelFormat::AV_PIX_FMT_QSV,
+                qsv_device.as_ptr(),
+                frames.as_ptr(),
+                flags,
+            ),
+        )?;
+        let qsv_frames = Buffer::from_raw("av_hwframe_ctx_create_derived", raw)?;
+
+        let mapped = Frame::new()?;
+        (*mapped.as_ptr()).format = sys::AVPixelFormat::AV_PIX_FMT_QSV as c_int;
+        (*mapped.as_ptr()).hw_frames_ctx = qsv_frames.new_ref();
+        check(
+            "av_hwframe_map",
+            sys::av_hwframe_map(mapped.as_ptr(), texture.as_ptr(), flags),
+        )?;
+        Ok((mapped, qsv_frames))
+    }
+}
+
+fn open_codec(
+    name: &CStr,
+    config: &EncoderConfig,
+    input: &Frame,
+    frames: &Buffer,
+) -> Result<CodecContext> {
+    // SAFETY: `name` is NUL-terminated and the returned codec is static.
+    let codec = unsafe { sys::avcodec_find_encoder_by_name(name.as_ptr()) };
+    if codec.is_null() {
+        return Err(MediaError::Unsupported("missing from this FFmpeg".into()));
+    }
+    let size = coded_size(config.size);
+    let rate = RateControl::new(name, config);
+
+    let context = CodecContext::new(codec)?;
+    // SAFETY: the context and frame are live and exclusively ours. The context is fully
+    // configured before it is opened, and it owns the frame-pool reference it is given.
+    unsafe {
+        let c = &mut *context.0;
+        c.width = size.width as c_int;
+        c.height = size.height as c_int;
+        (*input.as_ptr()).width = c.width;
+        (*input.as_ptr()).height = c.height;
+        let pool = (*frames.as_ptr()).data.cast::<sys::AVHWFramesContext>();
+        c.pix_fmt = (*pool).format;
+        c.sw_pix_fmt = (*pool).sw_format;
+        c.hw_frames_ctx = frames.new_ref();
+        c.time_base = sys::AVRational {
+            num: 1,
+            den: config.fps as c_int,
+        };
+        c.framerate = sys::AVRational {
+            num: config.fps as c_int,
+            den: 1,
+        };
+        c.color_range = sys::AVColorRange::AVCOL_RANGE_MPEG;
+        c.colorspace = sys::AVColorSpace::AVCOL_SPC_BT709;
+        c.color_primaries = sys::AVColorPrimaries::AVCOL_PRI_BT709;
+        c.color_trc = sys::AVColorTransferCharacteristic::AVCOL_TRC_BT709;
+        c.chroma_sample_location = sys::AVChromaLocation::AVCHROMA_LOC_LEFT;
+        // AMF holds back one frame without this flag.
+        c.flags |= sys::AV_CODEC_FLAG_LOW_DELAY as c_int;
+        c.max_b_frames = 0;
+        c.bit_rate = rate.target;
+        c.rc_max_rate = rate.max;
+        c.rc_buffer_size = rate.buffer;
+        c.gop_size = rate.gop;
+    }
+    set_options(&context, &options(name, config))?;
+    // SAFETY: the context was allocated for this codec and is not open yet.
+    check("avcodec_open2", unsafe {
+        sys::avcodec_open2(context.0, codec, ptr::null_mut())
+    })?;
+    Ok(context)
+}
+
+/// Rate control and keyframe spacing, in FFmpeg's terms.
+struct RateControl {
+    target: i64,
+    max: i64,
+    buffer: c_int,
+    gop: c_int,
+}
+
+impl RateControl {
+    fn new(name: &CStr, config: &EncoderConfig) -> Self {
+        let max = config.bitrate_bps as i64;
+        if name == c"hevc_qsv" {
+            // `low_delay_brc` holds each frame to its share of the bitrate, but the driver only
+            // honours it in VBR, which FFmpeg selects when the target is below the maximum. The
+            // buffer then adds no delay. It only caps the packet, and a packet over the cap
+            // fails the encode, so allow for a frame that does not compress at all.
+            let Size { width, height } = coded_size(config.size);
+            let raw_bits = width as u64 * height as u64 * 12;
+            Self {
+                target: max - 1,
+                max,
+                buffer: raw_bits.min(c_int::MAX as u64) as c_int,
+                // Quick Sync's value for "never".
+                gop: 65535,
+            }
+        } else {
+            Self {
+                target: max,
+                max,
+                // One frame's share of the bitrate.
+                buffer: (max / config.fps as i64).max(1) as c_int,
+                // AMF's value for "never".
+                gop: 0,
+            }
+        }
+    }
+}
+
+fn set_options(context: &CodecContext, options: &[(&CStr, &CStr)]) -> Result<()> {
+    for (option, value) in options {
+        // SAFETY: the context's private data is an AVOptions object, and both strings are
+        // NUL-terminated.
+        let code = unsafe {
+            let encoder = (*context.0).priv_data;
+            sys::av_opt_set(encoder, option.as_ptr(), value.as_ptr(), 0)
+        };
+        if code < 0 {
+            return Err(MediaError::Unsupported(format!(
+                "encoder option {option:?} = {value:?}: {}",
+                MediaError::ffmpeg("av_opt_set", code)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'static CStr)> {
+    let mut options = vec![(c"async_depth", c"1"), (c"forced_idr", c"1")];
+    if name == c"hevc_qsv" {
+        options.extend([
+            (c"preset", c"veryfast"),
+            (c"low_power", c"1"),
+            (c"low_delay_brc", c"1"),
+        ]);
+        return options;
+    }
+    options.extend([
+        (c"usage", c"ultralowlatency"),
+        (c"quality", c"speed"),
+        (c"rc", c"cbr"),
+        (c"enforce_hrd", c"1"),
+        (c"filler_data", c"0"),
+        (c"skip_frame", c"0"),
+        (c"preencode", c"0"),
+        (c"preanalysis", c"0"),
+        (c"level", amf_level(config)),
+    ]);
+    if name == c"av1_amf" {
+        options.extend([
+            (c"latency", c"lowest_latency"),
+            (c"header_insertion_mode", c"frame"),
+            (c"bf", c"0"),
+        ]);
+    } else {
+        options.extend([
+            (c"latency", c"1"),
+            (c"header_insertion_mode", c"idr"),
+            // Main tier stops at 60 Mbit/s for level 5.2.
+            (c"profile_tier", c"high"),
+        ]);
+    }
+    options
+}
+
+/// AMF raises the level for the frame size but not for the frame rate. HEVC and AV1 have the
+/// same limits on luma samples per second.
+fn amf_level(config: &EncoderConfig) -> &'static CStr {
+    let size = coded_size(config.size);
+    match size.width as u64 * size.height as u64 * config.fps as u64 {
+        0..=1_069_547_520 => c"5.2",
+        1_069_547_521..=2_139_095_040 => c"6.1",
+        _ => c"6.2",
+    }
+}
+
+/// An owned `AVCodecContext`.
+struct CodecContext(*mut sys::AVCodecContext);
+
+impl CodecContext {
+    fn new(codec: *const sys::AVCodec) -> Result<Self> {
+        // SAFETY: plain allocation for a static codec.
+        let raw = unsafe { sys::avcodec_alloc_context3(codec) };
+        if raw.is_null() {
+            Err(MediaError::ffmpeg(
+                "avcodec_alloc_context3",
+                sys::AVERROR(sys::ENOMEM),
+            ))
+        } else {
+            Ok(Self(raw))
+        }
+    }
+}
+
+impl Drop for CodecContext {
+    fn drop(&mut self) {
+        // SAFETY: we own the context.
+        unsafe { sys::avcodec_free_context(&mut self.0) }
+    }
+}
+
+// SAFETY: a context has one owner and may be used from any one thread at a time.
+unsafe impl Send for CodecContext {}
+
+/// An owned `AVPacket`.
+struct Packet(*mut sys::AVPacket);
+
+impl Packet {
+    fn new() -> Result<Self> {
+        // SAFETY: plain allocation.
+        let raw = unsafe { sys::av_packet_alloc() };
+        if raw.is_null() {
+            Err(MediaError::ffmpeg(
+                "av_packet_alloc",
+                sys::AVERROR(sys::ENOMEM),
+            ))
+        } else {
+            Ok(Self(raw))
+        }
+    }
+}
+
+impl Drop for Packet {
+    fn drop(&mut self) {
+        // SAFETY: we own the packet.
+        unsafe { sys::av_packet_free(&mut self.0) }
+    }
+}
+
+// SAFETY: a packet has one owner, and its buffer is atomically counted.
+unsafe impl Send for Packet {}
+
+#[cfg(test)]
+mod tests;
