@@ -1,0 +1,5 @@
+/target
+/third_party
+*.h265
+*.obu
+.claude/worktrees

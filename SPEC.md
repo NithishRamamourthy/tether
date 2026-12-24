@@ -1,0 +1,173 @@
+# Spec: Tether (working name) — V1
+
+Status: approved 2026-12-25
+
+## Objective
+
+One Windows app, written in Rust, installed on both the PC and the laptop. Either machine can view and control the other. Low latency takes priority over every other quality.
+
+It combines what the three reference projects do:
+
+| Source | What we take from it |
+|---|---|
+| Sunshine | GPU capture, hardware encoding, audio capture, input injection, gamepad emulation |
+| Moonlight | Hardware decoding, low-latency presentation, frame pacing, loss recovery, stats overlay |
+| TailRemote | Remote access over Tailscale or LAN, lock screen/UAC control, display matching, clipboard, file transfer, Wake-on-LAN |
+
+### Target machines
+
+| | PC | Laptop |
+|---|---|---|
+| CPU | Ryzen 7 9800X3D | Core i7-13700H |
+| GPU | Radeon RX 9070 XT | Iris Xe |
+| Display | 2K (assumed 2560x1440), 280 Hz | 2880x1800, 90 Hz |
+| Encoder when hosting | AMD AMF (HEVC, AV1) | Intel Quick Sync (HEVC) |
+| Decoder when viewing | D3D11VA | D3D11VA |
+
+Neither machine needs NVIDIA support, so NVENC is out of V1.
+
+## Tech stack
+
+### Framework: egui (eframe) for the UI, raw Direct3D 11 for the stream
+
+The GUI framework must not sit in the video path. The stream gets its own Win32 window and D3D11 swapchain, so the framework only draws the device list, pairing, settings and in-stream overlay.
+
+| Option | Verdict | Reason |
+|---|---|---|
+| **egui / eframe** | **Chosen** | Pure Rust, MIT/Apache, small. The same UI code can be drawn over our D3D11 stream through `egui-directx11`. |
+| Slint | Runner-up | More polished look. GPL, royalty-free or commercial licence. No equally direct route to a D3D11 overlay was found. |
+| Tauri | Rejected | WebView UI. Video would need a separate native window anyway, and the overlay would need a second UI system. |
+| iced | Rejected | Built on wgpu, so sharing D3D11 decoder textures adds interop work. |
+
+### Libraries
+
+| Concern | Choice | Note |
+|---|---|---|
+| Windows APIs | `windows` | Capture, D3D11, input, audio, services |
+| Encode and decode | FFmpeg (LGPL shared build): `hevc_amf`, `av1_amf`, `hevc_qsv`, D3D11VA | Sunshine uses this route for AMD and Intel; Moonlight uses it to decode. The Rust crates `shiguredo_amf` and `shiguredo_vpl` support Linux only. |
+| Control channel | `quinn` (QUIC, TLS 1.3) | Pairing, settings, clipboard, files |
+| Media and input | Raw UDP, AES-GCM | Avoids QUIC congestion control delaying frames. Keys derive from the QUIC session. |
+| Loss recovery | `reed-solomon-simd` | Forward error correction |
+| Audio | WASAPI + Opus | |
+| Discovery | `mdns-sd` | LAN only |
+
+`egui-directx11` 0.13 targets egui 0.35 while eframe is at 0.38, so both are pinned to 0.35 until it catches up.
+
+## Architecture
+
+One executable with several roles, so a crash or stall in the UI cannot affect a stream.
+
+```
+tether.exe               UI: devices, pairing, settings
+tether.exe --service     Windows service: starts the agent, lock screen, UAC
+tether.exe --agent       Host: capture -> convert -> encode -> send; receives input
+tether.exe --view <id>   Viewer: receive -> decode -> present; sends input
+```
+
+### Capability map
+
+| Module | Responsibility | Depends on |
+|---|---|---|
+| `proto` | Packet formats, crypto, error correction | none |
+| `media` | Capture, encode, decode, present | none |
+| `net` | QUIC control, UDP media, discovery, pairing | `proto` |
+| `input` | Keyboard, mouse and gamepad capture and injection | `proto` |
+| `audio` | Loopback capture, Opus, playback | `proto` |
+| `host` | Agent and service | all above |
+| `viewer` | Stream window and overlay | all above |
+| `app` | egui UI and entry point | `host`, `viewer` |
+
+### Latency rules
+
+1. Frames stay on the GPU from capture to encode, and from decode to display.
+2. Encoders run in lowest-latency mode, async depth 1, no B-frames, no lookahead.
+3. No queue holds more than one frame. When late, drop the old frame and show the newest.
+4. Send only when the desktop changes; send input immediately, never batched per frame.
+5. Presentation uses a flip-model swapchain with tearing allowed. V-sync is optional.
+6. The cursor is drawn by the viewer, so pointer movement does not wait for video.
+7. Lost packets are repaired by error correction first; a new keyframe is the last resort.
+8. Media threads run at raised CPU and GPU priority.
+9. Every frame carries timestamps for each stage. No latency claim without a measurement.
+
+## Commands
+
+```
+Setup:   powershell -ExecutionPolicy Bypass -File scripts/setup.ps1
+Build:   cargo build --release
+Test:    cargo test --workspace
+Lint:    cargo clippy --workspace --all-targets -- -D warnings
+Format:  cargo fmt --all --check
+Run:     cargo run --release -p tether
+Bench:   cargo run --release -p bench -- loopback
+```
+
+## Project structure
+
+```
+crates/{proto,media,net,input,audio,host,viewer,app}
+tools/bench/       Latency harness
+installer/         Windows installer
+docs/decisions/    Architecture decision records
+tasks/             Plan and task list
+```
+
+## Code style
+
+`unsafe` stays inside small wrappers in `media`, `input` and `host`, each with a `// SAFETY:` note. Errors are typed, and there is no `unwrap()` outside tests.
+
+```rust
+/// Holds at most one frame. A newer frame replaces an unread one.
+pub struct LatestSlot<T> {
+    slot: Mutex<Option<T>>,
+    ready: Condvar,
+}
+
+impl<T> LatestSlot<T> {
+    /// Returns the frame that was dropped, if any, so callers can count it.
+    pub fn publish(&self, frame: T) -> Option<T> {
+        let dropped = self.slot.lock().replace(frame);
+        self.ready.notify_one();
+        dropped
+    }
+}
+```
+
+## Testing strategy
+
+- **Unit:** packet parsing, error correction, crypto, pairing, pacing. Written test-first.
+- **Fuzz:** every parser that reads network bytes.
+- **Loopback:** the full pipeline on one machine, with injected loss, jitter and reordering.
+- **Two machines:** a manual checklist and the benchmark at each checkpoint, in both directions.
+
+## Boundaries
+
+- **Always:** test before committing; measure latency before and after media changes; authenticate a peer before accepting input from it.
+- **Ask first:** installing drivers or services, opening firewall ports, adding dependencies, changing the packet format after V1.
+- **Never:** accept input from an unpaired device; expose a port to the internet through UPnP; log keystrokes or clipboard contents; copy source from the reference projects without settling the licence.
+
+## Success criteria
+
+Targets, not measurements. Phase 1 confirms or corrects them.
+
+1. On wired LAN at 2880x1800, 90 fps, PC to laptop: capture to present is 16 ms or less at the median and 25 ms or less at p95.
+2. On the same machines and settings, median latency is within 2 ms of Sunshine + Moonlight, or better.
+3. With 2% random packet loss, video continues with no freeze longer than 100 ms.
+4. It works in both directions from the same installer.
+5. After a reboot, the user can connect and sign in from the Windows lock screen.
+6. An unpaired device cannot see the screen, send input or read the clipboard.
+7. A two-hour session has no crash, no growing memory use and no audio drift above 50 ms.
+
+## Out of scope (deferred)
+
+- NVIDIA, macOS, Linux, phone and browser clients: not needed for these two machines.
+- Compatibility with existing Sunshine or Moonlight installs: ties us to the GameStream protocol.
+- HDR: adds colour work to every stage.
+- 4:4:4 colour: Sunshine offers no 4:4:4 mode for AMD, so small coloured text will be slightly soft.
+- Built-in Tailscale: the official Rust library is a preview, and its documentation called it unstable and insecure (v0.5.0 page; latest is 0.8.1).
+- Microphone passthrough, multi-monitor, multiple viewers.
+
+## Decisions (2026-12-25)
+
+1. **Displays:** the PC monitor is 2K at 280 Hz. No resolution or refresh rate is hard-coded; any mode the encoder and decoder support must work, including odd sizes and portrait. The stream rate is capped by the viewer's display.
+2. **Away-from-home access:** Tailscale, installed separately on both machines.
+3. **Distribution:** private use only. No code is copied from the reference projects.
