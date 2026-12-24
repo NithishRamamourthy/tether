@@ -3,3 +3,4 @@
 *.h265
 *.obu
 .claude/worktrees
+/dist
