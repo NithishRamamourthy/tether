@@ -130,6 +130,7 @@ fn run() -> Result<()> {
                 view_only: arguments.flag("--view-only"),
                 clipboard: !arguments.flag("--no-clipboard"),
                 second: Default::default(),
+                dismiss: Default::default(),
             };
             arguments.end()?;
             media::process::prepare()?;
@@ -351,7 +352,7 @@ fn speaker(mut arguments: Arguments) -> Result<()> {
 async fn serve(options: host::Options) -> Result<()> {
     let name = own_name();
     let (node, mut events) = Node::bind(anywhere(port()), &name, store()?)?;
-    let _announced = Discovery::start(node.id(), &name, Some(port()))?;
+    let _announced = Discovery::start_as(node.id(), &name, Some(port()), system::kind())?;
     println!("{name} can be viewed by its paired devices. Press Ctrl+C to stop.");
     show_pin(&node)?;
     // Only a person at this machine gets to ask for another PIN. Showing one after a failed
@@ -371,7 +372,9 @@ async fn serve(options: host::Options) -> Result<()> {
         |notice| match notice {
             Notice::Paired(device) => println!("Paired with {}", device.name),
             Notice::PairingFailed(error) => println!("Pairing failed: {error}"),
-            Notice::Viewing(name, address) => println!("{name} is viewing, from {address}"),
+            Notice::Viewing(device, address) => {
+                println!("{} is viewing, from {address}", device.name)
+            }
             Notice::Left(name, None) => println!("{name} left"),
             Notice::Left(name, Some(error)) => println!("{name} left: {error}"),
         },
