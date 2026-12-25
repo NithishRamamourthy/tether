@@ -20,6 +20,7 @@ mod window;
 pub use error::{Result, ViewerError};
 pub use simulate::Simulation;
 
+use input::cursor::Cursor;
 use link::Link;
 use media::clock::{self, Ns};
 use media::handoff::Handoff;
@@ -27,8 +28,9 @@ use media::present::PresentMode;
 use media::{EncodedFrame, Gpu, Size};
 use net::media::Role;
 use net::{DeviceId, Node, Session, control};
-use proto::wire::{Control, CursorState, Start, VideoCodec};
+use proto::wire::{Control, CursorShape, CursorState, Start, VideoCodec};
 use stats::{Stats, Summary};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -43,6 +45,8 @@ const START_LIMIT: Duration = Duration::from_secs(5);
 /// The host answers 40 times a second, so this long without a word means it is gone.
 const SILENCE_LIMIT: Duration = Duration::from_millis(2500);
 const RETRY_INTERVAL: Duration = Duration::from_millis(500);
+/// Twice as many as the host remembers.
+const MAX_SHAPES: usize = 128;
 const REPORT_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug)]
@@ -109,6 +113,8 @@ struct Viewer {
     picture: Mutex<Size>,
     /// `None` until the host has told.
     host_cursor: Mutex<Option<CursorState>>,
+    /// The host's pointer images by [`CursorShape::id`].
+    shapes: Mutex<BTreeMap<u32, Cursor>>,
     link: Mutex<Option<Arc<Link>>>,
     /// Totals of the links that have ended.
     ended: Mutex<Ended>,
@@ -137,6 +143,20 @@ impl Viewer {
         if look(previous) != look(cursor) {
             window::cursor_changed(self.window);
         }
+    }
+
+    fn add_shape(&self, shape: &CursorShape) {
+        // Without it, the usual arrow is shown.
+        let Some(cursor) = Cursor::new(shape) else {
+            return;
+        };
+        let mut shapes = lock(&self.shapes);
+        shapes.insert(shape.id, cursor);
+        if shapes.len() > MAX_SHAPES {
+            shapes.pop_first();
+        }
+        drop(shapes);
+        window::cursor_changed(self.window);
     }
 
     fn stop(&self) {
@@ -181,6 +201,7 @@ pub fn run(
         stats: Mutex::new(Stats::new(options.csv.is_some())),
         picture: Mutex::default(),
         host_cursor: Mutex::default(),
+        shapes: Mutex::default(),
         link: Mutex::default(),
         ended: Mutex::default(),
         error: Mutex::default(),
@@ -345,6 +366,8 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
     reader.abort();
     *lock(&viewer.link) = None;
     viewer.host_cursor_is(None);
+    // The host counts from the start again.
+    lock(&viewer.shapes).clear();
     let _ = tokio::task::spawn_blocking(move || {
         let _ = receive.join();
         let _ = report.join();
@@ -381,6 +404,7 @@ async fn watch(
             () = viewer.stop.notified() => return Ok(()),
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(ViewerError::Host(reason)),
+                Some(Control::CursorShape(shape)) => viewer.add_shape(&shape),
                 Some(_) => {}
                 None => {
                     // The stream ended, so the connection is about to.

@@ -5,7 +5,7 @@
 //! send thread:     Handoff -> packets and parity -> UDP
 //! receive thread:  UDP -> reports -> bitrate, parity, keyframes
 //!                      -> input -> Windows
-//! cursor thread:   where the pointer is, and whether it is visible -> UDP
+//! cursor thread:   the pointer's position and visibility -> UDP, its image -> QUIC
 //! ```
 
 mod cursor;
@@ -71,7 +71,10 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
         spawn("receive", &shared, &say, move |s| receive::run(s, receiver))?,
         spawn("send", &shared, &say, send::run)?,
         spawn("video", &shared, &say, video::run)?,
-        spawn("cursor", &shared, &say, cursor::run)?,
+        spawn("cursor", &shared, &say, {
+            let say = say.clone();
+            move |s| cursor::run(s, &say)
+        })?,
     ];
     let started = Control::Started { port };
     let mut result = control::send(&mut session.control.0, &started).await;

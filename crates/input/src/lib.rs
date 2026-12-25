@@ -2,6 +2,7 @@
 //!
 //! Nothing here logs or stores what is typed.
 
+pub mod cursor;
 pub mod inject;
 pub mod keys;
 pub mod order;
