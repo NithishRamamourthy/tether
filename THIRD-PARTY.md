@@ -10,9 +10,10 @@ Tether's own code is under the [MIT License](LICENSE). It uses the following, ea
 | Steam Streaming Speakers, by Valve | Proprietary | Not included. Tether installs the copy that Steam has put on the machine |
 | Rust libraries, listed in `Cargo.lock` | Mostly MIT or Apache 2.0; also BSD, ISC, Zlib, BSL 1.0, Unicode 3.0 and WTFPL | Built into the program |
 | AndroidX and Jetpack Compose, Kotlin | Apache 2.0 | Built into the Android app |
+| [Open-Meteo](https://open-meteo.com) | CC BY 4.0 for its data | Not included. The Android app asks it for the weather in the city that the user typed, and names it there |
 | Fonts Figtree and Literata | SIL Open Font License 1.1 | Built into the Android app, with their licences in `android/licenses` |
 | Fonts that come with egui | SIL Open Font License 1.1, Ubuntu Font Licence 1.0 and others | Built into the program |
 
-Sunshine, Moonlight and TailRemote inspired Tether. No code was copied from them.
+Sunshine, Moonlight and TailRemote inspired Tether, and [PhoneBox](https://github.com/ersinkoc/phonebox) its panel. No code was copied from them.
 
 **Before giving releases to other people:** the licences of the Rust libraries ask for their texts to come along, and the releases do not contain them yet. `cargo about` can collect them.
