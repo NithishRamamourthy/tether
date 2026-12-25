@@ -24,9 +24,18 @@ something to stream.
   --wait-gpu                Count a frame as presented once the GPU has finished it.
                             Truer latency, but it lowers the highest possible rate
   --csv PATH                Write one row per frame, and a .txt summary next to it
+  --panel off|hidden|shown  The viewer's panel over the stream (default off). `hidden`
+                            means that it could be opened, as in the app
   --no-motion               Do not open the animated window
   --fullscreen              Cover the display with the stream window
   -h, --help                Show this help";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelMode {
+    Off,
+    Hidden,
+    Shown,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -41,6 +50,7 @@ pub struct Options {
     pub csv: Option<PathBuf>,
     pub motion: bool,
     pub fullscreen: bool,
+    pub panel: PanelMode,
 }
 
 impl Default for Options {
@@ -57,6 +67,7 @@ impl Default for Options {
             csv: None,
             motion: true,
             fullscreen: false,
+            panel: PanelMode::Off,
         }
     }
 }
@@ -113,6 +124,18 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
                     }
                 }
             }
+            "--panel" => {
+                options.panel = match value()? {
+                    "off" => PanelMode::Off,
+                    "hidden" => PanelMode::Hidden,
+                    "shown" => PanelMode::Shown,
+                    other => {
+                        return Err(format!(
+                            "--panel must be off, hidden or shown, not `{other}`"
+                        ));
+                    }
+                }
+            }
             "--csv" => options.csv = Some(csv_path(value()?)?),
             "--wait-gpu" => options.wait_gpu = true,
             "--no-motion" => options.motion = false,
@@ -165,7 +188,8 @@ mod tests {
     #[test]
     fn every_option() {
         let line = "loopback --display 1 --codec av1 --seconds 5 --warmup 0 --fps 90 \
-                    --bitrate 60 --present vsync --csv out/a.csv --no-motion --fullscreen";
+                    --bitrate 60 --present vsync --csv out/a.csv --no-motion --fullscreen \
+                    --panel shown";
         assert_eq!(
             parse_line(line),
             Ok(Command::Loopback(Options {
@@ -180,6 +204,7 @@ mod tests {
                 csv: Some("out/a.csv".into()),
                 motion: false,
                 fullscreen: true,
+                panel: PanelMode::Shown,
             }))
         );
     }
@@ -203,6 +228,7 @@ mod tests {
             ("loopback --codec h264", "`h264`"),
             ("loopback --present fast", "`fast`"),
             ("loopback --csv out.txt", ".csv"),
+            ("loopback --panel on", "`on`"),
         ] {
             let error = parse_line(line).unwrap_err();
             assert!(error.contains(expected), "{line}: {error}");
