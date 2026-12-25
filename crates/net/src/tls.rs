@@ -27,6 +27,9 @@ pub const WAKING: &[u8] = b"tether-waking/1";
 /// A paired phone shows this device's panel. It is no session, so it disturbs none.
 pub const PANEL: &[u8] = b"tether-panel/1";
 
+/// Two paired computers that share a mouse and a keyboard. It is no session either.
+pub const MOUSE: &[u8] = b"tether-mouse/1";
+
 #[derive(Debug)]
 struct Verifier {
     provider: Arc<CryptoProvider>,
@@ -169,6 +172,7 @@ pub fn server(identity: &Identity) -> Result<quinn::ServerConfig> {
         GREETING,
         WAKING,
         PANEL,
+        MOUSE,
     ]
     .map(<[u8]>::to_vec)
     .into();

@@ -2,14 +2,17 @@
 //! results in [`State`], which the window draws.
 
 mod away;
+mod mouse_link;
 pub mod reach;
 pub mod why;
 
 use crate::deck::{Rights, User};
-use crate::settings::Settings;
+use crate::mice::{self, Mice};
+use crate::settings::{Purpose, Settings};
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name};
 use away::Away;
+use mouse::Side;
 use net::discovery::{Change, Discovery, Found, Kind};
 use net::{Device, DeviceId, Node, PORT, Pin, Store};
 use reach::{Changes, Reach};
@@ -17,7 +20,8 @@ use std::net::{IpAddr, SocketAddr};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
@@ -48,6 +52,9 @@ pub struct State {
     pub reach: Reach,
     pub message: Option<Message>,
     pub away: Away,
+    /// The mouse that is shared by this process, or else by the agent.
+    pub mouse: Option<mice::Shared>,
+    pub mouse_at_agent: Option<mice::Shared>,
     /// A device that has just been paired, and an older entry with the same name.
     pub twins: Option<(DeviceId, DeviceId)>,
     pub why: Option<Why>,
@@ -63,14 +70,22 @@ pub enum Pairing {
     Done(String),
 }
 
+/// What the viewer reads from its input.
+pub const PAUSE: &str = "pause";
+pub const RESUME: &str = "resume";
+
 pub struct Viewing {
     pub id: DeviceId,
     /// What is going on, or how it is going once `connected`.
     pub status: String,
     pub connected: bool,
     pub second_monitor: bool,
+    /// The user works on this device again, and the connection stays.
+    pub paused: bool,
     /// The address that it is connected to.
     at: Option<IpAddr>,
+    /// The number of its process.
+    process: u32,
     /// Dropping it asks the viewer to quit.
     input: Option<ChildStdin>,
 }
@@ -80,6 +95,11 @@ impl Viewing {
     fn hear(&mut self, line: String) {
         if self.input.is_none() {
             return; // It is about to quit.
+        }
+        if line == viewer::PAUSED || line == viewer::RESUMED {
+            self.paused = line == viewer::PAUSED;
+            self.status.clear();
+            return;
         }
         self.at = away::connected_to(&line).or(self.at);
         let measured = measurements(&line);
@@ -131,6 +151,9 @@ struct Shared {
     ask_tailscale: Notify,
     second: host::second::SecondMonitor,
     dismiss: Arc<Notify>,
+    mice: Arc<Mice>,
+    /// The user has stopped sharing the mouse, so it must not start by itself.
+    mouse_is_over: AtomicBool,
     changes: Changes,
     installed_copy: bool,
 }
@@ -146,9 +169,19 @@ impl Backend {
             devices: store.devices()?,
             ..State::default()
         };
-        let shared = Arc::new(Shared {
+        let settings = Settings::load(&folder)?;
+        let shared = Arc::new_cyclic(|shared: &Weak<Shared>| Shared {
+            mice: Mice::new({
+                let shared = shared.clone();
+                move |news| {
+                    if let Some(shared) = shared.upgrade() {
+                        shared.hear_of_mouse(news);
+                    }
+                }
+            }),
+            mouse_is_over: AtomicBool::new(false),
             context,
-            settings: Mutex::new(Settings::load(&folder)?),
+            settings: Mutex::new(settings),
             folder,
             state: Mutex::new(state),
             share_changed: Notify::new(),
@@ -163,6 +196,7 @@ impl Backend {
         runtime.spawn(shared.clone().watch_monitor());
         runtime.spawn(shared.clone().watch_presence());
         runtime.spawn(shared.clone().watch_tailscale());
+        runtime.spawn(shared.clone().share_mouse_by_itself());
         Ok(Self { runtime, shared })
     }
 
@@ -248,6 +282,35 @@ impl Backend {
         self.shared.save(&settings);
     }
 
+    pub fn choose(&self, purpose: Purpose) {
+        let mut settings = lock(&self.shared.settings);
+        settings.purpose = purpose;
+        self.shared.save(&settings);
+    }
+
+    /// Remembers where this device stands, seen from the other one.
+    pub fn place(&self, id: DeviceId, side: Side) {
+        let mut settings = lock(&self.shared.settings);
+        settings.sides.insert(id.to_string(), side);
+        self.shared.save(&settings);
+        drop(settings);
+        self.shared.mice.ask(mouse::Request::Place(side));
+    }
+
+    /// Asks the viewer to give this device back to the user for a while, or to go on. It says when
+    /// it has done so.
+    pub fn pause_viewing(&self, paused: bool) {
+        use std::io::Write;
+        if let Some(viewing) = &mut self.state().viewing
+            && let Some(input) = &mut viewing.input
+        {
+            crate::system::let_come_to_front(viewing.process);
+            let word = if paused { PAUSE } else { RESUME };
+            // If it is gone, that is about to be noticed anyway.
+            let _ = writeln!(input, "{word}");
+        }
+    }
+
     /// The new entry takes the place of the old one, and its name.
     pub fn replace(&self, new: DeviceId, old: DeviceId) {
         {
@@ -279,11 +342,13 @@ impl Backend {
 
     /// Starts the viewer as a process of its own, so that nothing here can disturb it.
     pub fn view(&self, id: DeviceId, second_monitor: bool) {
-        let settings = self.settings();
-        let mut state = self.state();
-        if state.viewing.is_some() {
+        if self.state().viewing.is_some() {
             return;
         }
+        // Both at once would pull the pointer to and fro. It may come back by itself afterwards.
+        self.end_mouse();
+        let settings = self.settings();
+        let mut state = self.state();
         state.message = None;
         let device = state.devices.iter().find(|d| d.id == id);
         let addresses = device.map_or(vec![], |device| state.addresses(&settings, device));
@@ -317,7 +382,9 @@ impl Backend {
             status: "Connecting".into(),
             connected: false,
             second_monitor,
+            paused: false,
             at: None,
+            process: child.id(),
             input: child.stdin.take(),
         });
         let (Some(output), Some(errors)) = (child.stdout.take(), child.stderr.take()) else {
@@ -408,6 +475,7 @@ impl Backend {
     /// Says goodbye to the other devices. If the second monitor is in use, its guard removes it
     /// as soon as this process has ended.
     pub fn shut_down(&self) {
+        self.shared.mice.stop();
         let node = {
             let mut state = self.state();
             state.viewing = None;
@@ -434,7 +502,7 @@ impl State {
         });
     }
 
-    fn fail(&mut self, error: impl ToString) {
+    pub fn fail(&mut self, error: impl ToString) {
         self.message = Some(Message {
             text: error.to_string(),
             is_error: true,
@@ -540,6 +608,9 @@ impl Shared {
     }
 
     fn forget(&self, id: DeviceId) {
+        if self.mice.now().is_some_and(|now| now.id == id) {
+            self.mice.stop();
+        }
         self.update(|state| {
             if let Some(node) = &state.node
                 && let Err(error) = node.store().remove(id)
@@ -678,10 +749,26 @@ impl Shared {
             let shared = self.clone();
             move |notice| shared.update(|state| state.notice(notice))
         };
+        let share_mouse = {
+            let (shared, own) = (self.clone(), node.id());
+            move |link: net::Mouse| {
+                let settings = shared.clone();
+                let options = move || {
+                    let settings = lock(&settings.settings);
+                    let clipboard = settings.share_clipboard;
+                    (!settings.share_view_only).then(|| (settings.mouse_options(), clipboard))
+                };
+                // Whoever looks at the other device from here has its mouse already.
+                if lock(&shared.state).viewing.is_some() {
+                    return link.refuse();
+                }
+                shared.mice.accept(link, own, options);
+            }
+        };
         // Without sharing, nobody knows the port. Refuse all the same.
         let serve = async {
             if share {
-                share::run(&mut events, options, user, rights, tell).await;
+                share::run(&mut events, options, user, rights, share_mouse, tell).await;
             } else {
                 while events.recv().await.is_some() {}
             }

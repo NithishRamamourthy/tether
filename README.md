@@ -2,11 +2,12 @@
 
 Use one Windows PC from another, or turn your laptop into a second monitor, with as little delay as possible. One app for both machines, written in Rust, and one for Android phones and TVs.
 
-![Home page, with buttons to extend the desktop to this laptop and to control the other device, and the list of paired devices](docs/images/home.png)
+![Home page: both screens side by side in a landscape, and below them the choice between sharing the mouse, a second monitor and control](docs/images/home.png)
 
 ## What it does
 
 - **Second monitor with one click.** The laptop becomes an extra display of the PC, in its own resolution and refresh rate.
+- **One mouse and keyboard for both PCs.** Push the pointer over the edge of one screen and it goes on at the other. No video is sent, and it works in both directions.
 - **Remote control** with sound, keyboard, mouse and gamepads.
 - **From a phone or TV** too: play with an on-screen gamepad or a real controller, type, and use the whole desktop.
 - **A panel for your desk**: the phone shows how the PC is doing, what is playing and more, and has buttons for the PC.
@@ -17,17 +18,17 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.2.0. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.3.0. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.2.0-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-0.2.0-x64.msi) |
-| Android phone | [Tether-Android-Phone-0.3.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-Android-Phone-0.3.0.apk) |
-| Android TV | [Tether-Android-TV-0.3.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-Android-TV-0.3.0.apk) |
+| Windows PC or laptop | [Tether-0.3.0-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.3.0/Tether-0.3.0-x64.msi) |
+| Android phone | [Tether-Android-Phone-0.3.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.3.0/Tether-Android-Phone-0.3.0.apk) |
+| Android TV | [Tether-Android-TV-0.3.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.3.0/Tether-Android-TV-0.3.0.apk) |
 
-There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-0.2.0-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.3.0/Tether-0.3.0-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 > [!TIP]
 > This repository is private, so the links only work while you are signed in to GitHub.
@@ -58,19 +59,33 @@ Games need [ViGEmBus](https://github.com/nefarius/ViGEmBus) on the PC. Using the
 
 ## Use
 
-Choose **Extend to this laptop** for a second monitor, or **Control** to see and use the other machine's screen. While viewing, hold `Ctrl+Alt+Shift` and press:
+On **Home**, choose what the other machine is for, then **Start**:
+
+- **Share mouse**: one mouse and keyboard for both. Drag the laptop in the picture to where it really stands, then push the pointer over that edge. From then on, it starts by itself when both are on the network.
+- **Second monitor**: this screen becomes an extra display of the other machine.
+- **Control**: see and use the other machine's screen.
+
+**Pause** gives each machine its own mouse and keyboard back, and **Resume** goes on where you were. A paused video window waits in the taskbar.
+
+In all three, hold `Ctrl+Alt+Shift` and press:
 
 | Key | What it does |
 |---|---|
-| `S` | Shows the delay and other measurements, with buttons for full screen and disconnecting |
-| `Z` | Gives the keyboard and mouse back to this machine, or takes them again |
+| `Q` | Pauses, or goes on |
+| `Z` | Brings the keyboard and mouse back to this machine, or gives them away |
+
+These work while viewing:
+
+| Key | What it does |
+|---|---|
+| `S` | Shows the delay and other measurements, with buttons to pause, for full screen and to stop |
 | `X` | Switches between full screen and a window |
+| `W` | Stops |
 | `End` or `Delete` | Presses Ctrl+Alt+Del on the other machine, if it can be reached before sign-in |
-| `Q` | Quits |
 
 | This device | Settings | Measurements |
 |---|---|---|
-| ![Page about this device, with pairing, second monitor and drivers](docs/images/this-device.png) | ![Settings for viewing another device](docs/images/settings.png) | ![Panel with delay, frame rate, bitrate and losses](docs/images/measurements.png) |
+| ![Page about this device, with pairing, second monitor and drivers](docs/images/this-device.png) | ![Settings, with a group for the shared mouse](docs/images/settings.png) | ![Panel with delay, frame rate, bitrate and losses](docs/images/measurements.png) |
 
 The measurements in the picture are from one laptop viewing itself.
 
@@ -148,7 +163,7 @@ The page **Controller** in the app changes them. A TV remote works as well: its 
 
 ### Your devices
 
-Home lists every paired device.
+Home shows every paired device. More is on the page **This PC** or **This laptop**:
 
 - **Rename** gives a device your own name for it, on this machine only.
 - **Remove** takes it off the list. It then needs a new code to connect.
@@ -171,6 +186,8 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 
 - The panel has only been tried with an Android emulator and one laptop. Apple Music, Discord, Steam and Epic games, and the power buttons have not been tried for real.
 - The panel does not work while Tether runs as administrator.
+- Sharing the mouse has been tried with a stand-in for the second machine, not between two real ones yet. It works between Windows machines only, and not while one views the other. Files cannot be dragged across.
+- While a program with administrator rights is in front, the shared mouse and keyboard may not reach it, or may not leave it.
 - One viewer at a time, and one display of the other machine.
 - Cut (`Ctrl+X`) only copies, and files cannot be dragged into the viewer.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.

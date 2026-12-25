@@ -492,6 +492,7 @@ fn uninstall_now(driver: bool) -> Result<()> {
     attempt("Keys of the service", vault::delete().map_err(Into::into));
     attempt("Firewall", firewall::remove().map_err(Into::into));
     attempt("Start menu", remove_shortcut());
+    crate::autostart::remove_for_all();
     let in_use = files::delete(&folder);
     let later = in_use.iter().try_for_each(|path| files::delete_later(path));
     attempt("Files", later.map_err(Into::into));

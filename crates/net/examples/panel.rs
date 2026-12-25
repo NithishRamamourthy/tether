@@ -34,6 +34,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     println!("PIN {}", node.show_pin()?);
     while let Some(event) = events.recv().await {
         match event {
+            Event::Mouse(mouse) => mouse.refuse(),
             Event::Panel(panel) => {
                 println!("panel of {}", panel.device.name);
                 let pictures = pictures.clone();

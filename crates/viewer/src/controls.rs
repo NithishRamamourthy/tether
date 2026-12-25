@@ -13,19 +13,25 @@
 use crate::panel::{Button, Opened, Place};
 use crate::window::{self, Window};
 use crate::{Viewer, lock};
-use input::{TAG, keys};
+use input::TAG;
+use input::keys::{self, modifier};
 use media::Size;
 use media::present::fit;
 use proto::wire::{CursorState, InputEvent, MouseButton};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+/// The number of the shortcut that works anywhere while paused.
+const RESUME_KEY: i32 = 1;
+/// The keys of the shortcut may still be held when the window has gone.
+const KEYS_HELD: Duration = Duration::from_millis(600);
 const FOCUS_TIMER: usize = 1;
 /// In milliseconds.
 const FOCUS_INTERVAL: u32 = 100;
@@ -57,27 +63,13 @@ struct Controls {
     /// The panel's button under the pointer, and the one that the mouse button went down on.
     hovered: Cell<Option<Button>>,
     pressed: Cell<Option<Button>>,
+    paused_at: Cell<Option<Instant>>,
 }
 
 /// Its scan code.
 const LEFT_CTRL: u8 = 0x1D;
 const ALT: u8 = 4 | 8;
 const WINDOWS: u8 = 64 | 128;
-
-/// The bit of a key in [`Controls::modifiers`], or zero.
-fn modifier(key: VIRTUAL_KEY) -> u8 {
-    match key {
-        VK_LCONTROL => 1,
-        VK_RCONTROL => 2,
-        VK_LMENU => 4,
-        VK_RMENU => 8,
-        VK_LSHIFT => 16,
-        VK_RSHIFT => 32,
-        VK_LWIN => 64,
-        VK_RWIN => 128,
-        _ => 0,
-    }
-}
 
 /// Whether Windows itself acts on this key, with those modifiers held.
 fn is_for_windows(key: VIRTUAL_KEY, held: u8) -> bool {
@@ -130,6 +122,7 @@ pub fn attach(viewer: Arc<Viewer>, window: &Window) -> Attached {
         panel: Cell::default(),
         hovered: Cell::default(),
         pressed: Cell::default(),
+        paused_at: Cell::default(),
     });
     if controls.viewer.options.measurements {
         controls.panel.set(Opened::Quietly);
@@ -159,6 +152,13 @@ pub fn cursor_changed() {
     }
 }
 
+/// Pauses, or goes on.
+pub fn pause(paused: bool) {
+    if let Some(controls) = controls() {
+        controls.pause(paused);
+    }
+}
+
 /// Returns `None` for messages that need the usual treatment.
 pub fn handle(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let controls = controls()?;
@@ -171,7 +171,20 @@ pub fn handle(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
             controls.check_focus();
             controls.check_hovered();
         }
+        WM_HOTKEY if wparam.0 == RESUME_KEY as usize => {
+            if controls
+                .paused_at
+                .get()
+                .is_some_and(|at| at.elapsed() > KEYS_HELD)
+            {
+                controls.pause(false);
+            }
+        }
         WM_SIZE | WM_MOVE | WM_DPICHANGED => {
+            // The user has brought the window back.
+            if message == WM_SIZE && wparam.0 as u32 != SIZE_MINIMIZED {
+                controls.pause(false);
+            }
             controls.hold_pointer();
             controls.viewer.panel.window_changed();
             return None;
@@ -272,6 +285,31 @@ impl Controls {
             self.buttons.set(0);
         }
         self.update_mode();
+    }
+
+    /// While paused, the window is out of the way, and this machine has its keyboard and mouse.
+    fn pause(&self, paused: bool) {
+        if paused == self.viewer.paused() {
+            return;
+        }
+        if paused {
+            // While the host still listens.
+            self.send(InputEvent::ReleaseAll);
+        }
+        self.viewer.pause(paused);
+        let keys = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
+        // SAFETY: plain calls for a window of this thread. Without the shortcut, the taskbar and
+        // Tether's own window still bring the picture back.
+        unsafe {
+            if paused {
+                let key = VK_Q.0.into();
+                let _ = RegisterHotKey(Some(self.window), RESUME_KEY, keys, key);
+            } else {
+                let _ = UnregisterHotKey(Some(self.window), RESUME_KEY);
+            }
+        }
+        self.paused_at.set(paused.then(Instant::now));
+        window::minimise(self.window, paused);
     }
 
     /// Whether the local pointer goes where the host's mouse moves it.
@@ -378,7 +416,8 @@ impl Controls {
             WM_LBUTTONDOWN => self.pressed.set(over),
             WM_LBUTTONUP => match self.pressed.take().filter(|b| over == Some(*b)) {
                 Some(Button::Fullscreen) => window::toggle_fullscreen(self.window),
-                Some(Button::Disconnect) => window::finish(self.window.0 as isize),
+                Some(Button::Pause) => self.pause(true),
+                Some(Button::Stop) => window::finish(self.window.0 as isize),
                 None => {}
             },
             _ => {}
@@ -612,7 +651,7 @@ impl Controls {
         } else {
             held & !modifier
         });
-        if down && held & 3 != 0 && held & 12 != 0 && held & 48 != 0 {
+        if down && keys::is_shortcut(held) {
             match virtual_key {
                 VK_Z => self.toggle_mouse(),
                 VK_S => self.toggle_panel(),
@@ -627,7 +666,9 @@ impl Controls {
                         self.viewer.attention.notify_one();
                     }
                 }
-                VK_Q => window::finish(self.window.0 as isize),
+                // Not from within the hook, which has to be quick.
+                VK_Q => window::pause(self.window.0 as isize, true),
+                VK_W => window::finish(self.window.0 as isize),
                 _ => return self.forward(key, held),
             }
             return true;
@@ -705,22 +746,6 @@ mod tests {
             // Whoever saw it go down also sees it go up, whatever is held by then.
             assert_eq!(share_out(key, 0, false), BOTH);
         }
-    }
-
-    #[test]
-    fn each_modifier_has_its_own_bit() {
-        let all = [
-            VK_LCONTROL,
-            VK_RCONTROL,
-            VK_LMENU,
-            VK_RMENU,
-            VK_LSHIFT,
-            VK_RSHIFT,
-            VK_LWIN,
-            VK_RWIN,
-        ];
-        assert_eq!(all.map(modifier).iter().sum::<u8>(), u8::MAX);
-        assert_eq!(modifier(VK_A), 0);
     }
 
     #[test]

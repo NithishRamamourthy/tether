@@ -74,6 +74,11 @@ impl Injector {
         }
     }
 
+    /// Moves the pointer to a desktop pixel.
+    pub fn move_to(&self, x: i32, y: i32) {
+        move_to(x, y);
+    }
+
     pub fn release_all(&mut self) {
         for (scan, extended) in self.keys.drain(..) {
             send_key(scan, extended, false);
@@ -87,6 +92,45 @@ impl Injector {
 impl Drop for Injector {
     fn drop(&mut self) {
         self.release_all();
+    }
+}
+
+/// Lets go of every key that Windows believes to be held, for when the hands go on elsewhere.
+pub fn release_held_keys() {
+    /// Belongs to no key. Between Alt or Windows and its release, it keeps menus closed.
+    const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+    let key = |key: VIRTUAL_KEY, up: bool| {
+        let mut flags = KEYBD_EVENT_FLAGS(0);
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        send(INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    dwFlags: flags,
+                    dwExtraInfo: TAG,
+                    ..Default::default()
+                },
+            },
+        });
+    };
+    let mut first = true;
+    // The first numbers are mouse buttons.
+    for code in 8..=254u16 {
+        let which = VIRTUAL_KEY(code);
+        // These three stand for whichever side is held, which has a number of its own.
+        let is_either = matches!(which, VK_SHIFT | VK_CONTROL | VK_MENU);
+        // SAFETY: a plain call.
+        if is_either || unsafe { GetAsyncKeyState(code.into()) } >= 0 {
+            continue;
+        }
+        if std::mem::take(&mut first) {
+            key(NOTHING, false);
+            key(NOTHING, true);
+        }
+        key(which, true);
     }
 }
 

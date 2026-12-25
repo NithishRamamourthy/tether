@@ -6,7 +6,7 @@
 use net::{Device, DeviceId};
 
 /// Raise it with every change. The two sides can differ while an update is under way.
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 pub const MAX_LEN: usize = 64 << 10;
 const MAX_TEXT: usize = 8 << 10;
 const MAX_DEVICES: usize = 100;
@@ -28,6 +28,9 @@ pub enum Request {
     HidePin,
     /// Ends the session of whoever views this machine now.
     Disconnect,
+    /// Pauses the shared mouse, or goes on.
+    PauseMouse(bool),
+    StopMouse,
 }
 
 /// How the last pairing went.
@@ -47,11 +50,20 @@ pub struct Status {
     pub problem: Option<String>,
     pub paired: Paired,
     pub settings: String,
+    /// The mouse that another device shares with this one.
+    pub mouse: Option<Mouse>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mouse {
+    pub id: DeviceId,
+    pub paused: bool,
+    pub there: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
-    Status(Status),
+    Status(Box<Status>),
     Done,
     Pin(String),
     Failed(String),
@@ -160,6 +172,8 @@ impl Request {
             Self::ShowPin => out.push(4),
             Self::HidePin => out.push(5),
             Self::Disconnect => out.push(6),
+            Self::PauseMouse(paused) => out.extend([7, (*paused).into()]),
+            Self::StopMouse => out.push(8),
         }
         out
     }
@@ -173,6 +187,8 @@ impl Request {
             4 => Self::ShowPin,
             5 => Self::HidePin,
             6 => Self::Disconnect,
+            7 => Self::PauseMouse(r.bool()?),
+            8 => Self::StopMouse,
             _ => return Err(Malformed),
         };
         r.end()?;
@@ -184,7 +200,12 @@ impl Request {
     pub fn needs_administrator(&self) -> bool {
         match self {
             Self::ShowPin | Self::HidePin => true,
-            Self::Status | Self::Settings(_) | Self::Forget(_) | Self::Disconnect => false,
+            Self::Status
+            | Self::Settings(_)
+            | Self::Forget(_)
+            | Self::Disconnect
+            | Self::PauseMouse(_)
+            | Self::StopMouse => false,
         }
     }
 }
@@ -212,6 +233,13 @@ impl Answer {
                 out.push(status.paired.worked.into());
                 write_text(&mut out, &status.paired.words);
                 write_text(&mut out, &status.settings);
+                out.push(status.mouse.is_some().into());
+                if let Some(mouse) = &status.mouse {
+                    write_text(&mut out, &mouse.id.to_string());
+                    out.push(mouse.paused.into());
+                    out.push(mouse.there.is_some().into());
+                    out.push(mouse.there.unwrap_or_default().into());
+                }
             }
             Self::Done => out.push(2),
             Self::Pin(pin) => {
@@ -239,7 +267,7 @@ impl Answer {
                 for _ in 0..count {
                     devices.push(r.device()?);
                 }
-                Self::Status(Status {
+                Self::Status(Box::new(Status {
                     id,
                     devices,
                     viewed_by: if r.bool()? { Some(r.device()?) } else { None },
@@ -250,7 +278,19 @@ impl Answer {
                         words: r.text()?,
                     },
                     settings: r.text()?,
-                })
+                    mouse: if r.bool()? {
+                        Some(Mouse {
+                            id: r.id()?,
+                            paused: r.bool()?,
+                            there: match (r.bool()?, r.bool()?) {
+                                (true, there) => Some(there),
+                                (false, _) => None,
+                            },
+                        })
+                    } else {
+                        None
+                    },
+                }))
             }
             2 => Self::Done,
             3 => Self::Pin(r.text()?),
@@ -289,6 +329,11 @@ mod tests {
                 words: "PC é".into(),
             },
             settings: "share = true\n".into(),
+            mouse: Some(Mouse {
+                id: id('b'),
+                paused: false,
+                there: Some(true),
+            }),
         }
     }
 
@@ -301,6 +346,8 @@ mod tests {
             Request::ShowPin,
             Request::HidePin,
             Request::Disconnect,
+            Request::PauseMouse(true),
+            Request::StopMouse,
         ] {
             let bytes = request.encode();
             assert_eq!(Request::parse(&bytes).unwrap(), request);
@@ -316,7 +363,7 @@ mod tests {
     #[test]
     fn answers_round_trip() {
         for answer in [
-            Answer::Status(status()),
+            Answer::Status(status().into()),
             Answer::Done,
             Answer::Pin("012345".into()),
             Answer::Failed("no".into()),
@@ -341,7 +388,7 @@ mod tests {
             300
         ];
         large.settings = "é".repeat(MAX_TEXT);
-        let bytes = Answer::Status(large).encode();
+        let bytes = Answer::Status(large.into()).encode();
         assert!(bytes.len() <= MAX_LEN, "{}", bytes.len());
         let Answer::Status(read) = Answer::parse(&bytes).unwrap() else {
             panic!("not a status");
@@ -365,7 +412,7 @@ mod tests {
         }
 
         #[test]
-        fn known_tags_with_random_bodies(tag in 0u8..7, mut bytes in prop::collection::vec(any::<u8>(), 0..400)) {
+        fn known_tags_with_random_bodies(tag in 0u8..9, mut bytes in prop::collection::vec(any::<u8>(), 0..400)) {
             bytes.splice(0..0, [VERSION, tag]);
             let _ = Request::parse(&bytes);
             let _ = Answer::parse(&bytes);
@@ -373,7 +420,7 @@ mod tests {
 
         #[test]
         fn a_damaged_status_is_an_error_or_a_status(at in 0usize..200, value in any::<u8>()) {
-            let mut bytes = Answer::Status(status()).encode();
+            let mut bytes = Answer::Status(status().into()).encode();
             let at = at % bytes.len();
             bytes[at] = value;
             let _ = Answer::parse(&bytes);

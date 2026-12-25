@@ -7,7 +7,7 @@ use crate::agent::message::{Answer, Request, Status};
 use crate::agent::pipe::{Kind, PipeError, ask};
 use crate::dialog::{self, Outcome};
 use crate::service::{self, State};
-use crate::{install, rights, vault};
+use crate::{install, mice, rights, vault};
 use net::DeviceId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
@@ -118,6 +118,17 @@ impl Backend {
         true
     }
 
+    /// Passes a wish about the shared mouse on.
+    pub(super) fn ask_agent_about_mouse(&self, request: Request) {
+        if !self.has_service() {
+            return;
+        }
+        let shared = self.shared.clone();
+        self.runtime.spawn(async move {
+            shared.report(ask(Kind::User, &request).await);
+        });
+    }
+
     /// Shows a code by way of the agent. Returns whether there is one.
     pub(super) fn show_agent_pin(&self) -> bool {
         let has_service = self.has_service();
@@ -225,7 +236,7 @@ impl Shared {
         while self.has_service().await {
             let before = self.changes.now();
             match ask(Kind::User, &Request::Status).await {
-                Ok(Answer::Status(status)) => self.hear(status, before),
+                Ok(Answer::Status(status)) => self.hear(*status, before),
                 Ok(_) => {}
                 Err(PipeError::Io(_) | PipeError::Silent) => self.update(|state| {
                     state.share_problem = Some("Tether's service is starting.".into());
@@ -238,6 +249,7 @@ impl Shared {
         }
         self.update(|state| {
             state.viewed_by = None;
+            state.mouse_at_agent = None;
             state.reach.kept_out.clear();
         });
     }
@@ -278,6 +290,14 @@ impl Shared {
             let unknown = vault::new_devices(&state.devices, &status.devices, own);
             state.reach.kept_out = unknown.iter().map(|d| d.id).collect();
             state.viewed_by = status.viewed_by;
+            let mouse = status.mouse.map(|mouse| mice::Shared {
+                id: mouse.id,
+                connected: true,
+                paused: mouse.paused,
+                there: mouse.there,
+                status: "",
+            });
+            state.mouse_at_agent = mouse;
             state.share_problem = status.problem;
             let paired = status.paired;
             let told = state.reach.told.replace(paired.number);

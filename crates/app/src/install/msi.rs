@@ -94,6 +94,7 @@ fn add_speaker() {
 
 /// Goes on after an error, so that as much as possible is removed.
 fn remove() -> Result<()> {
+    crate::autostart::remove_for_all();
     let service = remove_service();
     firewall::remove()?;
     service

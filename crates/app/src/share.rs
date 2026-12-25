@@ -20,6 +20,7 @@ pub async fn run(
     options: impl Fn() -> host::Options,
     user: User,
     rights: impl Fn(DeviceId) -> Option<Rights> + Clone + Send + Sync + 'static,
+    share_mouse: impl Fn(net::Mouse),
     tell: impl Fn(Notice) + Clone + Send + 'static,
 ) {
     let mut current: Option<(net::Connection, JoinHandle<()>)> = None;
@@ -28,6 +29,7 @@ pub async fn run(
         match event {
             Event::Paired(device) => tell(Notice::Paired(device)),
             Event::PairingFailed(error) => tell(Notice::PairingFailed(error)),
+            Event::Mouse(link) => share_mouse(link),
             Event::Panel(panel) => deck.open(panel, user.clone(), rights.clone()),
             Event::Connected(session) => {
                 // One viewer at a time, and the newest wins: it is usually the same device,
