@@ -3,7 +3,7 @@
 use crate::error::Close;
 use crate::identity::Identity;
 use crate::pairing::{self, Desk};
-use crate::{Device, DeviceId, Error, Pin, Result, Store, tls};
+use crate::{Device, DeviceId, Error, Pin, Result, Store, tls, wake};
 use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -135,6 +135,24 @@ impl Node {
         })
     }
 
+    /// Tells a paired device how to wake this one, and learns the same about it. If this works,
+    /// the device is there. It does not disturb a session, and starts none.
+    pub async fn greet(&self, addresses: &[SocketAddr], id: DeviceId) -> Result<()> {
+        let node = &self.0;
+        node.store.find(id)?.ok_or(Error::NotPaired)?;
+        let connection = node.dial(addresses, tls::GREETING, Some(id)).await?;
+        let talk = async {
+            let mut stream = connection.open_bi().await?;
+            wake::send(&mut stream.0, &wake::own_adapters()).await?;
+            wake::receive(&mut stream.1).await
+        };
+        let theirs = timeout(HANDSHAKE_LIMIT, talk)
+            .await
+            .unwrap_or(Err(Error::Unreachable))?;
+        Close::Done.close(&connection);
+        node.store.learn(id, theirs, connection.remote_address())
+    }
+
     /// Closes every connection and waits until the other sides have been told.
     pub async fn shut_down(&self) {
         self.0
@@ -213,6 +231,26 @@ impl Inner {
                     connection,
                     control,
                 })))
+            }
+            Some(tls::GREETING) => {
+                // Checked before a single stream is accepted.
+                let id = tls::peer_id(&connection)?;
+                if self.store.find(id)?.is_none() {
+                    Close::NotPaired.close(&connection);
+                    return Ok(None);
+                }
+                let talk = async {
+                    let mut stream = connection.accept_bi().await?;
+                    let theirs = wake::receive(&mut stream.1).await?;
+                    wake::send(&mut stream.0, &wake::own_adapters()).await?;
+                    self.store.learn(id, theirs, connection.remote_address())?;
+                    // The other side closes once it has the answer.
+                    connection.closed().await;
+                    Ok(None)
+                };
+                timeout(HANDSHAKE_LIMIT, talk)
+                    .await
+                    .unwrap_or(Err(Error::Unreachable))
             }
             _ => Err(Error::Protocol),
         }

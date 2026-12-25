@@ -14,7 +14,7 @@ use windows::core::PCWSTR;
 /// Reads the files on every use, because the UI, host and viewer are separate processes.
 pub struct Store {
     folder: PathBuf,
-    writing: Mutex<()>,
+    pub(crate) writing: Mutex<()>,
 }
 
 impl Store {
@@ -50,7 +50,8 @@ impl Store {
 
     /// Stops trusting a device.
     pub fn remove(&self, id: DeviceId) -> Result<()> {
-        self.change(|devices| devices.retain(|d| d.id != id))
+        self.change(|devices| devices.retain(|d| d.id != id))?;
+        self.forget_sleeper(id)
     }
 
     pub(crate) fn add(&self, device: Device) -> Result<()> {
@@ -84,7 +85,7 @@ impl Store {
         Ok(identity)
     }
 
-    fn read(&self, file: &str, what: &'static str) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn read(&self, file: &str, what: &'static str) -> Result<Option<Vec<u8>>> {
         match std::fs::read(self.folder.join(file)) {
             Ok(bytes) => unprotect(&bytes)
                 .map(Some)
@@ -95,7 +96,7 @@ impl Store {
     }
 
     /// Replaces the file in one step, so a crash leaves the old or the new one.
-    fn write(&self, file: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn write(&self, file: &str, bytes: &[u8]) -> Result<()> {
         let temporary = self
             .folder
             .join(format!("{file}.{}.tmp", std::process::id()));

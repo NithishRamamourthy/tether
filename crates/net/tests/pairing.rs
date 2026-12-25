@@ -194,3 +194,28 @@ async fn two_people_with_the_same_pin_only_one_gets_in() {
     );
     assert_eq!(pc.node.store().devices().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn paired_devices_greet_each_other_without_a_session() {
+    let (mut pc, laptop) = (Peer::new("PC"), Peer::new("Laptop"));
+    let early = laptop.node.greet(&pc.at(), pc.node.id()).await;
+    assert!(matches!(early, Err(Error::NotPaired)), "{early:?}");
+    let pin = pc.node.show_pin().unwrap();
+    laptop.pair_with(&pc, &pin).await.unwrap();
+    assert!(matches!(pc.event().await, Event::Paired(_)));
+    laptop.node.greet(&pc.at(), pc.node.id()).await.unwrap();
+    // Whether there is anything to tell depends on the network of this machine. Both ends run
+    // on it, so they tell the same.
+    let (one, other) = (
+        laptop.node.store().sleeper(pc.node.id()),
+        pc.node.store().sleeper(laptop.node.id()),
+    );
+    assert_eq!(one, other);
+    assert!(pc.events.try_recv().is_err());
+
+    // The PC no longer trusts the laptop, which does not know that yet.
+    pc.node.store().remove(laptop.node.id()).unwrap();
+    let late = laptop.node.greet(&pc.at(), pc.node.id()).await;
+    assert!(matches!(late, Err(Error::NotPaired)), "{late:?}");
+    assert_eq!(pc.node.store().sleeper(laptop.node.id()), None);
+}
