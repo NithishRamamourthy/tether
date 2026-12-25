@@ -25,12 +25,14 @@ pub struct Settings {
     pub windows_keys: bool,
     /// Let the other screen have this one's resolution while controlling it.
     pub match_screen: bool,
+    pub clipboard: bool,
     /// Let paired devices view this one.
     pub share: bool,
     pub share_display: u32,
     pub share_fps: Option<u32>,
     pub share_mbps: Option<u32>,
     pub share_view_only: bool,
+    pub share_clipboard: bool,
     pub tray: bool,
     /// Where each paired device was last found, for networks where discovery cannot reach.
     pub addresses: BTreeMap<String, Vec<SocketAddr>>,
@@ -52,11 +54,13 @@ impl Default for Settings {
             reverse_scroll: false,
             windows_keys: true,
             match_screen: false,
+            clipboard: true,
             share: true,
             share_display: 0,
             share_fps: None,
             share_mbps: None,
             share_view_only: false,
+            share_clipboard: true,
             tray: true,
             addresses: BTreeMap::new(),
         }
@@ -114,11 +118,13 @@ impl Settings {
                 "reverse_scroll" => read(value, &mut all.reverse_scroll),
                 "windows_keys" => read(value, &mut all.windows_keys),
                 "match_screen" => read(value, &mut all.match_screen),
+                "clipboard" => read(value, &mut all.clipboard),
                 "share" => read(value, &mut all.share),
                 "share_display" => read(value, &mut all.share_display),
                 "share_fps" => read_limit(value, &mut all.share_fps),
                 "share_mbps" => read_limit(value, &mut all.share_mbps),
                 "share_view_only" => read(value, &mut all.share_view_only),
+                "share_clipboard" => read(value, &mut all.share_clipboard),
                 "tray" => read(value, &mut all.tray),
                 _ => {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
@@ -148,11 +154,13 @@ impl Settings {
             ("reverse_scroll", on(self.reverse_scroll)),
             ("windows_keys", on(self.windows_keys)),
             ("match_screen", on(self.match_screen)),
+            ("clipboard", on(self.clipboard)),
             ("share", on(self.share)),
             ("share_display", self.share_display.to_string()),
             ("share_fps", limit(self.share_fps)),
             ("share_mbps", limit(self.share_mbps)),
             ("share_view_only", on(self.share_view_only)),
+            ("share_clipboard", on(self.share_clipboard)),
             ("tray", on(self.tray)),
         ] {
             text += &format!("{key} = {value}\n");
@@ -178,6 +186,7 @@ impl Settings {
             (self.reverse_scroll, "--reverse-scroll"),
             (!self.windows_keys, "--keep-windows-keys"),
             (self.match_screen, "--match"),
+            (!self.clipboard, "--no-clipboard"),
         ] {
             if on {
                 all.push(option.into());
@@ -216,11 +225,13 @@ mod tests {
             reverse_scroll: true,
             windows_keys: false,
             match_screen: true,
+            clipboard: false,
             share: false,
             share_display: 1,
             share_fps: Some(90),
             share_mbps: Some(20),
             share_view_only: true,
+            share_clipboard: false,
             tray: false,
             addresses: BTreeMap::new(),
         };
@@ -251,13 +262,14 @@ mod tests {
             sound: false,
             gamepads: false,
             match_screen: true,
+            clipboard: false,
             view_mbps: Some(20),
             ..Settings::default()
         };
         let options = settings.view_options().join(" ");
         assert_eq!(
             options,
-            "--no-sound --no-gamepad --match --codec av1 --mbps 20"
+            "--no-sound --no-gamepad --match --no-clipboard --codec av1 --mbps 20"
         );
         let settings = Settings {
             measurements: true,

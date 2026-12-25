@@ -89,6 +89,8 @@ pub struct Options {
     pub windows_keys: bool,
     /// Never more frames per second than this. The display's refresh rate limits them too.
     pub max_fps: Option<u16>,
+    /// Share the clipboard. With `view_only`, only what the host copies.
+    pub clipboard: bool,
     /// Extend the host's desktop onto this display, instead of showing what the host shows.
     pub second_monitor: bool,
     /// Let the host's display have this one's size and refresh rate meanwhile. Has no effect
@@ -122,6 +124,7 @@ impl Default for Options {
             reverse_scroll: false,
             windows_keys: true,
             max_fps: None,
+            clipboard: true,
             second_monitor: false,
             match_display: false,
             wait_gpu: false,
@@ -494,7 +497,14 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         }
     });
 
+    let clipboard = options
+        .clipboard
+        .then(|| clipboard::start(&session.connection, Role::Viewer, options.view_only));
+
     let result = watch(viewer, &link, &session.connection, &mut messages).await;
+    if let Some(clipboard) = clipboard {
+        clipboard.stop().await;
+    }
     link.stop();
     reader.abort();
     *lock(&viewer.link) = None;

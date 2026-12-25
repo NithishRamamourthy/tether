@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/audio", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/proto", "crates/viewer", "tools/bench"]
+members = ["crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/proto", "crates/viewer", "tools/bench"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 audio = { path = "crates/audio" }
+clipboard = { path = "crates/clipboard" }
 host = { path = "crates/host" }
 input = { path = "crates/input" }
 media = { path = "crates/media" }
