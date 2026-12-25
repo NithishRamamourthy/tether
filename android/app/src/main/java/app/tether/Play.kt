@@ -1,32 +1,45 @@
 package app.tether
 
+import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement as Spread
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -35,19 +48,36 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.min
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
-private val glass = Color(0xb32a1c2b)
-private val STRIP = 52.dp
+/** Lets the picture through a little. */
+private val glass get() = Look.ground.copy(alpha = 0.8f)
+private val STRIP = 62.dp
+
+/** The row with the name of the PC above the trackpad. */
+private val HEAD = 60.dp
 
 /** What lies on top of the picture while playing. */
 @Composable
@@ -68,7 +98,7 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
             else -> 0
         },
         cut.getLeft(density, direction),
-        cut.getTop(density),
+        WindowInsets.statusBars.getTop(density) + if (Model.typing) 0 else with(density) { HEAD.roundToPx() },
         cut.getRight(density, direction),
     )
     val shape = Model.picture
@@ -117,8 +147,24 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
         }
     }
 
+    var moving by remember { mutableStateOf(false) }
+    if (moving && pad) {
+        DisposableEffect(Unit) {
+            view.pad.editing = true
+            onDispose { view.pad.editing = false }
+        }
+        return MoveOverlay(view.pad) { moving = false }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val upright = maxHeight > maxWidth
+        val foot = with(density) { arrangement.head.toDp() } + maxWidth * shape.second / shape.first
+        Behind(
+            if (upright) {
+                Scene(0.86f, maxHeight * 0.58f, listOf(0.6f, 0.7f, 0.8f, 0.9f).map { maxHeight * it }, false)
+            } else {
+                Scene(0.88f, maxHeight + 60.dp, listOf(0.33f, 0.53f, 0.7f, 0.86f).map { maxHeight * it }, false)
+            },
+        )
         val inset = with(density) { maxOf(arrangement.cutLeft, arrangement.cutRight).toDp() }
         val unit = PadView.unit((maxWidth - inset * 2).value, maxHeight.value).dp
         when {
@@ -131,31 +177,28 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
                     .padding(bottom = with(density) { keyboard.toDp() }),
             )
             pad -> Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = unit * 0.5f),
-                Spread.spacedBy(unit * 1.2f),
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = unit * 1.2f)
+                    .background(if (choices.over) glass else Look.ground, RoundedCornerShape(50))
+                    .padding(horizontal = 4.dp),
             ) {
-                val size = Modifier.size(maxOf(unit * 5.6f, 40.dp), unit * PadView.ROW)
-                val ground = if (choices.over) glass else Color(0xff5d405b)
-                if (!choices.over) IconButton(Icons.VIEW, "View button", size, false, ground, unit * 2.8f) { view.pad.click(PadState.BACK) }
-                Tools(true, realPad, size, ground, unit.value * 2.8f)
-                if (!choices.over) IconButton(Icons.MENU, "Menu button", size, false, ground, unit * 2.8f) { view.pad.click(PadState.START) }
+                val size = Modifier.size(54.dp, maxOf(unit * PadView.ROW, 44.dp))
+                if (!choices.over) IconButton(Icons.VIEW, "View button", size, ground = Color.Transparent) { view.pad.click(PadState.BACK) }
+                Tools(true, realPad, size)
+                if (!choices.over) IconButton(Icons.MENU, "Menu button", size, ground = Color.Transparent) { view.pad.click(PadState.START) }
             }
-            upright -> {
-                Words(
-                    if (choices.direct) "Touch the picture itself" else "Trackpad: tap to click, two fingers to scroll",
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp),
-                    size = 14.sp,
-                    color = Look.quiet,
-                )
-                Row(
-                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 20.dp),
-                    Spread.spacedBy(12.dp),
-                ) { Tools(false, realPad, Modifier.size(64.dp, 48.dp), Look.soft, 26f) }
-            }
+            upright -> TrackpadPage(pc, foot, leave)
             else -> Column(
-                Modifier.align(Alignment.CenterEnd).padding(end = 8.dp + inset),
-                Spread.spacedBy(10.dp),
-            ) { Tools(false, realPad, Modifier.size(48.dp), glass, 24f) }
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 8.dp + inset)
+                    .background(glass, RoundedCornerShape(50))
+                    .padding(vertical = 4.dp),
+            ) { Tools(false, realPad, Modifier.size(48.dp, 52.dp)) }
+        }
+        if (Model.typing && upright && maxHeight - foot - with(density) { arrangement.covered.toDp() } > 70.dp) {
+            InInk(Look.onSky) { Words("What you type goes to the PC.", Modifier.align(Alignment.TopCenter).padding(top = foot + 20.dp)) }
         }
         if (choices.measure) Measurements(Modifier.align(Alignment.TopCenter).padding(top = if (pad && choices.over) unit * 8.5f else 6.dp))
         Model.status?.let {
@@ -163,8 +206,8 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
                 it,
                 Modifier
                     .align(if (upright || Model.typing) Alignment.TopCenter else Alignment.Center)
-                    .padding(top = if (upright) 130.dp else if (Model.typing) 40.dp else 0.dp)
-                    .background(Look.ground, Look.corner)
+                    .padding(top = if (upright) foot / 2 + 20.dp else if (Model.typing) 40.dp else 0.dp)
+                    .background(Look.ground, Look.card)
                     .padding(22.dp, 14.dp),
             )
         }
@@ -176,29 +219,108 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
             Words(
                 it,
                 Modifier
-                    .align(Alignment.TopCenter)
+                    .align(if (Model.tv) Alignment.BottomStart else Alignment.TopCenter)
                     .safeDrawingPadding()
-                    .padding(12.dp)
+                    .padding(if (Model.tv) 48.dp else 12.dp, if (Model.tv) 28.dp else 12.dp)
                     .widthIn(max = 440.dp)
-                    .background(Look.ground, Look.corner)
-                    .padding(18.dp, 12.dp),
-                size = 14.sp,
+                    .background(Look.ground, Look.card)
+                    .padding(20.dp, 12.dp),
+                size = 15.sp,
             )
         }
-        if (Model.panel) Panel(pc, view, realPad, brand, leave)
+        if (Model.panel) Menu(pc, view, realPad, { moving = true }, leave)
     }
 }
 
 @Composable
-private fun Tools(pad: Boolean, realPad: Boolean, size: Modifier, ground: Color, icon: Float) {
+private fun Tools(pad: Boolean, realPad: Boolean, size: Modifier) {
     val choices = Model.choices
     // With a real controller there is nothing to show.
-    if (!realPad) IconButton(Icons.PAD, "Gamepad", size, pad, ground, icon.dp) {
+    if (!realPad) IconButton(Icons.PAD, "Gamepad", size, ground = if (pad) Look.soft else Color.Transparent) {
         choices.showPad = !pad
         if (!pad) Model.game = true
     }
-    IconButton(Icons.KEYS, "Keyboard", size, false, ground, icon.dp) { Model.typing = true }
-    IconButton(Icons.MORE, "Session", size, false, ground, icon.dp) { Model.openPanel(false) }
+    IconButton(Icons.KEYS, "Keyboard", size, ground = Color.Transparent) { Model.typing = true }
+    IconButton(Icons.MORE, "Session", size, ground = Color.Transparent) { Model.openPanel(false) }
+}
+
+/** The upright phone: the picture above, which ends at [foot], and below it room for the finger. */
+@Composable
+private fun TrackpadPage(pc: Pc, foot: Dp, leave: () -> Unit) = InInk(Look.onSky) {
+    Column(Modifier.fillMaxSize().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier.statusBarsPadding().height(HEAD).padding(horizontal = 16.dp),
+            Spread.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            IconButton(Icons.BACK, "Back", onClick = leave)
+            Words(pc.name, Modifier.weight(1f).padding(start = 4.dp), size = 17.sp, weight = 600, lines = 1)
+            IconButton(Icons.KEYS, "Keyboard") { Model.typing = true }
+            IconButton(Icons.MORE, "Session") { Model.openPanel(false) }
+        }
+        Spacer(Modifier.height(maxOf(0.dp, foot - HEAD - WindowInsets.statusBars.asPaddingValues().calculateTopPadding())))
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(16.dp, 14.dp)
+                .fillMaxSize()
+                .border(2.dp, Look.onSky.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+                .padding(20.dp),
+            Spread.Center,
+            Alignment.CenterHorizontally,
+        ) {
+            val direct = Model.choices.direct
+            Title(if (direct) "Direct touch" else "Trackpad", size = 26.sp)
+            Words(
+                if (direct) "Touch the picture itself." else "Tap to click. Two fingers to scroll. Two-finger tap for a right click.",
+                Modifier.padding(top = 6.dp).widthIn(max = 260.dp),
+                align = TextAlign.Center,
+            )
+        }
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Spread.spacedBy(10.dp)) {
+            MouseButton("Left", Trackpad.LEFT, Modifier.weight(3f))
+            MouseButton("Right", Trackpad.RIGHT, Modifier.weight(2f))
+        }
+    }
+}
+
+/** Stays down as long as the finger, so that one can drag with it. */
+@Composable
+private fun MouseButton(name: String, button: Int, modifier: Modifier) {
+    var down by remember { mutableStateOf(false) }
+    // The page can go away under the finger.
+    DisposableEffect(Unit) { onDispose { if (down) Core.button(button, false) } }
+    Box(
+        modifier
+            .height(56.dp)
+            .background(if (down) Look.accent else Look.ground, RoundedCornerShape(50))
+            .pointerInput(button) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    down = true
+                    Core.button(button, true)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        down = false
+                        Core.button(button, false)
+                    }
+                }
+            }
+            .semantics {
+                contentDescription = "$name mouse button"
+                role = Role.Button
+                onClick {
+                    Core.button(button, true)
+                    Core.button(button, false)
+                    true
+                }
+            },
+        Alignment.Center,
+    ) { Words(name, color = if (down) Look.onAccent else Look.text, weight = 500) }
 }
 
 @Composable
@@ -221,15 +343,15 @@ private fun Measurements(modifier: Modifier) {
 @Composable
 private fun KeyStrip(modifier: Modifier) {
     Row(
-        modifier.fillMaxWidth().height(STRIP).background(Look.deep).padding(6.dp),
-        Spread.spacedBy(6.dp),
+        modifier.fillMaxWidth().height(STRIP).background(Look.ground, Look.dock).padding(12.dp, 9.dp, 0.dp, 7.dp),
+        Spread.spacedBy(8.dp),
     ) {
         // Always in sight, however far the others are scrolled.
         StripKey("Done", true) {
             Model.typing = false
             Keyboard.letGo()
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), Spread.spacedBy(6.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(end = 12.dp), Spread.spacedBy(8.dp)) {
             for (key in Keyboard.first) StripKey(key.name) { Keyboard.press(key) }
             for (key in Keyboard.held) StripKey(key.name, key in Keyboard.waiting) { Keyboard.hold(key) }
             for (key in Keyboard.others) StripKey(key.name) { Keyboard.press(key) }
@@ -242,16 +364,18 @@ private fun StripKey(name: String, on: Boolean = false, press: () -> Unit) {
     Box(
         Modifier
             .fillMaxHeight()
-            .widthIn(min = 44.dp)
-            .background(if (on) Look.accent else Look.soft, RoundedCornerShape(10.dp))
-            .clickable(onClick = press)
-            .padding(horizontal = 12.dp),
+            .widthIn(min = 48.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (on) Look.accent else Look.soft)
+            .clickable(role = Role.Button, onClick = press)
+            .padding(horizontal = 15.dp),
         Alignment.Center,
-    ) { Words(name, size = 15.sp, color = if (on) Look.onAccent else Look.text, weight = 500, lines = 1) }
+    ) { Words(name, size = 15.sp, color = if (on) Look.onAccent else Look.text, weight = if (on) 600 else 500, lines = 1) }
 }
 
+/** What one can do besides playing. It floats over the picture. */
 @Composable
-private fun Panel(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: () -> Unit) {
+private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, move: () -> Unit, leave: () -> Unit) {
     val choices = Model.choices
     val first = remember { FocusRequester() }
     val calm = Model.calmPanel
@@ -259,91 +383,89 @@ private fun Panel(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave:
     val inside = Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
     if (calm) FirstFocus(first)
     val close = { Model.panel = false }
+    val away = remember { Animatable(1f) }
+    LaunchedEffect(Unit) { away.animateTo(0f, tween(280, easing = SETTLE)) }
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0x801e0e22))
-            .pointerInput(Unit) { detectTapGestures { close() } },
-        Alignment.CenterEnd,
+            .background(Color(0xa6120a14))
+            .pointerInput(Unit) { detectTapGestures { close() } }
+            .safeDrawingPadding()
+            .padding(if (Model.tv) 24.dp else 12.dp),
+        Alignment.TopEnd,
     ) {
         Column(
             Modifier
-                .width(340.dp)
-                .fillMaxHeight()
-                .background(Look.ground)
+                .graphicsLayer { translationX = 40.dp.toPx() * away.value }
+                .width(if (Model.tv) 340.dp else 310.dp)
+                .background(Look.ground, RoundedCornerShape(28.dp))
                 // Touches here must not close it.
                 .pointerInput(Unit) { detectTapGestures {} }
-                .safeDrawingPadding()
                 .then(inside)
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp, 16.dp),
+                .padding(20.dp, 18.dp),
+            Spread.spacedBy(8.dp),
         ) {
-            Title(pc.name, size = 26.sp)
-            val disconnect = {
-                close()
-                leave()
-            }
-            if (calm) {
-                Raised("Go on", Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 14.dp).focusRequester(first), main = true, onClick = close)
-            } else {
-                Words("Go back once more to disconnect, or tap beside this panel to go on.", Modifier.padding(top = 6.dp, bottom = 14.dp), size = 14.sp, color = Look.quiet)
-                Raised("Disconnect", Modifier.fillMaxWidth().padding(bottom = 14.dp), main = true, onClick = disconnect)
-            }
+            val wide = Modifier.fillMaxWidth()
+            Title(pc.name, size = 25.sp, lines = 1)
+            if (!calm) Words("Go back once more to disconnect.", size = 14.sp, color = Look.quiet)
+            Pill("Go on", wide.focusRequester(first), main = true, onClick = close)
             if (calm || realPad) {
                 Choice("The controller is for", listOf(false to "Games", true to "The desktop"), Model.desktop) { Model.desktop = it }
-                val pressing = Modifier.fillMaxWidth().padding(vertical = 7.dp)
-                Raised("Keyboard", pressing) {
+                Pill("Keyboard", wide) {
                     close()
                     Board.open(Board.Pc)
                 }
-                Raised("Next window", pressing) {
-                    close()
-                    Keyboard.hold(Keyboard.held[1])
-                    Keyboard.press(Keyboard.first[1])
-                }
-                Raised("Task Manager", pressing) {
-                    close()
-                    Keyboard.hold(Keyboard.held[0])
-                    Keyboard.hold(Keyboard.held[2])
-                    Keyboard.press(Keyboard.first[0])
-                }
-                if (!Model.desktop) {
-                    Raised("Press the Xbox button", pressing) {
+                Row(horizontalArrangement = Spread.spacedBy(8.dp)) {
+                    Pill("Next window", Modifier.weight(1f), small = true) {
                         close()
-                        view.pad.click(PadState.GUIDE)
+                        Keyboard.hold(Keyboard.held[1])
+                        Keyboard.press(Keyboard.first[1])
+                    }
+                    Pill("Task Manager", Modifier.weight(1f), small = true) {
+                        close()
+                        Keyboard.hold(Keyboard.held[0])
+                        Keyboard.hold(Keyboard.held[2])
+                        Keyboard.press(Keyboard.first[0])
                     }
                 }
             }
-            if (calm) {
-                Switch("Measurements", "", choices.measure) { choices.measure = it }
-                Raised("Disconnect", Modifier.fillMaxWidth().padding(vertical = 10.dp), onClick = disconnect)
-                if (Model.tv) {
-                    Hints(brand, listOf(PadState.A to "Choose", PadState.B to "Go on"), Modifier.padding(vertical = 8.dp))
-                    return@Column
+            val showsPad = Model.game && choices.showPad && !Model.tv
+            if (!Model.tv) {
+                Choice("Touch", listOf(false to "Trackpad", true to "Direct"), choices.direct) { choices.direct = it }
+                Switch("On-screen gamepad", "", Model.game && choices.showPad) {
+                    choices.showPad = it
+                    if (it) Model.game = true
+                }
+                if (showsPad) {
+                    Switch("Joysticks", "", choices.sticks) { choices.sticks = it }
+                    Choice("Buttons", listOf(false to "Around", true to "Over"), choices.over) { choices.over = it }
+                    if (!realPad) {
+                        Pill("Move the buttons", wide) {
+                            close()
+                            move()
+                        }
+                    }
                 }
             }
-            Choice("Touch", listOf(false to "Trackpad", true to "Direct"), choices.direct) { choices.direct = it }
-            Switch("On-screen gamepad", "", Model.game && choices.showPad) {
-                choices.showPad = it
-                if (it) Model.game = true
-            }
-            if (Model.game && choices.showPad) {
-                Switch("Joysticks", "", choices.sticks) { choices.sticks = it }
-                Choice("Buttons", listOf(false to "Around", true to "Over"), choices.over) { choices.over = it }
-                Raised("Press the Xbox button", Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+            if (showsPad || (calm || realPad) && !Model.desktop) {
+                Pill("Press the Xbox button", wide) {
                     close()
                     view.pad.click(PadState.GUIDE)
                 }
             }
-            if (!calm) Switch("Measurements", "", choices.measure) { choices.measure = it }
+            Switch("Measurements", "", choices.measure) { choices.measure = it }
+            Pill("Disconnect", wide, bad = true) {
+                close()
+                leave()
+            }
         }
     }
 }
 
-/** For the page where the user moves the buttons. */
+/** Over the buttons while the user moves them. */
 @Composable
-fun MoveOverlay(pad: PadView) {
-    val done = { Model.screen = Screen.Settings }
+fun MoveOverlay(pad: PadView, done: () -> Unit) {
     BackHandler(onBack = done)
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -358,10 +480,14 @@ fun MoveOverlay(pad: PadView) {
         pad.inset = inset
     }
     Box(Modifier.fillMaxSize(), Alignment.Center) {
-        Column(Modifier.width(230.dp), Spread.spacedBy(16.dp), Alignment.CenterHorizontally) {
-            Words("Drag the buttons to where your thumbs are.")
-            Raised("Done", Modifier.fillMaxWidth(), main = true, onClick = done)
-            Raised("Put them back", Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.width(270.dp).background(Look.ground, RoundedCornerShape(28.dp)).padding(20.dp),
+            Spread.spacedBy(10.dp),
+            Alignment.CenterHorizontally,
+        ) {
+            Words("Drag the buttons to where your thumbs are.", Modifier.padding(bottom = 4.dp), align = TextAlign.Center)
+            Pill("Done", Modifier.fillMaxWidth(), main = true, onClick = done)
+            Pill("Put them back", Modifier.fillMaxWidth()) {
                 choices.putBack(if (choices.over) "over" else "around")
                 pad.arrange()
             }

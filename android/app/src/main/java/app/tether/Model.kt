@@ -232,8 +232,11 @@ object Model {
     var waking by mutableStateOf<String?>(null)
         private set
 
-    /** PCs that answered, although they are not on this network. */
+    /** Whether a PC answered when it was asked. One that was not asked yet is not in it. */
     val awake = mutableStateMapOf<String, Boolean>()
+
+    /** Known to be asleep, or somewhere else, and not only not asked yet. */
+    fun sleeps(pc: Pc?) = pc != null && pc.id !in found && awake[pc.id] == false
     var onRumble: (pad: Int, large: Int, small: Int) -> Unit = { _, _, _ -> }
 
     val chosen: Pc?
@@ -307,7 +310,7 @@ object Model {
                 awake[news[1]] = true
                 if (waking == news[1]) waking = null
             }
-            "silent" -> awake.remove(news[1])
+            "silent" -> awake[news[1]] = false
             "asleep" -> {
                 waking = null
                 problem = sentence(news[2])

@@ -30,11 +30,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,12 +44,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.min
+import kotlinx.coroutines.flow.first
 
 // The widgets for games, Claude, Codex and Discord on the PC.
 
@@ -67,11 +67,14 @@ private val grounds = listOf(0xff17384a, 0xff6d2230, 0xff1f4a3a, 0xff2b2560, 0xf
 @Composable
 fun GamesWidget() = Shown(PanelModel.of<List<Game>>(Topic.GAMES), "Games", "No games were found on the PC.") { games ->
     if (games.isEmpty()) return@Shown Reason("No games from Steam or Epic were found on the PC.")
-    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
-    val game = games.find { it.id == chosen } ?: games.first()
+    val game = games.find { it.id == PanelModel.game } ?: games.first()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxHeight
         Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), Arrangement.spacedBy(10.dp)) {
+                Pill("Play here", Modifier.weight(1f).height(50.dp), main = true) { PanelModel.playHere(game) }
+                Pill("Start on the PC", Modifier.weight(1f).height(50.dp), small = true) { PanelModel.ask(Ask.game(game.id)) }
+            }
             if (room < 420.dp) {
                 // What is left after the names and the buttons.
                 val width = ((room - 118.dp) / 1.5f).coerceIn(64.dp, 150.dp)
@@ -80,7 +83,7 @@ fun GamesWidget() = Shown(PanelModel.of<List<Game>>(Topic.GAMES), "Games", "No g
                     contentPadding = PaddingValues(6.dp, 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    items(games, Game::id) { GameTile(it, it == game, Modifier.width(width)) { chosen = it.id } }
+                    items(games, Game::id) { GameTile(it, it == game, Modifier.width(width)) { PanelModel.game = it.id } }
                 }
             } else {
                 LazyVerticalGrid(
@@ -90,12 +93,8 @@ fun GamesWidget() = Shown(PanelModel.of<List<Game>>(Topic.GAMES), "Games", "No g
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(games, Game::id) { GameTile(it, it == game, Modifier) { chosen = it.id } }
+                    items(games, Game::id) { GameTile(it, it == game, Modifier) { PanelModel.game = it.id } }
                 }
-            }
-            Row(Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp), Arrangement.spacedBy(14.dp)) {
-                Pill("Play here", main = true) { PanelModel.playHere(game) }
-                Pill("Start on the PC") { PanelModel.ask(Ask.game(game.id)) }
             }
         }
     }
@@ -104,7 +103,7 @@ fun GamesWidget() = Shown(PanelModel.of<List<Game>>(Topic.GAMES), "Games", "No g
 @Composable
 private fun GameTile(game: Game, chosen: Boolean, modifier: Modifier, choose: () -> Unit) {
     val picture = cover(game.picture)
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(16.dp)
     Column(modifier.selectable(chosen, remember { MutableInteractionSource() }, null, role = Role.RadioButton, onClick = choose)) {
         Box(
             Modifier
@@ -114,10 +113,10 @@ private fun GameTile(game: Game, chosen: Boolean, modifier: Modifier, choose: ()
                     if (!chosen) return@drawBehind
                     val gap = 4.dp.toPx()
                     drawRoundRect(
-                        Look.text,
+                        Look.accent,
                         Offset(-gap, -gap),
                         Size(size.width + 2 * gap, size.height + 2 * gap),
-                        CornerRadius(13.dp.toPx()),
+                        CornerRadius(20.dp.toPx()),
                         style = Stroke(3.dp.toPx()),
                     )
                 }
@@ -128,7 +127,7 @@ private fun GameTile(game: Game, chosen: Boolean, modifier: Modifier, choose: ()
             if (picture != null) {
                 Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             } else {
-                Title(game.name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, 44.sp, 1)
+                Title(game.name.take(1).uppercase(), Modifier.clearAndSetSemantics {}, 44.sp, 1, color = Look.onHill)
             }
         }
         Words(game.name, Modifier.padding(top = 7.dp), size = 15.sp, weight = if (chosen) 600 else 400, lines = 1)
@@ -168,7 +167,12 @@ fun UsageWidget(name: String, of: (Ai) -> Usage?) {
         val usage = of(ai)
         val now = minute()
         Scrolling {
-            Words(name, size = 17.sp, weight = 600)
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Title(name, size = 21.sp)
+                if (usage?.read != null && usage.limits.isNotEmpty()) {
+                    Words("Read " + ageWords(usage.read * 1000, now), size = 13.sp, color = Look.quiet)
+                }
+            }
             if (usage == null) {
                 Reason("$name is not on the PC.", Modifier.padding(top = 6.dp))
                 return@Scrolling
@@ -184,9 +188,6 @@ fun UsageWidget(name: String, of: (Ai) -> Usage?) {
                 }
             }
             if (usage.note != null) Reason(usage.note, Modifier.padding(top = 8.dp))
-            if (usage.read != null && usage.limits.isNotEmpty()) {
-                Words("Read " + ageWords(usage.read * 1000, now), Modifier.padding(top = 8.dp), size = 13.sp, color = Look.quiet)
-            }
         }
     }
 }
@@ -197,7 +198,7 @@ fun SessionsWidget() = Shown(PanelModel.of<Ai>(Topic.AI), "Claude and Codex", "T
     val order = listOf("waiting", "working")
     Scrolling {
         ai.sessions.sortedBy { session -> order.indexOf(session.state).let { if (it < 0) 9 else it } }.forEachIndexed { i, session ->
-            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x24ffffff)))
+            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Look.line))
             val waits = session.state == "waiting"
             val (icon, words) = when (session.state) {
                 "waiting" -> PanelIcons.WAIT to "Waiting for you"
@@ -225,10 +226,10 @@ fun SessionsWidget() = Shown(PanelModel.of<Ai>(Topic.AI), "Claude and Codex", "T
 // Discord.
 
 private val faces = listOf(0xffffc27a, 0xff9fd3c7, 0xffc9b6f2, 0xffffb199, 0xffa9c8f0, 0xffe6d38a).map(::Color)
-private val speaking = Color(0xff9fdcae)
+private val speaking = Color(0xff6fbf86)
 
 /** Why there is nothing to show of Discord, or null if there is. */
-private fun Discord.obstacle() = when (state) {
+fun Discord.obstacle() = when (state) {
     "ready" -> null
     "setup" -> note ?: "Set up Discord in Tether on the PC, on the page Panel."
     "closed" -> note ?: "Discord is not open on the PC."
@@ -236,10 +237,12 @@ private fun Discord.obstacle() = when (state) {
     else -> note ?: "Discord does not answer."
 }
 
+fun Voice.about() = listOf(server, people(people.size)).filter(String::isNotEmpty).joinToString(", ")
+
 private fun people(count: Int) = if (count == 1) "1 person" else "$count people"
 
 @Composable
-fun VoiceWidget() = Shown(PanelModel.of<Discord>(Topic.DISCORD), "Discord", "There is nothing to show.") { discord ->
+fun VoiceWidget(lifted: Boolean) = Shown(PanelModel.of<Discord>(Topic.DISCORD), "Discord", "There is nothing to show.") { discord ->
     val obstacle = discord.obstacle()
     Scrolling {
         val channel = discord.channel
@@ -248,9 +251,10 @@ fun VoiceWidget() = Shown(PanelModel.of<Discord>(Topic.DISCORD), "Discord", "The
             Reason(obstacle ?: "You are in no voice channel.", Modifier.padding(top = 4.dp))
             return@Scrolling
         }
-        Big(channel.name, 34.sp)
-        val about = listOf(channel.server, people(channel.people.size)).filter(String::isNotEmpty).joinToString(", ")
-        Words(about, Modifier.padding(top = 2.dp, bottom = 12.dp), size = 15.sp, color = Look.quiet, lines = 1)
+        if (!lifted) {
+            Big(channel.name, 34.sp)
+            Words(channel.about(), Modifier.padding(top = 2.dp, bottom = 12.dp), size = 15.sp, color = Look.quiet, lines = 1)
+        }
         for (line in channel.people.chunked(2)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), Arrangement.spacedBy(6.dp)) {
                 for (person in line) Face(person, discord, Modifier.weight(1f))
@@ -294,8 +298,8 @@ fun VoiceKeysWidget() = Shown(PanelModel.of<Discord>(Topic.DISCORD), "Discord", 
         return@Shown
     }
     Scrolling {
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
-            val key = Modifier.weight(1f).height(96.dp)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
+            val key = Modifier.weight(1f).height(90.dp)
             BigKey(if (discord.muted == true) PanelIcons.MIC_OFF else PanelIcons.MIC, if (discord.muted == true) "Muted" else "Mute", key, on = discord.muted) {
                 PanelModel.ask(Ask.muteMe(discord.muted != true))
             }
@@ -308,14 +312,14 @@ fun VoiceKeysWidget() = Shown(PanelModel.of<Discord>(Topic.DISCORD), "Discord", 
         if (discord.note != null) Reason(discord.note, Modifier.padding(top = 12.dp))
         val others = discord.channels.filter { it.id != discord.channel?.id }
         if (others.isEmpty()) return@Scrolling
-        Words(if (discord.channel == null) "Channels" else "Other channels", Modifier.padding(top = 20.dp, bottom = 2.dp), size = 15.sp, weight = 600)
+        Title(if (discord.channel == null) "Channels" else "Other channels", Modifier.padding(top = 20.dp, bottom = 2.dp), size = 21.sp)
         for (channel in others) {
             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
                     Words(channel.name, Modifier.weight(1f, fill = false), size = 15.sp, lines = 1)
                     Words(channel.people?.let(::people) ?: channel.server, size = 15.sp, color = Look.quiet, lines = 1)
                 }
-                Pill("Join") { PanelModel.ask(Ask.join(channel.id)) }
+                Pill("Join", small = true) { PanelModel.ask(Ask.join(channel.id)) }
             }
         }
     }

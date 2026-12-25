@@ -1,12 +1,12 @@
 package app.tether
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,10 +22,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -34,6 +34,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlin.math.min
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -82,12 +83,12 @@ private fun CitySheet(close: () -> Unit) = Page("Weather", close) {
         found = null
         failed = false
     }
-    Raised(if (busy) "Searching" else "Search", Modifier.fillMaxWidth().padding(top = 14.dp), main = found.isNullOrEmpty(), enabled = name.isNotBlank() && !busy, onClick = go)
-    if (failed) Words("Open-Meteo cannot be reached. Is this phone online?", Modifier.padding(top = 14.dp), color = Look.accent)
-    if (found?.isEmpty() == true) Words("There is no such city.", Modifier.padding(top = 14.dp), color = Look.accent)
+    Pill(if (busy) "Searching" else "Search", Modifier.fillMaxWidth().padding(top = 14.dp), main = found.isNullOrEmpty(), enabled = name.isNotBlank() && !busy, onClick = go)
+    if (failed) Words("Open-Meteo cannot be reached. Is this phone online?", Modifier.padding(top = 14.dp), color = Look.bad)
+    if (found?.isEmpty() == true) Words("There is no such city.", Modifier.padding(top = 14.dp), color = Look.bad)
     for (city in found ?: emptyList()) {
         val text = if (city.region.isEmpty()) city.name else "${city.name}, ${city.region}"
-        Raised(text, Modifier.fillMaxWidth().padding(top = 14.dp)) {
+        Pill(text, Modifier.fillMaxWidth().padding(top = 14.dp)) {
             Weather.choose(city)
             close()
         }
@@ -110,8 +111,8 @@ private fun TimerSheet(close: () -> Unit) = Page("New timer", close) {
     val number = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done)
     Field(minutes, "Minutes", options = number, done = go) { minutes = it.filter(Char::isDigit).take(4) }
     Field(name, "Name, such as Tea", Modifier.padding(top = 14.dp), words, go) { name = it.take(30) }
-    if (minutes.isNotEmpty() && time == null) Words("From 1 minute to 24 hours, which is 1440 minutes.", Modifier.padding(top = 14.dp), color = Look.accent)
-    Raised("Start", Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 24.dp), main = true, enabled = time != null, onClick = go)
+    if (minutes.isNotEmpty() && time == null) Words("From 1 minute to 24 hours, which is 1440 minutes.", Modifier.padding(top = 14.dp), color = Look.bad)
+    Pill("Start", Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 24.dp), main = true, enabled = time != null, onClick = go)
 }
 
 @Composable
@@ -135,8 +136,7 @@ private fun NoteSheet(id: String, close: () -> Unit) = Page("Note", close) {
         Modifier
             .fillMaxWidth()
             .focusRequester(field)
-            .background(Look.deep, Look.corner)
-            .border(1.dp, Color(0xff8d5f7c), Look.corner)
+            .background(Look.soft, Look.corner)
             .heightIn(min = 110.dp)
             .padding(18.dp, 16.dp)
             .semantics { contentDescription = "Note" },
@@ -144,7 +144,7 @@ private fun NoteSheet(id: String, close: () -> Unit) = Page("Note", close) {
         cursorBrush = SolidColor(Look.accent),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
     )
-    Raised("Done", Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp), main = true, onClick = close)
+    Pill("Done", Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp), main = true, onClick = close)
 }
 
 /** The name and the order of the pages. */
@@ -174,10 +174,10 @@ private fun PagesSheet(id: String, pager: PagerState, close: () -> Unit) = Page(
         if (clean.isNotEmpty()) PanelModel.change(PanelModel.layout.change(id) { it.copy(name = clean) })
     }
     Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(14.dp)) {
-        Raised("Further left", Modifier.weight(1f), enabled = index > 0) { swap(index - 1) }
-        Raised("Further right", Modifier.weight(1f), enabled = index < layout.pages.lastIndex) { swap(index + 1) }
+        Pill("Further left", Modifier.weight(1f), enabled = index > 0) { swap(index - 1) }
+        Pill("Further right", Modifier.weight(1f), enabled = index < layout.pages.lastIndex) { swap(index + 1) }
     }
-    Raised(if (sure == "remove") "Really remove ${page.name}" else "Remove this page", Modifier.fillMaxWidth().padding(top = 16.dp), enabled = layout.pages.size > 1) {
+    Pill(if (sure == "remove") "Really remove ${page.name}" else "Remove this page", Modifier.fillMaxWidth().padding(top = 16.dp), enabled = layout.pages.size > 1) {
         if (sure == "remove") {
             PanelModel.change(Layout(layout.pages - page))
             close()
@@ -186,13 +186,13 @@ private fun PagesSheet(id: String, pager: PagerState, close: () -> Unit) = Page(
         }
     }
     Words("All pages", Modifier.padding(top = 28.dp, bottom = 10.dp), weight = 600)
-    Raised("Add an empty page", Modifier.fillMaxWidth(), enabled = layout.pages.size < Arrange.MOST_PAGES) {
+    Pill("Add an empty page", Modifier.fillMaxWidth(), enabled = layout.pages.size < Arrange.MOST_PAGES) {
         val new = PanelPage(layout.newId(), "New", emptyList())
         PanelModel.change(Layout(layout.pages + new))
         PanelModel.sheet = Sheet.OnePage(new.id)
         show(layout.pages.size)
     }
-    Raised(if (sure == "reset") "Really lose my pages and notes" else "Back to the first pages", Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp)) {
+    Pill(if (sure == "reset") "Really lose my pages and notes" else "Back to the first pages", Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp)) {
         if (sure == "reset") {
             PanelModel.change(Arrange.usual())
             close()

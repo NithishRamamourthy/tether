@@ -31,6 +31,15 @@ class PanelLayoutTest {
         }
     }
 
+    @Test fun `what the headline says leaves its place to the widgets below`() {
+        val sound = Arrange.usual().pages.first { it.first?.kind == Kind.MEDIA }
+        val places = Arrange.places(sound, Hold.UPRIGHT)
+        val song = sound.first!!.id
+        val lifted = Arrange.lift(places, song, 2)
+        assertEquals(places.getValue(song).h - 2, lifted.getValue(song).h)
+        for ((id, place) in places - song) assertEquals(place.copy(y = place.y - 2), lifted[id])
+    }
+
     @Test fun `two widgets of the same size change places`() {
         val desk = Arrange.move(Arrange.usual().pages[0], Hold.SIDEWAYS, "desk-clock", Place(5, 0, 6, 3))
         val places = Arrange.places(desk, Hold.SIDEWAYS)

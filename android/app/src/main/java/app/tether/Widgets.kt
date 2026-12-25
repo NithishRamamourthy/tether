@@ -33,28 +33,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 // The widgets that show and control the PC itself. Those of services are in `Services.kt`.
 
 /** A widget with more in it than there is room for can be scrolled. */
 @Composable
-fun Scrolling(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()), content = content)
+fun Scrolling(modifier: Modifier = Modifier, center: Boolean = false, content: @Composable ColumnScope.() -> Unit) = Column(
+    modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+    horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start,
+    content = content,
+)
 
 /** A picture of the PC. Null until it is here. */
 @Composable
@@ -80,28 +84,28 @@ fun speed(bytes: Long): String = when {
 fun StatsWidget() = Shown(PanelModel.of<Stats>(Topic.STATS), "PC readings", "The PC tells no readings.") { stats ->
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > 520.dp
-        val tall = maxHeight > 230.dp
-        // So that each line stands on its hill.
-        val (a, b, c) = if (tall) Triple(1f, 0.94f, 0.8f) else if (wide) Triple(0.5f, 0.7f, 0.42f) else Triple(1f, 1f, 0.8f)
+        // Each line stands on a hill, of which the last is dark.
         Column(Modifier.fillMaxSize()) {
-            Line(a) {
+            Line {
                 Load("Graphics card", stats.gpu, stats.gpuTemperature?.let { "$it°" }, null)
                 Aside("Disk", stats.diskBusy?.let { "$it% busy" }, stats.disk?.let { "${it.percent}% full" }, wide)
             }
-            Line(b) {
+            Line {
                 Load("Processor", stats.cpu, null, null)
                 Aside("Network", stats.down?.let { speed(it) + " down" }, stats.up?.let { speed(it) + " up" }, wide)
             }
-            Line(c) {
-                Load("Memory", stats.memory?.percent, null, stats.memory?.let { "${gigabytes(it.used)} of ${gigabytes(it.total)} GB" })
+            InInk(Look.onHill) {
+                Line {
+                    Load("Memory", stats.memory?.percent, null, stats.memory?.let { "${gigabytes(it.used)} of ${gigabytes(it.total)} GB" })
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ColumnScope.Line(share: Float, content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.weight(share).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
+private fun ColumnScope.Line(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, content = content)
 
 @Composable
 private fun RowScope.Load(name: String, percent: Int?, strong: String?, soft: String?) =
@@ -110,7 +114,7 @@ private fun RowScope.Load(name: String, percent: Int?, strong: String?, soft: St
         if (percent != null) Words("$percent%", Modifier.alignByBaseline().width(64.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), size = 24.sp, weight = 600, lines = 1)
         Words(name, Modifier.alignByBaseline().weight(1f, fill = false), size = 15.sp, lines = 1)
         if (strong != null) Words(strong, Modifier.alignByBaseline().padding(start = 9.dp), size = 20.sp, weight = 600, lines = 1)
-        if (soft != null) Words(soft, Modifier.alignByBaseline().padding(start = 9.dp), size = 13.sp, color = Look.quiet, lines = 1)
+        if (soft != null) Words(soft, Modifier.alignByBaseline().padding(start = 9.dp), size = 14.sp, lines = 1)
     }
 
 @Composable
@@ -121,13 +125,13 @@ private fun Aside(name: String, strong: String?, soft: String?, wide: Boolean) {
         Row(merged) {
             Words(name, Modifier.alignByBaseline(), size = 15.sp, lines = 1)
             if (strong != null) Words(strong, Modifier.alignByBaseline().padding(start = 12.dp), size = 20.sp, weight = 600, lines = 1)
-            if (soft != null) Words(soft, Modifier.alignByBaseline().padding(start = 12.dp), size = 15.sp, color = Look.quiet, lines = 1)
+            if (soft != null) Words(soft, Modifier.alignByBaseline().padding(start = 12.dp), size = 15.sp, lines = 1)
         }
     } else {
         Column(merged, horizontalAlignment = Alignment.End) {
             Words(name, size = 13.sp, lines = 1)
             if (strong != null) Words(strong, size = 13.sp, weight = 600, lines = 1)
-            if (soft != null) Words(soft, size = 13.sp, color = Look.quiet, lines = 1)
+            if (soft != null) Words(soft, size = 13.sp, lines = 1)
         }
     }
 }
@@ -137,10 +141,9 @@ private fun Aside(name: String, strong: String?, soft: String?, wide: Boolean) {
 private const val NOTE = "M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"
 
 @Composable
-private fun Album(media: Media, size: Dp) {
+fun Album(media: Media, size: Dp) {
     val picture = cover(media.picture)
-    val shape = RoundedCornerShape(10.dp)
-    Box(Modifier.size(size).shadow(8.dp, shape).background(Color(0xff3d2a45), shape).clip(shape), Alignment.Center) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(16.dp)).background(Look.soft), Alignment.Center) {
         if (picture != null) {
             Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
@@ -150,20 +153,44 @@ private fun Album(media: Media, size: Dp) {
 }
 
 @Composable
-private fun Controls(media: Media) = Row(Modifier, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-    RoundButton(PanelIcons.PREVIOUS, "Previous song", enabled = media.canPrevious) { PanelModel.ask(Ask.media("previous")) }
-    RoundButton(if (media.playing) PanelIcons.PAUSE else PanelIcons.PLAY, if (media.playing) "Pause" else "Play", main = true) {
+private fun PlayPause(media: Media, size: Dp) =
+    RoundButton(if (media.playing) PanelIcons.PAUSE else PanelIcons.PLAY, if (media.playing) "Pause" else "Play", main = true, size = size) {
         PanelModel.ask(Ask.media("toggle"))
     }
+
+@Composable
+private fun Controls(media: Media) = Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    RoundButton(PanelIcons.PREVIOUS, "Previous song", enabled = media.canPrevious) { PanelModel.ask(Ask.media("previous")) }
+    PlayPause(media, 64.dp)
     RoundButton(PanelIcons.NEXT, "Next song", enabled = media.canNext) { PanelModel.ask(Ask.media("next")) }
 }
 
+/** With its head [lifted] into the landscape only what is pressed is left. */
 @Composable
-fun MediaWidget() = Shown(PanelModel.of<Media>(Topic.MEDIA), "Sound", "Nothing is playing on the PC.") { media ->
+fun MediaWidget(lifted: Boolean) = Shown(PanelModel.of<Media>(Topic.MEDIA), "Sound", "Nothing is playing on the PC.") { media ->
     val player = media.players.find { it.id == media.player }?.name ?: ""
+    if (lifted) {
+        return@Shown Scrolling(center = true) {
+            Position(media)
+            Controls(media)
+            if (media.players.size > 1) Players(media, player)
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val room = maxHeight
         val width = maxWidth
+        if (room < 140.dp && width > 270.dp) {
+            Row(Modifier.fillMaxSize(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Album(media, minOf(room, 62.dp))
+                Column(Modifier.weight(1f)) {
+                    Words(media.title.ifEmpty { player }, weight = 600, lines = 1)
+                    if (media.artist.isNotEmpty()) Words(media.artist, size = 14.sp, color = Look.quiet, lines = 1)
+                }
+                PlayPause(media, 50.dp)
+                RoundButton(PanelIcons.NEXT, "Next song", enabled = media.canNext, size = 46.dp) { PanelModel.ask(Ask.media("next")) }
+            }
+            return@BoxWithConstraints
+        }
         if (room < 230.dp) {
             Row(Modifier.fillMaxSize(), Arrangement.spacedBy(20.dp)) {
                 val side = minOf(room - 6.dp, width - 212.dp, 150.dp)
@@ -254,6 +281,7 @@ fun VolumesWidget() = Shown(PanelModel.of<Volume>(Topic.VOLUME), "Sound", "The P
                 Modifier.padding(top = 10.dp, bottom = 4.dp),
                 on = muted,
                 icon = if (muted) PanelIcons.MIC_OFF else PanelIcons.MIC,
+                small = true,
             ) { PanelModel.ask(Ask.muteMicrophone(!muted)) }
         }
     }
@@ -309,12 +337,12 @@ fun KeysWidget() = Shown(PanelModel.of<Shortcuts>(Topic.KEYS), "Shortcuts", "The
         return@Shown
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val columns = ((maxWidth + 14.dp) / (100.dp + 14.dp)).toInt().coerceIn(1, 6)
+        val columns = ((maxWidth + 10.dp) / (98.dp + 10.dp)).toInt().coerceIn(1, 6)
         Scrolling(Modifier) {
             for (line in all.keys.chunked(columns)) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), Arrangement.spacedBy(10.dp)) {
                     for (key in line) {
-                        BigKey(PanelIcons.ofShortcut(key.icon), key.name, Modifier.weight(1f).height(96.dp)) {
+                        BigKey(PanelIcons.ofShortcut(key.icon), key.name, Modifier.weight(1f).height(90.dp)) {
                             PanelModel.ask(Ask.key(key.id))
                         }
                     }
@@ -327,17 +355,17 @@ fun KeysWidget() = Shown(PanelModel.of<Shortcuts>(Topic.KEYS), "Shortcuts", "The
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PowerWidget(pc: Pc) = Shown(PanelModel.of<Shortcuts>(Topic.KEYS), "Power", "Not possible on this PC.") { all ->
+fun PowerWidget() = Shown(PanelModel.of<Shortcuts>(Topic.KEYS), "Power", "Not possible on this PC.") { all ->
     Scrolling {
-        Words(pc.name, Modifier.padding(bottom = 6.dp), size = 15.sp, weight = 600, lines = 1)
+        Title("Power", Modifier.padding(bottom = 10.dp), size = 21.sp)
         if (!all.lock && !all.power) {
             Reason("Allow locking or shutting down in Tether on the PC, on the page Panel.")
             return@Scrolling
         }
-        FlowRow(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(12.dp), Arrangement.spacedBy(12.dp)) {
+        FlowRow(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
             if (all.lock) {
-                Pill("Lock") { PanelModel.ask(Ask.power("lock")) }
-                Pill("Screen off") { PanelModel.ask(Ask.power("screen_off")) }
+                Pill("Lock", small = true) { PanelModel.ask(Ask.power("lock")) }
+                Pill("Screen off", small = true) { PanelModel.ask(Ask.power("screen_off")) }
             }
             if (all.power) {
                 HoldButton("Hold to sleep") { PanelModel.ask(Ask.power("sleep")) }

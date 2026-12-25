@@ -53,7 +53,14 @@ data class Widget(val id: String, val word: String, val places: Map<Hold, Place>
     val kind: Kind? get() = Kind.entries.find { it.word == word }
 }
 
-data class PanelPage(val id: String, val name: String, val widgets: List<Widget>)
+data class PanelPage(val id: String, val name: String, val widgets: List<Widget>) {
+    /** Lies in the landscape as a whole, because that shows the clock and the readings best. */
+    val open get() = widgets.any { it.kind == Kind.CLOCK || it.kind == Kind.STATS }
+
+    /** The one at the top left. */
+    val first get() = widgets.filter { it.kind != null && Hold.UPRIGHT in it.places }
+        .minWithOrNull(compareBy({ it.places.getValue(Hold.UPRIGHT).y }, { it.places.getValue(Hold.UPRIGHT).x }))
+}
 
 data class Layout(val pages: List<PanelPage>) {
     fun page(id: String) = pages.find { it.id == id }
@@ -86,6 +93,14 @@ object Arrange {
         page.widgets.mapNotNull { widget -> widget.places[hold]?.let { widget.id to it } }
             .filter { (id, _) -> page.widgets.first { it.id == id }.kind != null }
             .toMap()
+
+    /** What is left when the first [rows] of the widget [id] are shown somewhere else. */
+    fun lift(places: Map<String, Place>, id: String, rows: Int): Map<String, Place> {
+        val from = places[id] ?: return places
+        return places.mapValues { (each, at) ->
+            if (each == id) at.copy(h = at.h - rows) else if (at.y >= from.bottom) at.copy(y = at.y - rows) else at
+        }
+    }
 
     /**
      * Puts one widget to a [target] and moves out of the way whatever is there: into the room that has

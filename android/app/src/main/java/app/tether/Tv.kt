@@ -1,6 +1,8 @@
 package app.tether
 
+import android.provider.Settings
 import android.text.format.DateFormat
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,14 +18,17 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -38,16 +43,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Date
+import kotlin.math.min
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /** What is printed on a button of the controller in hand. */
 fun nameOf(control: Int, brand: Brand): String {
@@ -100,7 +113,7 @@ fun Glyph(control: Int, brand: Brand) {
     Box(
         Modifier
             .defaultMinSize(24.dp, 24.dp)
-            .border(1.5.dp, Look.quiet, RoundedCornerShape(50))
+            .border(1.5.dp, LocalInk.current ?: Look.quiet, RoundedCornerShape(50))
             .padding(horizontal = if (words != null && words.length > 1) 8.dp else 0.dp),
         Alignment.Center,
     ) {
@@ -114,7 +127,7 @@ fun Hints(brand: Brand, hints: List<Pair<Int, String>>, modifier: Modifier = Mod
         for ((control, words) in hints) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Glyph(control, brand)
-                Words(words, Modifier.padding(start = 7.dp), size = 13.sp, color = Look.quiet, lines = 1)
+                Words(words, Modifier.padding(start = 7.dp), size = 14.sp, color = LocalInk.current ?: Look.quiet, lines = 1)
             }
         }
     }
@@ -130,8 +143,9 @@ fun FirstFocus(requester: FocusRequester, vararg keys: Any?) = LaunchedEffect(re
     }
 }
 
+/** The names of the main pages in the middle at the top, and the time. */
 @Composable
-private fun Tabs(modifier: Modifier) {
+private fun Tabs(brand: Brand, pages: Boolean) {
     val context = LocalContext.current
     var time by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
@@ -140,136 +154,131 @@ private fun Tabs(modifier: Modifier) {
             delay(5000)
         }
     }
-    Row(modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        for ((screen, name) in Model.tabs) {
-            val source = remember { MutableInteractionSource() }
-            val focused by source.collectIsFocusedAsState()
-            val on = Model.screen == screen
-            Box(
-                Modifier
-                    .ring(focused, RoundedCornerShape(50))
-                    .clickable(source, null, role = Role.Tab) { Model.screen = screen }
-                    .semantics { if (on) contentDescription = "$name, shown" }
-                    .padding(14.dp, 7.dp),
-            ) { Words(name, size = 16.sp, color = if (on) Look.text else Look.quiet, weight = if (on) 600 else 400) }
+    InInk(Look.onSky) {
+        Box(Modifier.fillMaxWidth().padding(48.dp, 24.dp).height(52.dp)) {
+            if (pages) {
+                Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                    if (brand != Brand.NONE) Glyph(PadState.LB, brand)
+                    Pills(Model.tabs, Model.screen, ground = Look.ground, lit = Look.soft, role = Role.Tab) { Model.screen = it }
+                    if (brand != Brand.NONE) Glyph(PadState.RB, brand)
+                }
+            }
+            Words(time, Modifier.align(Alignment.CenterEnd), size = 17.sp)
         }
-        Spacer(Modifier.weight(1f))
-        Words(time, size = 16.sp)
     }
 }
-
-private val shade = Brush.horizontalGradient(
-    0f to Color(0xd91e0e22), 0.5f to Color(0x661e0e22), 0.8f to Color(0x001e0e22),
-)
 
 @Composable
 fun TvHome(brand: Brand, controllers: Int) {
     val pc = Model.chosen
-    val picture = lastPicture(pc)
+    val asleep = Model.sleeps(pc)
+    val waking = pc != null && Model.waking == pc.id
     val first = remember { FocusRequester() }
-    LaunchedEffect(pc) {
-        while (pc != null) {
-            if (Model.waking == null) Core.look(pc.id)
-            delay(5000)
-        }
-    }
-    FirstFocus(first, pc)
+    // What the button does that the ring is on. The TV in the picture shows it.
+    var shows by remember { mutableStateOf(Shows.GAME) }
+    var dock by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    Looking()
+    FirstFocus(first, pc, asleep)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        Wallpaper(Modifier.fillMaxSize(), shade = 0.4f)
-        Box(Modifier.fillMaxSize().background(shade))
-        Framed(
-            picture,
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(start = maxWidth * 0.54f, top = maxHeight * 0.19f)
-                // Wider than there is room, so that it runs off the edge.
-                .wrapContentWidth(Alignment.Start, unbounded = true)
-                .size(maxWidth * 0.55f, maxWidth * 0.31f),
-        )
-        Tabs(Modifier.padding(36.dp, 20.dp, 48.dp, 0.dp))
-        Column(
-            Modifier.align(Alignment.CenterStart).padding(start = 50.dp).widthIn(max = maxWidth * 0.46f),
-            Arrangement.spacedBy(14.dp),
-        ) {
-            Title(pc?.name ?: "Your PC, here", size = 58.sp)
-            val waking = pc != null && Model.waking == pc.id
-            val awake = pc != null && (pc.id in Model.found || pc.id in Model.awake)
-            val state = when {
-                pc == null -> "Pair this TV with Tether on your PC once. Then play and use the whole PC from here."
-                waking -> "Waking it. This can take a minute."
-                awake -> "Awake."
-                else -> "Asleep, or on another network."
-            }
-            val pads = when (controllers) {
-                0 -> "No controller connected."
-                1 -> "Controller connected."
-                else -> "$controllers controllers connected."
-            }
-            Words(Model.problem ?: if (pc == null || waking) state else "$state $pads", Modifier.padding(bottom = 6.dp), size = 18.sp, color = Look.quiet)
-            if (pc == null) {
-                Raised("Pair a PC", Modifier.focusRequester(first), main = true) { openPairing() }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Raised("Play here", Modifier.focusRequester(first), main = true) { Model.play(pc, true) }
-                    Raised("Desktop") { Model.play(pc, true, desktop = true) }
-                    Raised("Second monitor") { Model.play(pc, true, desktop = true, second = true) }
+        if (dock > 0.dp) {
+            val hills = listOf(0.66f, 0.8f, 0.91f, 1.07f).map { (maxHeight - dock) * it }
+            Behind(Scene(0.156f, if (asleep) maxHeight + 60.dp else 112.dp, hills, asleep, 38.dp))
+        }
+        InInk(Look.onSky) {
+            Column(Modifier.fillMaxSize().padding(48.dp, 86.dp, 48.dp, dock), horizontalAlignment = Alignment.CenterHorizontally) {
+                Title(pc?.name ?: "Your PC, here", size = 38.sp, lines = 1)
+                val pads = when (controllers) {
+                    0 -> "No controller connected."
+                    1 -> "Controller connected."
+                    else -> "$controllers controllers connected."
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (waking) Raised("Stop waking") { Model.stopWaking() } else if (!awake) Raised("Wake") { Model.wake(pc) }
-                    val others = Model.devices
-                    if (others.size > 1) {
-                        Raised("Another PC") {
-                            Model.choices.last = others[(others.indexOf(pc) + 1) % others.size].id
-                            Model.problem = null
-                        }
-                    }
-                    Raised("Pair a PC") { openPairing() }
+                val words = Model.problem ?: when {
+                    pc == null -> "Pair this TV with Tether on your PC once. Then play and use the whole PC from here."
+                    waking || asleep -> stateOf(pc)
+                    shows == Shows.DESKTOP -> "The whole PC, with the controller as a mouse"
+                    shows == Shows.MORE -> "This TV becomes one more screen of the PC"
+                    else -> "${stateOf(pc)}. $pads"
                 }
+                Words(words, Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, size = 17.sp, align = TextAlign.Center, lines = 2)
+                BothPictures(
+                    pc?.name ?: "A PC", lastPicture(pc), asleep, if (pc == null) Shows.NOTHING else shows,
+                    Modifier.weight(1f).padding(top = 10.dp).fillMaxWidth(0.55f),
+                )
             }
         }
-        Hints(
-            brand,
-            listOf(PadState.A to "Choose") + if (brand == Brand.NONE) emptyList() else listOf(PadState.RB to "Next page"),
-            Modifier.align(Alignment.BottomStart).padding(start = 50.dp, bottom = 24.dp),
-        )
+        Tabs(brand, true)
+        Dock(Modifier.align(Alignment.BottomCenter).onSizeChanged { dock = with(density) { it.height.toDp() } }) {
+            Row(Modifier.padding(top = 18.dp), Arrangement.spacedBy(12.dp)) {
+                val high = Modifier.height(54.dp)
+                @Composable
+                fun Way(name: String, what: Shows, modifier: Modifier, go: () -> Unit) =
+                    Pill(name, modifier.then(high).onFocusChanged { if (it.isFocused) shows = what }, main = shows == what, onClick = go)
+                when {
+                    pc == null -> Pill("Pair a PC", high.focusRequester(first), main = true) { openPairing() }
+                    asleep || waking -> Pill(if (waking) "Stop waking" else "Wake", high.focusRequester(first), main = true) {
+                        if (waking) Model.stopWaking() else Model.wake(pc)
+                    }
+                    else -> {
+                        Way("Play here", Shows.GAME, Modifier.focusRequester(first)) { Model.play(pc, true) }
+                        Way("Desktop", Shows.DESKTOP, Modifier) { Model.play(pc, true, desktop = true) }
+                        Way("Second monitor", Shows.MORE, Modifier) { Model.play(pc, true, desktop = true, second = true) }
+                    }
+                }
+            }
+            if (pc != null) Chips(Modifier.padding(48.dp, 14.dp, 48.dp, 0.dp), Arrangement.spacedBy(8.dp))
+            Row(Modifier.fillMaxWidth().padding(48.dp, 10.dp, 48.dp, 20.dp)) { Hints(brand, listOf(PadState.A to "Choose")) }
+        }
     }
 }
 
-/** A page with a list on the left. */
+/** A page whose list is on the right, beside the PC and this TV. */
 @Composable
 fun TvPage(title: String?, brand: Brand, back: () -> Unit, start: FocusRequester?, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = back)
     val first = remember { FocusRequester() }
+    val pc = Model.chosen
+    val asleep = Model.sleeps(pc)
     FirstFocus(start ?: first)
-    Box(Modifier.fillMaxSize()) {
-        Wallpaper(Modifier.fillMaxSize(), shade = 0.8f)
-        Column(Modifier.fillMaxSize()) {
-            if (title == null) {
-                Tabs(Modifier.padding(36.dp, 20.dp, 48.dp, 8.dp))
-            } else {
-                Title(title, Modifier.padding(50.dp, 30.dp, 50.dp, 10.dp), size = 34.sp, lines = 1)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Behind(Scene(0.096f, if (asleep) maxHeight + 60.dp else 212.dp, listOf(250.dp, 300.dp, 356.dp, 430.dp), asleep, 38.dp))
+        Tabs(brand, title == null)
+        InInk(Look.onSky) {
+            Column(Modifier.width(380.dp).padding(start = 48.dp, top = 112.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Title(title ?: pc?.name ?: "Your PC, here", size = 28.sp, lines = 2, align = TextAlign.Center)
+                if (title == null && pc != null) Words(stateOf(pc), Modifier.padding(top = 4.dp), align = TextAlign.Center)
+                BothPictures(pc?.name ?: "A PC", lastPicture(pc), asleep, Shows.NOTHING, Modifier.padding(top = 20.dp).fillMaxWidth().height(110.dp))
             }
+        }
+        Column(
+            Modifier
+                .align(Alignment.TopEnd)
+                .risen()
+                .padding(top = 92.dp)
+                .width(maxWidth - 380.dp)
+                .fillMaxHeight()
+                .background(Look.ground, RoundedCornerShape(topStart = 28.dp)),
+        ) {
             Column(
                 Modifier
                     .weight(1f)
                     .focusRequester(first)
                     .focusGroup()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 50.dp, vertical = 6.dp)
-                    .widthIn(max = 600.dp),
+                    .padding(start = 36.dp, top = 24.dp, end = 48.dp, bottom = 40.dp),
                 content = content,
             )
-            if (Board.open) {
-                // The field that is typed into stays in sight.
-                Spacer(Modifier.height(Board.HEIGHT))
-                return@Column
+            // The field that is typed into stays in sight.
+            if (Board.open) Spacer(Modifier.height(Board.HEIGHT))
+        }
+        if (!Board.open) {
+            InInk(Look.onHill) {
+                Hints(
+                    brand,
+                    listOf(PadState.A to "Choose", PadState.B to "Back"),
+                    Modifier.align(Alignment.BottomStart).padding(start = 48.dp, bottom = 24.dp),
+                )
             }
-            val hints = listOf(PadState.A to "Choose", PadState.B to "Back")
-            Hints(
-                brand,
-                if (title != null || brand == Brand.NONE) hints else hints + (PadState.RB to "Next page"),
-                Modifier.padding(start = 50.dp, top = 8.dp, bottom = 24.dp),
-            )
         }
     }
 }
@@ -282,9 +291,11 @@ private fun Task(control: Int, brand: Brand, task: String, modifier: Modifier, o
     Row(
         modifier
             .fillMaxWidth()
-            .ring(focused)
+            .underline()
+            .ring(focused, 14.dp)
             .clickable(source, null, role = Role.Button, onClick = onClick)
-            .padding(12.dp, 9.dp),
+            .heightIn(min = 54.dp)
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.widthIn(min = 76.dp)) { Glyph(control, brand) }
@@ -311,7 +322,7 @@ fun ControllerPage(brand: Brand, names: List<String>) {
     val control = editing
     if (control != null) {
         val chosen = remember { FocusRequester() }
-        AnyPage("${nameOf(control, shown)} button", brand, { editing = null }, chosen) {
+        AnyPage(nameOf(control, shown), brand, { editing = null }, chosen) {
             val options = if (desktop) {
                 Action.entries.map { it.ordinal to it.label }
             } else {
@@ -324,20 +335,17 @@ fun ControllerPage(brand: Brand, names: List<String>) {
                     editing = null
                 }
             }
-            Spacer(Modifier.height(30.dp))
         }
         return
     }
     AnyPage(if (Model.tv) null else "Controller", brand, { Model.screen = if (Model.tv) Screen.Home else Screen.Settings }, again.takeIf { edited }) {
-        Words(
-            if (names.isEmpty()) "No controller connected. Pair one in Android's Bluetooth settings." else names.joinToString(", "),
-            Modifier.padding(bottom = 4.dp), color = Look.quiet,
-        )
+        Section(if (names.isEmpty()) "No controller connected" else names.joinToString(", "), true)
+        Words(if (names.isEmpty()) "Pair one in Android's Bluetooth settings." else "Connected.", Modifier.padding(bottom = 4.dp), size = 15.sp, color = Look.quiet)
         Choice("What the buttons do", listOf(true to "On the desktop", false to "In games"), desktop) { desktop = it }
         if (desktop) {
-            Words("Left stick moves the pointer, right stick scrolls. Hold ${nameOf(PadState.START, shown)} for the menu.", size = 14.sp, color = Look.quiet)
+            Words("Left stick moves the pointer, right stick scrolls. Hold ${nameOf(PadState.START, shown)} for the menu.", Modifier.padding(top = 10.dp), size = 14.sp, color = Look.quiet)
         } else {
-            Words("Games see an Xbox controller. Hold ${nameOf(PadState.START, shown)} for the menu.", size = 14.sp, color = Look.quiet)
+            Words("Games see an Xbox controller. Hold ${nameOf(PadState.START, shown)} for the menu.", Modifier.padding(top = 10.dp), size = 14.sp, color = Look.quiet)
         }
         Column(Modifier.padding(vertical = 8.dp)) {
             for (each in PadState.CONTROLS) {
@@ -349,11 +357,10 @@ fun ControllerPage(brand: Brand, names: List<String>) {
                 }
             }
         }
-        Raised("Put the usual ones back", Modifier.fillMaxWidth()) { choices.usualTasks(mode) }
+        Pill("Put the usual ones back", Modifier.fillMaxWidth()) { choices.usualTasks(mode) }
         Slider("Pointer speed", "${(choices.pointer * 100).toInt()} %", choices.pointer, 0.4f..2.5f) { choices.pointer = it }
         Slider("Dead zone of the sticks", "${(choices.dead * 100).toInt()} %", choices.dead, 0f..0.4f) { choices.dead = it }
-        Words("Make it larger if something moves although nobody touches the stick.", size = 14.sp, color = Look.quiet)
-        Spacer(Modifier.height(30.dp))
+        Words("Make it larger if something moves although nobody touches the stick.", Modifier.padding(top = 8.dp), size = 14.sp, color = Look.quiet)
     }
 }
 
@@ -364,10 +371,11 @@ private fun Line(words: String, on: Boolean, modifier: Modifier, onClick: () -> 
     Box(
         modifier
             .fillMaxWidth()
-            .background(if (on) Look.accent else Color.Transparent, Look.corner)
-            .ring(focused)
-            .clickable(source, null, role = Role.RadioButton, onClick = onClick)
-            .semantics { if (on) contentDescription = "$words, chosen" }
-            .padding(14.dp, 10.dp),
+            .ring(focused, 25.dp)
+            .background(if (on) Look.accent else Color.Transparent, RoundedCornerShape(50))
+            .selectable(on, source, null, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 50.dp)
+            .padding(18.dp, 4.dp),
+        Alignment.CenterStart,
     ) { Words(words, color = if (on) Look.onAccent else Look.text, weight = if (on) 600 else 400) }
 }

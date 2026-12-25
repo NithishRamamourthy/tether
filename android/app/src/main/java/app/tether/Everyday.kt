@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,21 +33,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.SimpleTimeZone
 import java.util.TimeZone
+import kotlin.math.min
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 // The widgets that work without the PC.
 
@@ -72,7 +79,7 @@ private fun clockWords(now: Long, day: Boolean, zone: TimeZone = TimeZone.getDef
 
 /** Keeps the forecast fresh while it is on the screen. */
 @Composable
-private fun forecast(now: Long): Forecast? {
+fun forecast(now: Long): Forecast? {
     LaunchedEffect(now, Weather.city) { Weather.refresh() }
     return Weather.forecast
 }
@@ -95,25 +102,25 @@ fun ClockWidget() {
         // After a few hours it says nothing about now any more.
         if (forecast != null && city != null && now - Weather.read < 3 * 3600_000L) {
             Row(Modifier.padding(top = 2.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Icon(PanelIcons.ofWeather(forecast.code, forecast.day), 17.dp, Look.quiet)
+                Icon(PanelIcons.ofWeather(forecast.code, forecast.day), 18.dp)
                 val words = weatherWords(forecast.code).lowercase()
-                Words("${degrees(forecast.degrees, Weather.fahrenheit)}, $words in ${city.name}", size = 15.sp, color = Look.quiet, lines = 1)
+                Words("${degrees(forecast.degrees, Weather.fahrenheit)}, $words in ${city.name}", size = 15.sp, lines = 1)
             }
         }
     }
 }
 
 @Composable
-fun WeatherWidget() {
+fun WeatherWidget(lifted: Boolean) {
     val now = minute()
     val forecast = forecast(now)
     val day = DateFormat.is24HourFormat(LocalContext.current)
     val city = Weather.city
     Scrolling {
         if (city == null) {
-            Words("Weather", size = 15.sp, weight = 600)
+            Title("Weather", size = 21.sp)
             Reason("Type a city to see its weather. Only the city goes out, to Open-Meteo.", Modifier.padding(top = 4.dp, bottom = 12.dp))
-            Pill("Choose a city", Modifier.padding(bottom = 6.dp)) { PanelModel.sheet = Sheet.City }
+            Pill("Choose a city", Modifier.padding(bottom = 6.dp), small = true) { PanelModel.sheet = Sheet.City }
             return@Scrolling
         }
         val change = Modifier.clickable(null, null, onClickLabel = "Choose another city", role = Role.Button) { PanelModel.sheet = Sheet.City }
@@ -124,7 +131,7 @@ fun WeatherWidget() {
             }
             return@Scrolling
         }
-        Row(change.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        if (!lifted) Row(change.fillMaxWidth().padding(bottom = 14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             Icon(PanelIcons.ofWeather(forecast.code, forecast.day), 60.dp)
             Column {
                 Big(degrees(forecast.degrees, Weather.fahrenheit), 50.sp)
@@ -134,7 +141,7 @@ fun WeatherWidget() {
         val zone = remember(forecast) { SimpleTimeZone((forecast.offset * 1000).toInt(), "city") }
         // With large text fewer hours fit side by side.
         val hours = if (LocalDensity.current.fontScale > 1.4f) 3 else 5
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             for (hour in forecast.next(now / 1000, hours)) {
                 val pattern = if (day) "HH:mm" else "h a"
                 val time = SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = zone }.format(Date(hour.time * 1000))
@@ -146,7 +153,10 @@ fun WeatherWidget() {
             }
         }
         val age = "Open-Meteo, " + ageWords(Weather.read, now) + if (Weather.failed) ". It cannot be reached now." else ""
-        Words(age, Modifier.padding(top = 6.dp), size = 13.sp, color = Look.quiet)
+        Row(change.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Words(age, Modifier.weight(1f), size = 13.sp, color = Look.quiet)
+            if (lifted) Words("Change city", size = 14.sp, weight = 600)
+        }
     }
 }
 
@@ -175,7 +185,7 @@ fun TimerWidget() {
     val start = startTimer()
     Scrolling {
         if (timers.isEmpty()) {
-            Words("Timer", size = 15.sp, weight = 600)
+            Title("Timer", size = 21.sp)
         }
         timers.forEachIndexed { i, timer ->
             val over = timer.ends <= now
@@ -184,13 +194,13 @@ fun TimerWidget() {
                     if (timer.name.isNotEmpty()) Words(timer.name, size = 15.sp, color = Look.quiet, lines = 1)
                     Big(if (over) "Time is up" else leftWords(timer.left(now)), if (i > 0) 28.sp else if (over) 40.sp else 50.sp)
                 }
-                Pill("Stop", main = over) { Timers.stop(context, timer.id) }
+                Pill("Stop", main = over, small = true) { Timers.stop(context, timer.id) }
             }
         }
         if (timers.size < Timers.MOST) {
-            FlowRow(Modifier.padding(top = 8.dp, bottom = 6.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(10.dp)) {
-                for (minutes in listOf(5, 10, 25)) Pill("$minutes min") { start("", minutes) }
-                Pill("Other") { PanelModel.sheet = Sheet.NewTimer }
+            FlowRow(Modifier.padding(top = 8.dp, bottom = 6.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                for (minutes in listOf(5, 10, 25)) Pill("$minutes min", small = true) { start("", minutes) }
+                Pill("Other", small = true) { PanelModel.sheet = Sheet.NewTimer }
             }
         }
         if (timers.isNotEmpty()) Lateness()
@@ -243,7 +253,7 @@ fun NoteWidget(widget: Widget) {
     Scrolling(
         Modifier.clickable(null, null, onClickLabel = "Change the note", role = Role.Button) { PanelModel.sheet = Sheet.Note(widget.id) },
     ) {
-        Words("Note", size = 15.sp, weight = 600)
+        Title("Note", size = 21.sp)
         if (widget.text.isEmpty()) {
             Reason("Tap to write something.")
         } else {

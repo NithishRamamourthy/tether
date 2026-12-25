@@ -4,6 +4,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,17 +13,17 @@ import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellati
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -40,16 +41,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -66,13 +65,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.first
 
 /** The drawings of the panel. Those of the shortcuts have the names that `config.rs` gives them. */
 object PanelIcons {
@@ -135,81 +133,31 @@ object Held {
     var elsewhere = false
 }
 
-private val plum = listOf(Color(0xff6a4a66), Color(0xff503650))
-private val peach = listOf(Color(0xffffc4b0), Color(0xffff9f86))
-
-/** The raised shape of the design: an edge below, a light rim above. [on] is pressed in and light. */
+/** Something flat to press, a little lighter or darker while a finger is on it. */
 @Composable
-private fun Modifier.raised(round: Dp, main: Boolean, pressed: Boolean, on: Boolean): Modifier {
-    val down by animateFloatAsState(if (pressed || on) 1f else 0f, tween(80), label = "press")
-    val edge = if (main) Color(0xffa8485c) else Color(0xff1c0f1e)
-    val rim = if (main) Color(0xffffe6da) else Color(0xffa07c98)
+private fun Modifier.key(source: MutableInteractionSource, round: Dp, lit: Boolean): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val focused by source.collectIsFocusedAsState()
     val shape = RoundedCornerShape(round)
-    fun DrawScope.corner() = CornerRadius(minOf(round.toPx(), size.minDimension / 2))
-    return drawBehind { drawRoundRect(edge, Offset(0f, 3.5.dp.toPx()), size, corner()) }
-        .offset { IntOffset(0, (2.5.dp.toPx() * down).roundToInt()) }
-        .then(
-            if (on) {
-                Modifier.background(Look.text, shape)
-            } else {
-                Modifier.background(Brush.verticalGradient(if (main) peach else plum), shape)
-            },
-        )
-        .drawBehind {
-            if (on) return@drawBehind
-            val line = 1.dp.toPx()
-            val fade = Brush.verticalGradient(listOf(rim, Color.Transparent), 0f, size.height * 0.4f)
-            drawRoundRect(fade, Offset(line / 2, line / 2), Size(size.width - line, size.height), corner(), style = Stroke(line))
-        }
+    val ink = if (lit) Look.onAccent else Look.text
+    return ring(focused, round)
+        .background(if (lit) Look.accent else Look.soft, shape)
         .clip(shape)
-}
-
-/** A button with words. [on] is for those that stay in, such as mute. */
-@Composable
-fun Pill(
-    text: String,
-    modifier: Modifier = Modifier,
-    main: Boolean = false,
-    on: Boolean? = null,
-    enabled: Boolean = true,
-    icon: String? = null,
-    onClick: () -> Unit,
-) {
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    Row(
-        modifier
-            .alpha(if (enabled) 1f else 0.45f)
-            .raised(24.dp, main, pressed, on == true)
-            .clickable(source, null, enabled, role = Role.Button, onClick = onClick)
-            .semantics { if (on != null) stateDescription = if (on) "On" else "Off" }
-            .defaultMinSize(minWidth = 56.dp, minHeight = 48.dp)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
-        Arrangement.Center,
-        Alignment.CenterVertically,
-    ) {
-        val color = if (main || on == true) Look.onAccent else Look.text
-        if (icon != null) {
-            Icon(icon, 22.dp, color)
-            Box(Modifier.size(9.dp))
-        }
-        Words(text, size = 15.sp, color = color, weight = if (main) 600 else 500, lines = 1)
-    }
+        .background(if (pressed) ink.copy(alpha = 0.14f) else Color.Transparent)
 }
 
 @Composable
-fun RoundButton(icon: String, name: String, main: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun RoundButton(icon: String, name: String, main: Boolean = false, enabled: Boolean = true, size: Dp = if (main) 64.dp else 52.dp, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
     Box(
         Modifier
             .alpha(if (enabled) 1f else 0.4f)
-            .raised(40.dp, main, pressed, false)
+            .key(source, 40.dp, main)
             .clickable(source, null, enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = name }
-            .size(if (main) 66.dp else 54.dp),
+            .size(size),
         Alignment.Center,
-    ) { Icon(icon, if (main) 30.dp else 24.dp, if (main) Look.onAccent else Look.text, 1.8f) }
+    ) { Icon(icon, size * 0.46f, if (main) Look.onAccent else Look.text, 1.8f) }
 }
 
 /** A large key with a drawing and a name. */
@@ -223,19 +171,18 @@ fun BigKey(
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
     val color = if (on == true) Look.onAccent else Look.text
     Column(
         modifier
             .alpha(if (enabled) 1f else 0.45f)
-            .raised(20.dp, false, pressed, on == true)
+            .key(source, 22.dp, on == true)
             .clickable(source, null, enabled, role = Role.Button, onClick = onClick)
             .semantics { if (on != null) stateDescription = if (on) "On" else "Off" }
             .padding(6.dp),
         Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally,
     ) {
-        Icon(icon, 34.dp, color, 1.8f)
+        Icon(icon, 28.dp, color)
         Words(name, size = 14.sp, color = color, weight = 500, lines = 1)
     }
 }
@@ -263,7 +210,8 @@ fun HoldButton(text: String, onHeld: () -> Unit) {
     }
     Box(
         Modifier
-            .raised(24.dp, main = false, pressed = held, on = false)
+            .background(Look.soft, RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
             .drawBehind { drawRect(Look.accent.copy(alpha = 0.4f), size = Size(size.width * filled, size.height)) }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -367,33 +315,15 @@ fun Level(
                 }
             }
             .then(gesture)
-            .drawBehind {
-                val line = (if (small) 4.dp else 7.dp).toPx()
-                val radius = (if (small) 7.dp else 12.dp).toPx()
-                val at = radius + (size.width - 2 * radius) * (shown / most)
-                val top = (size.height - line) / 2
-                val round = CornerRadius(line)
-                drawRoundRect(Color(0x38ffffff), Offset(0f, top), Size(size.width, line), round)
-                drawRoundRect(Look.accent, Offset(0f, top), Size(at, line), round)
-                if (enabled) thumb(Offset(at, size.height / 2), radius, small)
-            },
+            .drawBehind { track(shown / most, small, knob = enabled) },
     )
-}
-
-private fun DrawScope.thumb(at: Offset, radius: Float, small: Boolean) {
-    drawCircle(Color(0x50000000), radius, at + Offset(0f, radius / 5))
-    drawCircle(Color(0xffffc0ab), radius, at)
-    if (!small) {
-        drawCircle(Color(0xffe98474), radius * 0.95f, at, style = Stroke(radius * 0.1f))
-        drawCircle(Color(0xfff79c86), radius * 0.66f, at)
-    }
 }
 
 /** How full something is. The words beside it say it as well. */
 @Composable
 fun Meter(percent: Int, modifier: Modifier = Modifier) = Box(
     modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).drawBehind {
-        drawRect(Color(0x2effffff))
+        drawRect(Look.soft)
         drawRoundRect(Look.accent, size = Size(size.width * percent / 100, size.height), cornerRadius = CornerRadius(size.height / 2))
     },
 )
@@ -404,7 +334,7 @@ fun Big(text: String, size: TextUnit, modifier: Modifier = Modifier) = BasicText
     text,
     modifier,
     TextStyle(
-        Look.text, size, fontFamily = Look.title, lineHeight = 1.05.em, letterSpacing = (-0.01).em,
+        LocalInk.current ?: Look.text, size, fontFamily = Look.title, lineHeight = 1.05.em, letterSpacing = (-0.01).em,
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
         fontFeatureSettings = "tnum",
     ),
@@ -426,9 +356,9 @@ fun <T> Shown(told: Told<T>, name: String, nothing: String, content: @Composable
     is Told.Here -> content(told.value)
 }
 
-/** Shades what lies at the right edge, where more is hidden. */
-fun Modifier.fadeEnd() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+/** Shades the edge of a row at which more of it is hidden. */
+fun Modifier.fadeEnds(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
     drawContent()
-    val fade = Brush.horizontalGradient(0f to Color.Black, 0.9f to Color.Black, 1f to Color.Transparent)
-    drawRect(fade, blendMode = BlendMode.DstIn)
+    val (left, right) = Color.Black.copy(alpha = if (scroll.canScrollBackward) 0f else 1f) to Color.Black.copy(alpha = if (scroll.canScrollForward) 0f else 1f)
+    drawRect(Brush.horizontalGradient(0f to left, 0.08f to Color.Black, 0.9f to Color.Black, 1f to right), blendMode = BlendMode.DstIn)
 }

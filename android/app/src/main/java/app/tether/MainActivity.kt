@@ -3,6 +3,7 @@ package app.tether
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
@@ -50,12 +51,24 @@ class MainActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         pads = RealPads(this, getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)
         Model.start(this)
+        light(resources.configuration)
         Model.onRumble = pads::rumble
         root = FrameLayout(this)
-        // A view of its own, because the picture belongs between the wallpaper and the interface.
-        root.addView(ComposeView(this).apply { setContent { Wallpaper(Modifier.fillMaxSize()) } })
+        // A view of its own, because the picture belongs between the landscape and the interface.
+        root.addView(ComposeView(this).apply { setContent { Landscape() } })
         root.addView(ComposeView(this).apply { setContent { Interface() } })
         setContentView(root)
+    }
+
+    override fun onConfigurationChanged(new: Configuration) {
+        super.onConfigurationChanged(new)
+        light(new)
+    }
+
+    private fun light(now: Configuration) {
+        Look.isDark = Model.tv || now.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_NO
+        stage?.invalidate()
+        (stage as? PlayView)?.pad?.invalidate()
     }
 
     override fun onStart() {
@@ -92,7 +105,7 @@ class MainActivity : ComponentActivity() {
         val stage = stageFor(screen)
         val size = LocalConfiguration.current
         val upright = size.screenHeightDp > size.screenWidthDp
-        LaunchedEffect(screen, Model.game, upright, Model.typing) { window(screen, upright) }
+        LaunchedEffect(screen, Model.game, upright, Model.typing, Look.isDark, Sky.scene.asleep) { window(screen, upright) }
         // The user swiped them in, perhaps for the back button. They go again by themselves.
         val shown = WindowInsets.statusBars.getTop(LocalDensity.current) > 0
         LaunchedEffect(shown) {
@@ -112,7 +125,7 @@ class MainActivity : ComponentActivity() {
             Screen.Pair -> PairPage(brand)
             Screen.Settings -> SettingsPage(brand)
             Screen.Controller -> ControllerPage(brand, pads.names)
-            Screen.MoveButtons -> MoveOverlay(stage as PadView)
+            Screen.MoveButtons -> MoveOverlay(stage as PadView) { Model.screen = Screen.Settings }
             is Screen.Panel -> PanelScreen(screen.pc)
             is Screen.Play -> PlayOverlay(screen.pc, stage as PlayView, pads.any, brand, ::leave)
         }
@@ -157,8 +170,8 @@ class MainActivity : ComponentActivity() {
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         val bars = WindowCompat.getInsetsController(window, root)
-        bars.isAppearanceLightStatusBars = false
-        bars.isAppearanceLightNavigationBars = false
+        bars.isAppearanceLightStatusBars = !Look.isDark && !Sky.scene.asleep
+        bars.isAppearanceLightNavigationBars = !Look.isDark
         // The other behaviour ignores the back gesture while the bars are hidden.
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         // Upright there is room for them, and typing needs a way out that everyone knows.

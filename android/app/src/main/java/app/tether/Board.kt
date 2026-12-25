@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -22,7 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -280,7 +282,7 @@ fun BoardView(brand: Brand, modifier: Modifier) {
     BackHandler { Board.close() }
     val digits = Board.sink?.digits == true
     Column(
-        modifier.fillMaxWidth().height(Board.HEIGHT).background(Look.deep).padding(48.dp, 8.dp, 48.dp, 6.dp),
+        modifier.fillMaxWidth().height(Board.HEIGHT).background(Look.ground, Look.dock).padding(60.dp, 14.dp, 60.dp, 12.dp),
         Arrangement.spacedBy(5.dp),
         Alignment.CenterHorizontally,
     ) {
@@ -293,21 +295,12 @@ fun BoardView(brand: Brand, modifier: Modifier) {
                     val here = Board.row == y && Board.column == x
                     val on = cell.key in Keyboard.waiting && cell.key != null ||
                         cell.special == Board.Special.SHIFT && Board.shift > 0
-                    val shape = RoundedCornerShape(9.dp)
+                    val color = if (here) Look.onAccent else if (on) Look.ground else Look.text
                     Box(
                         Modifier
                             .weight(cell.width)
                             .fillMaxHeight()
-                            .background(
-                                when {
-                                    on -> Look.accent
-                                    here -> Color(0xff7a5676)
-                                    cell.text != null -> Look.soft
-                                    else -> Color(0xff38263a)
-                                },
-                                shape,
-                            )
-                            .ring(here, shape)
+                            .background(if (here) Look.accent else if (on) Look.text else Look.soft, RoundedCornerShape(12.dp))
                             .pointerInput(cell) { detectTapGestures { Board.choose(cell) } },
                         Alignment.Center,
                     ) {
@@ -315,8 +308,8 @@ fun BoardView(brand: Brand, modifier: Modifier) {
                         Words(
                             if (locked) "SHIFT" else Board.label(cell),
                             size = if (cell.text != null && cell.label.length == 1) 19.sp else 14.sp,
-                            color = if (on) Look.onAccent else Look.text,
-                            weight = 500,
+                            color = color,
+                            weight = if (here || on) 600 else 500,
                             lines = 1,
                         )
                     }
