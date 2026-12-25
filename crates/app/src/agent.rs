@@ -11,6 +11,7 @@
 pub mod message;
 pub mod pipe;
 
+use crate::deck::{Rights, User};
 use crate::settings::Settings;
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name, rights, vault};
@@ -248,12 +249,22 @@ impl Agent {
                 dismiss: self.dismiss.clone(),
             }
         };
+        let rights = {
+            let agent = self.clone();
+            move |id| {
+                let settings = lock(&agent.settings);
+                let known = agent.store.find(id).is_ok_and(|device| device.is_some());
+                (settings.share_panel && known).then_some(Rights {
+                    view_only: settings.share_view_only,
+                })
+            }
+        };
         let tell = {
             let agent = self.clone();
             move |notice| agent.notice(notice)
         };
         tokio::select! {
-            () = share::run(&mut events, options, tell) => {}
+            () = share::run(&mut events, options, User::SignedIn, rights, tell) => {}
             () = self.restart.notified() => {}
         }
         {

@@ -26,6 +26,7 @@ const REFUSED: u8 = 0;
 /// Something another device did.
 pub enum Event {
     Connected(Session),
+    Panel(Panel),
     Paired(Device),
     PairingFailed(Error),
 }
@@ -37,6 +38,20 @@ pub struct Session {
     pub control: (SendStream, RecvStream),
     /// Whether the other side understands typed text, and not only keys.
     pub text: bool,
+}
+
+/// An open connection to a paired device for its panel. What goes through is not our business here.
+pub struct Panel {
+    pub device: Device,
+    pub connection: Connection,
+    pub stream: (SendStream, RecvStream),
+}
+
+impl Panel {
+    /// Tells the other side that there is none, at least now.
+    pub fn refuse(self) {
+        Close::NoPanel.close(&self.connection);
+    }
 }
 
 #[derive(Clone)]
@@ -138,6 +153,26 @@ impl Node {
             connection,
             control,
             text,
+        })
+    }
+
+    /// Opens the panel of a paired device. An older one refuses with [`Error::TooOld`].
+    pub async fn panel(&self, addresses: &[SocketAddr], id: DeviceId) -> Result<Panel> {
+        let device = self.0.store.find(id)?.ok_or(Error::NotPaired)?;
+        let connection = self.0.dial(addresses, &[tls::PANEL], Some(id)).await?;
+        let greet = async {
+            let mut stream = connection.open_bi().await?;
+            stream.0.write_all(&[READY]).await?;
+            read_ready(&mut stream.1).await?;
+            Ok(stream)
+        };
+        let stream = timeout(HANDSHAKE_LIMIT, greet)
+            .await
+            .unwrap_or(Err(Error::Unreachable))?;
+        Ok(Panel {
+            device,
+            connection,
+            stream,
         })
     }
 
@@ -275,6 +310,30 @@ impl Inner {
                     text: protocol.as_deref() == Some(tls::SESSION),
                 })))
             }
+            Some(tls::PANEL) => {
+                // Checked before a single stream is accepted.
+                let Some(device) = self.store.find(tls::peer_id(&connection)?)? else {
+                    Close::NotPaired.close(&connection);
+                    return Ok(None);
+                };
+                let greet = async {
+                    let mut stream = connection.accept_bi().await?;
+                    // This one is all that a panel needs.
+                    connection.set_max_concurrent_bi_streams(0u8.into());
+                    connection.set_max_concurrent_uni_streams(0u8.into());
+                    read_ready(&mut stream.1).await?;
+                    stream.0.write_all(&[READY]).await?;
+                    Ok::<_, Error>(stream)
+                };
+                let stream = timeout(HANDSHAKE_LIMIT, greet)
+                    .await
+                    .unwrap_or(Err(Error::Unreachable))?;
+                Ok(Some(Event::Panel(Panel {
+                    device,
+                    connection,
+                    stream,
+                })))
+            }
             Some(tls::GREETING) => {
                 // Checked before a single stream is accepted.
                 let id = tls::peer_id(&connection)?;
@@ -393,6 +452,41 @@ mod tests {
         let error = read_ready(&mut control.1).await.unwrap_err();
         assert!(matches!(error, Error::NotPaired), "{error:?}");
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_panel_is_for_paired_devices_and_disturbs_no_session() {
+        let (pc, mut events) = node("panel-pc");
+        let (phone, _events) = node("panel-phone");
+        let addresses = [pc.address().unwrap()];
+        let device = |node: &Node| Device {
+            id: node.id(),
+            name: "other".into(),
+        };
+        phone.store().trust(device(&pc)).unwrap();
+        let refused = phone.panel(&addresses, pc.id()).await;
+        assert!(matches!(refused, Err(Error::NotPaired)));
+        assert!(events.try_recv().is_err());
+
+        pc.store().trust(device(&phone)).unwrap();
+        let session = phone.connect(&addresses, pc.id()).await.unwrap();
+        let _at_pc = events.recv().await;
+        let mut panel = phone.panel(&addresses, pc.id()).await.unwrap();
+        let Some(Event::Panel(mut same)) = events.recv().await else {
+            panic!("no panel");
+        };
+        same.stream.0.write_all(b"hello").await.unwrap();
+        let mut hello = [0; 5];
+        panel.stream.1.read_exact(&mut hello).await.unwrap();
+        assert_eq!(&hello, b"hello");
+        assert!(session.connection.close_reason().is_none());
+        same.refuse();
+        let ended: Error = panel.connection.closed().await.into();
+        assert!(matches!(ended, Error::NoPanel));
+        // An older version refuses what it does not know.
+        let node = &phone.0;
+        let unknown = node.dial(&addresses, &[b"tether-other/1"], None).await;
+        assert!(matches!(unknown, Err(Error::TooOld)), "{unknown:?}");
     }
 
     #[tokio::test]

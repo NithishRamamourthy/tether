@@ -2,6 +2,7 @@
 
 mod agent;
 mod backend;
+mod deck;
 mod dialog;
 mod icon;
 mod install;
@@ -173,6 +174,16 @@ fn run() -> Result<()> {
             arguments.end()?;
             install::quit();
             Ok(())
+        }
+        // For `deck`. A phone is on the other end of our input.
+        "panel" => {
+            let view_only = arguments.flag("--view-only");
+            arguments.end()?;
+            if host::desktop::is_system() || rights::is_raised() {
+                return Err("this must only have the rights of a normal user".into());
+            }
+            let output = std::io::stdout();
+            Ok(panel::run(folder()?, view_only, std::io::stdin(), output)?)
         }
         // Only the service starts it.
         "agent" => agent::run(),
@@ -355,6 +366,15 @@ async fn serve(options: host::Options) -> Result<()> {
     let _announced = Discovery::start_as(node.id(), &name, Some(port()), system::kind())?;
     println!("{name} can be viewed by its paired devices. Press Ctrl+C to stop.");
     show_pin(&node)?;
+    let folder = folder()?;
+    let rights = {
+        let (folder, store, view_only) = (folder.clone(), Arc::new(store()?), options.view_only);
+        move |id| {
+            let allowed = settings::Settings::load(&folder).is_ok_and(|s| s.share_panel);
+            let known = store.find(id).is_ok_and(|device| device.is_some());
+            (allowed && known).then_some(deck::Rights { view_only })
+        }
+    };
     // Only a person at this machine gets to ask for another PIN. Showing one after a failed
     // attempt would let an attacker go on guessing.
     let (pressed, mut enter) = tokio::sync::mpsc::channel(1);
@@ -369,6 +389,8 @@ async fn serve(options: host::Options) -> Result<()> {
     let sharing = share::run(
         &mut events,
         || options.clone(),
+        deck::User::Own(folder),
+        rights,
         |notice| match notice {
             Notice::Paired(device) => println!("Paired with {}", device.name),
             Notice::PairingFailed(error) => println!("Pairing failed: {error}"),

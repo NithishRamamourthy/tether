@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "android"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "jni 0.21.1",
  "ndk",
@@ -432,7 +432,7 @@ dependencies = [
 
 [[package]]
 name = "audio"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "media",
  "proto",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "bench"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "media",
  "thiserror 2.0.24",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "clipboard"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "net",
  "ring",
@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "host"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "audio",
  "clipboard",
@@ -1846,7 +1846,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "proto",
  "stream",
@@ -2084,7 +2084,7 @@ dependencies = [
 
 [[package]]
 name = "media"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ffmpeg-sys-next",
  "stream",
@@ -2156,7 +2156,7 @@ dependencies = [
 
 [[package]]
 name = "monitor"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "ring",
  "thiserror 2.0.24",
@@ -2205,7 +2205,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "if-addrs",
  "mdns-sd",
@@ -2634,6 +2634,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "panel"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2870,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "reed-solomon-simd",
@@ -3542,7 +3551,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "stream"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "net",
  "proto",
@@ -3615,7 +3624,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "audio",
  "eframe",
@@ -3624,6 +3633,7 @@ dependencies = [
  "media",
  "monitor",
  "net",
+ "panel",
  "proptest",
  "proto",
  "serde_json",
@@ -3945,7 +3955,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viewer"
-version = "0.1.4"
+version = "0.2.0"
 dependencies = [
  "audio",
  "clipboard",

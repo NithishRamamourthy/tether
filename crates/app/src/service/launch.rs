@@ -11,7 +11,9 @@ use windows::Win32::Security::{
     DuplicateTokenEx, SecurityIdentification, SetTokenInformation, TOKEN_ALL_ACCESS,
     TOKEN_DUPLICATE, TokenPrimary, TokenSessionId,
 };
+use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSQueryUserToken};
 use windows::Win32::System::Threading::*;
 use windows::core::{HSTRING, PWSTR, Result, w};
 
@@ -27,6 +29,11 @@ pub struct Child {
 impl Child {
     pub fn handle(&self) -> HANDLE {
         HANDLE(self.process.as_raw_handle())
+    }
+
+    /// Whoever takes it has to close it, to ask the program to end.
+    pub fn take_input(&mut self) -> Option<File> {
+        self.input.take().map(File::from)
     }
 
     /// Returns whether it has ended by then.
@@ -100,7 +107,51 @@ fn token(session: Option<u32>) -> Result<OwnedHandle> {
 /// Starts `program`, and returns it together with what it writes. Without a session, it runs in
 /// this one.
 pub fn start(program: &Path, arguments: &str, session: Option<u32>) -> Result<(Child, File)> {
-    let token = token(session)?;
+    start_with(&token(session)?, None, program, arguments)
+}
+
+/// Starts `program` with the ordinary rights and the environment of the user who is signed in to
+/// this session. Fails if nobody is. Needs the rights of the system.
+pub fn start_as_user(program: &Path, arguments: &str) -> Result<(Child, File)> {
+    let mut session = 0;
+    let mut token = HANDLE::default();
+    // SAFETY: valid locals. The token is new and ours.
+    let token = unsafe {
+        ProcessIdToSessionId(GetCurrentProcessId(), &mut session)?;
+        WTSQueryUserToken(session, &mut token)?;
+        own(token)
+    };
+    let environment = Environment::of(&token)?;
+    start_with(&token, Some(&environment), program, arguments)
+}
+
+/// The variables of a user, such as the place of their folders.
+struct Environment(*mut core::ffi::c_void);
+
+impl Environment {
+    fn of(token: &OwnedHandle) -> Result<Self> {
+        let mut block = std::ptr::null_mut();
+        // SAFETY: a valid token and local. `drop` frees the block.
+        unsafe {
+            CreateEnvironmentBlock(&mut block, Some(HANDLE(token.as_raw_handle())), false)?;
+        }
+        Ok(Self(block))
+    }
+}
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        // SAFETY: it came from `CreateEnvironmentBlock`, and nobody uses it any more.
+        let _ = unsafe { DestroyEnvironmentBlock(self.0) };
+    }
+}
+
+fn start_with(
+    token: &OwnedHandle,
+    environment: Option<&Environment>,
+    program: &Path,
+    arguments: &str,
+) -> Result<(Child, File)> {
     let (their_input, our_input) = pipe()?;
     let (our_output, their_output) = pipe()?;
     let inherited = [&their_input, &their_output].map(|h| HANDLE(h.as_raw_handle()));
@@ -162,8 +213,8 @@ pub fn start(program: &Path, arguments: &str, session: Option<u32>) -> Result<(C
                 None,
                 None,
                 true,
-                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
-                None,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                environment.map(|e| e.0.cast_const()),
                 &HSTRING::from(folder),
                 &info.StartupInfo,
                 &mut made,

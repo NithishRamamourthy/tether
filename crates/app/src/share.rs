@@ -1,6 +1,7 @@
 //! Lets paired devices view this one, for the command line and the window alike.
 
-use net::{Device, Event};
+use crate::deck::{Deck, Rights, User};
+use net::{Device, DeviceId, Event};
 use tokio::sync::mpsc::Receiver;
 use tokio::task::JoinHandle;
 
@@ -12,17 +13,22 @@ pub enum Notice {
     Left(String, Option<host::HostError>),
 }
 
-/// Runs until the node is gone. `options` is asked again for each viewer.
+/// Runs until the node is gone. `options` is asked again for each viewer, and `rights` while a
+/// phone uses its panel.
 pub async fn run(
     events: &mut Receiver<Event>,
     options: impl Fn() -> host::Options,
+    user: User,
+    rights: impl Fn(DeviceId) -> Option<Rights> + Clone + Send + Sync + 'static,
     tell: impl Fn(Notice) + Clone + Send + 'static,
 ) {
     let mut current: Option<(net::Connection, JoinHandle<()>)> = None;
+    let mut deck = Deck::default();
     while let Some(event) = events.recv().await {
         match event {
             Event::Paired(device) => tell(Notice::Paired(device)),
             Event::PairingFailed(error) => tell(Notice::PairingFailed(error)),
+            Event::Panel(panel) => deck.open(panel, user.clone(), rights.clone()),
             Event::Connected(session) => {
                 // One viewer at a time, and the newest wins: it is usually the same device,
                 // back after its connection broke.

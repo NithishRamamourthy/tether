@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/android", "crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/proto", "crates/stream", "crates/viewer", "tools/bench"]
+members = ["crates/android", "crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/panel", "crates/proto", "crates/stream", "crates/viewer", "tools/bench"]
 
 [workspace.package]
-version = "0.1.4"
+version = "0.2.0"
 edition = "2024"
 publish = false
 license = "MIT"
@@ -16,6 +16,7 @@ input = { path = "crates/input" }
 media = { path = "crates/media" }
 monitor = { path = "crates/monitor" }
 net = { path = "crates/net" }
+panel = { path = "crates/panel" }
 proto = { path = "crates/proto" }
 stream = { path = "crates/stream" }
 viewer = { path = "crates/viewer" }
@@ -29,6 +30,9 @@ ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["av
 [workspace.dependencies.windows]
 version = "0.101"
 features = [
+  "Media_Control",
+  "Storage_Streams",
+  "Wdk_Graphics_Direct3D",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_System_ApplicationInstallationAndServicing",
   "Win32_System_EventLog",
@@ -44,12 +48,14 @@ features = [
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
   "Win32_Media",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_NetworkManagement_WindowsFirewall",
+  "Win32_Networking_WinHttp",
   "Win32_Networking_WinSock",
   "Win32_Security",
   "Win32_Security_Authorization",
@@ -58,13 +64,16 @@ features = [
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Console",
+  "Win32_System_Environment",
   "Win32_System_IO",
+  "Win32_System_JobObjects",
   "Win32_System_LibraryLoader",
   "Win32_System_Performance",
   "Win32_System_Pipes",
   "Win32_System_Power",
   "Win32_System_RemoteDesktop",
   "Win32_System_Services",
+  "Win32_System_Shutdown",
   "Win32_System_StationsAndDesktops",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",

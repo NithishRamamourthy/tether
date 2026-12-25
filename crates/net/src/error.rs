@@ -14,6 +14,12 @@ pub enum Error {
     NotPaired,
     #[error("the other device did not answer")]
     Unreachable,
+    #[error("the other device has an older Tether, which cannot do this")]
+    TooOld,
+    #[error(
+        "the panel is turned off there, nobody is signed in, or Tether runs there as administrator"
+    )]
+    NoPanel,
     #[error("a different device answered at that address")]
     WrongDevice,
     #[error("the other device sent something unexpected")]
@@ -35,6 +41,8 @@ pub enum Error {
 
 /// The TLS alert for a certificate that the `Verifier` does not accept.
 const ACCESS_DENIED: u8 = 49;
+/// The TLS alert for "none of these protocols".
+const NO_PROTOCOL: u8 = 120;
 
 /// Why we closed a connection, as told to the other side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +53,7 @@ pub(crate) enum Close {
     NotPairing = 2,
     WrongPin = 3,
     Failed = 4,
+    NoPanel = 5,
 }
 
 impl Close {
@@ -61,6 +70,7 @@ impl From<ConnectionError> for Error {
                 2 => Self::NotPairing,
                 3 => Self::WrongPin,
                 4 => Self::Protocol,
+                5 => Self::NoPanel,
                 _ => Self::Connection(error),
             },
             ConnectionError::TimedOut => Self::Unreachable,
@@ -69,6 +79,12 @@ impl From<ConnectionError> for Error {
                 if e.code == quinn::TransportErrorCode::crypto(ACCESS_DENIED) =>
             {
                 Self::WrongDevice
+            }
+            // A refusal reaches us as the close of the connection.
+            ConnectionError::ConnectionClosed(e)
+                if e.error_code == quinn::TransportErrorCode::crypto(NO_PROTOCOL) =>
+            {
+                Self::TooOld
             }
             _ => Self::Connection(error),
         }

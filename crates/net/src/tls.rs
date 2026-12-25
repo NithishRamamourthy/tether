@@ -24,6 +24,8 @@ pub const PAIRING: &[u8] = b"tether-pairing/1";
 pub const GREETING: &[u8] = b"tether-greeting/1";
 /// A paired device far away asks us to wake one that is on our network.
 pub const WAKING: &[u8] = b"tether-waking/1";
+/// A paired phone shows this device's panel. It is no session, so it disturbs none.
+pub const PANEL: &[u8] = b"tether-panel/1";
 
 #[derive(Debug)]
 struct Verifier {
@@ -160,9 +162,16 @@ pub fn server(identity: &Identity) -> Result<quinn::ServerConfig> {
             identity.key.clone_key().into(),
         )
         .map_err(failed)?;
-    tls.alpn_protocols = [SESSION, SESSION_WITHOUT_TEXT, PAIRING, GREETING, WAKING]
-        .map(<[u8]>::to_vec)
-        .into();
+    tls.alpn_protocols = [
+        SESSION,
+        SESSION_WITHOUT_TEXT,
+        PAIRING,
+        GREETING,
+        WAKING,
+        PANEL,
+    ]
+    .map(<[u8]>::to_vec)
+    .into();
     let tls = QuicServerConfig::try_from(tls).map_err(failed)?;
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(tls));
     config.transport_config(transport()?);

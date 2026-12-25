@@ -283,6 +283,14 @@ pub fn is_elevated() -> bool {
     elevation().unwrap_or(false)
 }
 
+/// Whether this process was started as administrator by a user who normally works without those
+/// rights. Where Windows makes no such difference, nobody could do better than this process.
+pub fn is_raised() -> bool {
+    let mut data = [0u32];
+    token_information(TokenElevationType, &mut data)
+        .is_ok_and(|()| data[0] == TokenElevationTypeFull.0 as u32)
+}
+
 /// The Windows user of this process, as text.
 pub fn own_user() -> io::Result<String> {
     // Room for the structure and the longest SID behind it.

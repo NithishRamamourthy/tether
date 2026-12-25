@@ -40,6 +40,8 @@ pub struct Settings {
     pub share_mbps: Option<u32>,
     pub share_view_only: bool,
     pub share_clipboard: bool,
+    /// Let paired phones use the panel.
+    pub share_panel: bool,
     pub tray: bool,
     /// Where each paired device was last found, for networks where discovery cannot reach.
     pub addresses: BTreeMap<String, Vec<SocketAddr>>,
@@ -73,6 +75,7 @@ impl Default for Settings {
             share_mbps: None,
             share_view_only: false,
             share_clipboard: true,
+            share_panel: true,
             tray: true,
             addresses: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -140,6 +143,7 @@ impl Settings {
                 "share_mbps" => read_limit(value, &mut all.share_mbps),
                 "share_view_only" => read(value, &mut all.share_view_only),
                 "share_clipboard" => read(value, &mut all.share_clipboard),
+                "share_panel" => read(value, &mut all.share_panel),
                 "tray" => read(value, &mut all.tray),
                 _ => {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
@@ -183,6 +187,7 @@ impl Settings {
             ("share_mbps", limit(self.share_mbps)),
             ("share_view_only", on(self.share_view_only)),
             ("share_clipboard", on(self.share_clipboard)),
+            ("share_panel", on(self.share_panel)),
             ("tray", on(self.tray)),
         ] {
             text += &format!("{key} = {value}\n");
@@ -322,6 +327,7 @@ mod tests {
             share_mbps: Some(20),
             share_view_only: true,
             share_clipboard: false,
+            share_panel: false,
             tray: false,
             addresses: BTreeMap::new(),
             names: [("ab".into(), "My = PC é".into())].into(),
