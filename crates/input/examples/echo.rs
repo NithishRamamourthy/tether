@@ -149,6 +149,19 @@ fn on_host(viewer: HWND, at: POINT) -> POINT {
     }
 }
 
+fn describe_foreground(viewer: HWND) {
+    let mut class = [0u16; 100];
+    // SAFETY: plain calls and a valid buffer.
+    let (front, len) = unsafe {
+        let front = GetForegroundWindow();
+        (front, GetClassNameW(front, &mut class))
+    };
+    println!(
+        "In front: {front:?}, class {}. The viewer is {viewer:?}.",
+        String::from_utf16_lossy(&class[..len as usize])
+    );
+}
+
 fn summary(what: &str, mut times: Vec<Duration>) {
     times.sort();
     println!(
@@ -184,7 +197,14 @@ fn main() -> windows::core::Result<()> {
     let mut times = Vec::new();
     for _ in 0..100 {
         for (flags, down) in [(KEYBD_EVENT_FLAGS(0), true), (KEYEVENTF_KEYUP, false)] {
-            times.extend(send(key(VK_F13, 0x64, flags), is_key(VK_F13, down)));
+            match send(key(VK_F13, 0x64, flags), is_key(VK_F13, down)) {
+                Ok(time) => times.push(time),
+                Err(seen) => {
+                    println!("After {} keys, one gave {seen:?}.", times.len());
+                    describe_foreground(viewer);
+                    return Ok(());
+                }
+            }
         }
     }
     summary("200 keys", times);

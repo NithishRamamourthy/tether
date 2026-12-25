@@ -1,4 +1,5 @@
-//! Capture, encode, decode and present. Frames stay on the GPU throughout.
+//! Capture, encode, decode and present. Frames stay on the GPU throughout. Also the codec for
+//! sound.
 //!
 //! The host runs `Capturer` and `Encoder` on one thread; the viewer runs
 //! `Decoder` and `Presenter` on another. Each side owns its own [`Gpu`].
@@ -11,6 +12,7 @@ mod error;
 mod ff;
 pub mod gpu;
 pub mod handoff;
+pub mod opus;
 pub mod present;
 pub mod process;
 mod types;

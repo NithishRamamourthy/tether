@@ -28,12 +28,13 @@ On the machine you sit at:
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
       --view-only             sends no keyboard and mouse input
+      --no-sound              leaves the host's sound on the host
       --display N  --mbps N
       --seconds N             stops by itself and prints a summary
       --csv FILE              saves the timing of every frame
       --wait-gpu              measures until the graphics card is done
       --simulate loss=2,mbps=20    pretends that the network is this bad
-      --hide-from-capture     for testing on a single machine
+      --hide-from-capture --mute   for testing on a single machine
   tether forget               forgets every paired device
 
 While viewing, hold Ctrl+Alt+Shift and press
@@ -277,6 +278,8 @@ fn view(mut arguments: Arguments) -> Result<()> {
         },
         max_mbps: arguments.value("--mbps")?,
         hide_from_capture: arguments.flag("--hide-from-capture"),
+        audio: !arguments.flag("--no-sound"),
+        mute: arguments.flag("--mute"),
         view_only: arguments.flag("--view-only"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),

@@ -1,6 +1,6 @@
 //! D3D11VA hardware decoding.
 
-use crate::ff::{self, Buffer, D3d11DeviceContext, Frame, check};
+use crate::ff::{self, Buffer, D3d11DeviceContext, Frame, Packet, check};
 use crate::{Codec, DecodedFrame, EncodedFrame, Gpu, MediaError, Result, clock};
 use ffmpeg_sys_next as sys;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -288,47 +288,6 @@ unsafe extern "C" fn choose_d3d11(
     }
     sys::AVPixelFormat::AV_PIX_FMT_NONE
 }
-
-/// An owned `AVPacket`.
-struct Packet(*mut sys::AVPacket);
-
-impl Packet {
-    fn new() -> Result<Self> {
-        // SAFETY: plain allocation.
-        let raw = unsafe { sys::av_packet_alloc() };
-        if raw.is_null() {
-            Err(MediaError::ffmpeg(
-                "av_packet_alloc",
-                sys::AVERROR(sys::ENOMEM),
-            ))
-        } else {
-            Ok(Self(raw))
-        }
-    }
-
-    /// Copies `data` in. `av_new_packet` adds the zeroed padding that FFmpeg's bit readers need.
-    fn fill(&mut self, data: &[u8], pts: i64) -> Result<()> {
-        let len = i32::try_from(data.len()).map_err(|_| invalid("oversized access unit"))?;
-        // SAFETY: the packet is live, and after `av_new_packet` its data holds `len` bytes.
-        unsafe {
-            sys::av_packet_unref(self.0);
-            check("av_new_packet", sys::av_new_packet(self.0, len))?;
-            std::ptr::copy_nonoverlapping(data.as_ptr(), (*self.0).data, data.len());
-            (*self.0).pts = pts;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for Packet {
-    fn drop(&mut self) {
-        // SAFETY: we own the packet.
-        unsafe { sys::av_packet_free(&mut self.0) }
-    }
-}
-
-// SAFETY: a packet has one owner, and its buffer is atomically counted.
-unsafe impl Send for Packet {}
 
 #[cfg(test)]
 #[path = "../examples/play/split.rs"]

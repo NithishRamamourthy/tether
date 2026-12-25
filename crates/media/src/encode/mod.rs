@@ -9,7 +9,7 @@
 
 mod convert;
 
-use crate::ff::{self, Buffer, Frame, check};
+use crate::ff::{self, Buffer, CodecContext, Frame, Packet, check};
 use crate::gpu::Vendor;
 use crate::{CapturedFrame, Codec, EncodedFrame, Gpu, MediaError, Result, Size, clock};
 use convert::Converter;
@@ -454,62 +454,6 @@ fn amf_level(config: &EncoderConfig) -> &'static CStr {
         _ => c"6.2",
     }
 }
-
-/// An owned `AVCodecContext`.
-struct CodecContext(*mut sys::AVCodecContext);
-
-impl CodecContext {
-    fn new(codec: *const sys::AVCodec) -> Result<Self> {
-        // SAFETY: plain allocation for a static codec.
-        let raw = unsafe { sys::avcodec_alloc_context3(codec) };
-        if raw.is_null() {
-            Err(MediaError::ffmpeg(
-                "avcodec_alloc_context3",
-                sys::AVERROR(sys::ENOMEM),
-            ))
-        } else {
-            Ok(Self(raw))
-        }
-    }
-}
-
-impl Drop for CodecContext {
-    fn drop(&mut self) {
-        // SAFETY: we own the context.
-        unsafe { sys::avcodec_free_context(&mut self.0) }
-    }
-}
-
-// SAFETY: a context has one owner and may be used from any one thread at a time.
-unsafe impl Send for CodecContext {}
-
-/// An owned `AVPacket`.
-struct Packet(*mut sys::AVPacket);
-
-impl Packet {
-    fn new() -> Result<Self> {
-        // SAFETY: plain allocation.
-        let raw = unsafe { sys::av_packet_alloc() };
-        if raw.is_null() {
-            Err(MediaError::ffmpeg(
-                "av_packet_alloc",
-                sys::AVERROR(sys::ENOMEM),
-            ))
-        } else {
-            Ok(Self(raw))
-        }
-    }
-}
-
-impl Drop for Packet {
-    fn drop(&mut self) {
-        // SAFETY: we own the packet.
-        unsafe { sys::av_packet_free(&mut self.0) }
-    }
-}
-
-// SAFETY: a packet has one owner, and its buffer is atomically counted.
-unsafe impl Send for Packet {}
 
 #[cfg(test)]
 mod tests;
