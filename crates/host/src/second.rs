@@ -1,0 +1,198 @@
+//! The virtual display that lets a viewer serve as another monitor of this machine.
+
+use monitor::{Mode, Name};
+use std::os::windows::process::CommandExt;
+use std::process::{Child, Command};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Threading::{
+    CREATE_NO_WINDOW, GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE,
+    WaitForSingleObject,
+};
+use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows::core::{HSTRING, PCWSTR, w};
+
+/// A viewer that lost its connection usually returns within this time. Taking the display away
+/// at once would throw its windows onto the other displays for nothing.
+const GRACE: Duration = Duration::from_secs(10);
+
+pub type Result<T> = std::result::Result<T, SecondError>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SecondError {
+    #[error(transparent)]
+    Monitor(#[from] monitor::MonitorError),
+    #[error(
+        "the virtual display driver was not allowed on the host; to try again, run `tether display install` there"
+    )]
+    Refused,
+    #[error(
+        "the virtual display driver could not be installed; `tether display install-now 1920 1080 60` in an administrator's terminal on the host shows why"
+    )]
+    Install,
+    #[error("no display has the size or refresh rate that the viewer asked for")]
+    Mode,
+    #[error("could not start a helper: {0}")]
+    Helper(#[from] std::io::Error),
+    #[error(transparent)]
+    Windows(#[from] windows::core::Error),
+}
+
+/// Outlives the sessions, so that the display can stay while a viewer reconnects.
+#[derive(Clone, Debug, Default)]
+pub struct SecondMonitor(Arc<Mutex<State>>);
+
+#[derive(Debug, Default)]
+struct State {
+    display: Option<Attached>,
+    /// The person at this machine said no. Do not let a viewer ask over and over.
+    refused: bool,
+    /// Counts the sessions, so that a waiting removal notices a new one.
+    uses: u64,
+}
+
+#[derive(Debug)]
+struct Attached {
+    mode: Mode,
+    name: Name,
+    guard: Child,
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        // If this fails, the guard gets to try once this process ends.
+        if monitor::detach().is_ok() {
+            let _ = self.guard.kill();
+            let _ = self.guard.wait();
+        }
+    }
+}
+
+impl SecondMonitor {
+    /// Adds the display, and installs the driver first if the person here agrees. Slow.
+    pub(crate) fn open(&self, mode: Mode) -> Result<Name> {
+        let mut state = crate::shared::lock(&self.0);
+        state.uses += 1;
+        if let Some(display) = &state.display
+            && display.mode == mode
+            && monitor::is_attached()
+        {
+            return Ok(display.name);
+        }
+        state.display = None;
+        if !monitor::is_installed() {
+            if state.refused {
+                return Err(SecondError::Refused);
+            }
+            let installed = install(mode);
+            state.refused = matches!(installed, Err(SecondError::Refused));
+            installed?;
+        }
+        // First the guard, so that the display is never there without one.
+        let mut guard = Command::new(std::env::current_exe()?)
+            .args(["display", "guard", &std::process::id().to_string()])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()?;
+        match monitor::attach(mode) {
+            Ok(name) => {
+                state.display = Some(Attached { mode, name, guard });
+                Ok(name)
+            }
+            Err(error) => {
+                let _ = guard.kill();
+                let _ = guard.wait();
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Removes the display now, or soon unless a viewer comes back for it.
+    pub(crate) fn release(&self, now: bool) {
+        if now {
+            crate::shared::lock(&self.0).display = None;
+            return;
+        }
+        let uses = crate::shared::lock(&self.0).uses;
+        let state = self.0.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(GRACE);
+            let mut state = crate::shared::lock(&state);
+            if state.uses == uses {
+                state.display = None;
+            }
+        });
+    }
+}
+
+/// Installs the driver after Windows has asked the person at this machine.
+pub fn install(mode: Mode) -> Result<()> {
+    let Mode { width, height, hz } = mode;
+    as_administrator(&format!("display install-now {width} {height} {hz}"))
+}
+
+pub fn uninstall() -> Result<()> {
+    as_administrator("display uninstall-now")
+}
+
+/// Runs this program once more, with administrator rights, and waits for it.
+fn as_administrator(arguments: &str) -> Result<()> {
+    let program = HSTRING::from(std::env::current_exe()?.as_path());
+    let arguments = HSTRING::from(arguments);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(program.as_ptr()),
+        lpParameters: PCWSTR(arguments.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    let mut code = 1;
+    // SAFETY: the structure states its size, and its strings outlive the call. The process
+    // handle is ours, and is closed once.
+    unsafe {
+        // The shell wants COM. If it is there already, all the better.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        ShellExecuteExW(&mut info).map_err(|error| {
+            if error.code() == ERROR_CANCELLED.to_hresult() {
+                SecondError::Refused
+            } else {
+                error.into()
+            }
+        })?;
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let result = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        result?;
+    }
+    if code == 0 {
+        Ok(())
+    } else {
+        Err(SecondError::Install)
+    }
+}
+
+/// Waits for the host process to end, in whatever way, and then removes the display.
+pub fn guard(process: u32) -> Result<()> {
+    // SAFETY: plain calls; the handle is ours and closed once.
+    unsafe {
+        if let Ok(host) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) {
+            let ended = WaitForSingleObject(host, INFINITE) == WAIT_OBJECT_0;
+            let _ = CloseHandle(host);
+            if !ended {
+                return Err(windows::core::Error::from_thread().into());
+            }
+        }
+    }
+    for _ in 0..10 {
+        if monitor::detach().is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    monitor::detach()?;
+    Ok(())
+}

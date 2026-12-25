@@ -167,7 +167,10 @@ impl Report {
 /// Where the host's cursor is and how it looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CursorState {
+    /// False if a program hides it.
     pub visible: bool,
+    /// Whether it is on the streamed display, and not on another one.
+    pub inside: bool,
     /// The [`CursorShape::id`] to show. Zero until a shape is known.
     pub shape: u32,
     /// Position in the picture, where 65535 is the right or bottom edge.
@@ -197,7 +200,7 @@ impl Status {
         }
         out.extend(self.last_frame.to_be_bytes());
         out.extend(self.next_input.to_be_bytes());
-        out.push(self.cursor.visible.into());
+        out.extend([u8::from(self.cursor.visible), self.cursor.inside.into()]);
         out.extend(self.cursor.shape.to_be_bytes());
         out.extend(self.cursor.x.to_be_bytes());
         out.extend(self.cursor.y.to_be_bytes());
@@ -213,6 +216,7 @@ impl Status {
             next_input: r.u32()?,
             cursor: CursorState {
                 visible: r.bool()?,
+                inside: r.bool()?,
                 shape: r.u32()?,
                 x: r.u16()?,
                 y: r.u16()?,
@@ -420,6 +424,8 @@ pub struct Start {
     /// Zero lets the host decide.
     pub max_mbps: u16,
     pub audio: bool,
+    /// Extend the host's desktop onto a new display of this width and height, and show that.
+    pub second_monitor: Option<(u16, u16)>,
 }
 
 /// A cursor image. The pixels are straight-alpha RGBA, top row first.
@@ -449,6 +455,10 @@ pub enum Control {
     CursorShape(CursorShape),
     /// The host cannot continue, for this reason.
     Failed(String),
+    /// The host needs more time before it can start, for example to ask a person.
+    Preparing,
+    /// Someone took the second monitor away on the host. Do not ask for it again.
+    Removed,
 }
 
 impl Control {
@@ -463,6 +473,10 @@ impl Control {
                 out.extend(start.max_fps.to_be_bytes());
                 out.extend(start.max_mbps.to_be_bytes());
                 out.push(start.audio.into());
+                // No display is that small, so zero stands for none.
+                let (width, height) = start.second_monitor.unwrap_or_default();
+                out.extend(width.to_be_bytes());
+                out.extend(height.to_be_bytes());
             }
             Self::Started { port } => {
                 out.push(2);
@@ -486,6 +500,8 @@ impl Control {
                         .bytes(),
                 );
             }
+            Self::Preparing => out.push(5),
+            Self::Removed => out.push(6),
         }
         out
     }
@@ -498,6 +514,7 @@ impl Control {
                 max_fps: r.u16()?,
                 max_mbps: r.u16()?,
                 audio: r.bool()?,
+                second_monitor: Some((r.u16()?, r.u16()?)).filter(|&size| size != (0, 0)),
             }),
             2 => Self::Started { port: r.u16()? },
             3 => {
@@ -527,6 +544,8 @@ impl Control {
                 let reason = r.bytes(r.0.len().min(Self::MAX_REASON))?;
                 Self::Failed(String::from_utf8_lossy(reason).into_owned())
             }
+            5 => Self::Preparing,
+            6 => Self::Removed,
             _ => return Err(ProtoError::Malformed),
         };
         r.end()?;
@@ -574,7 +593,7 @@ mod tests {
         }
 
         #[test]
-        fn control_tags_with_random_bodies(tag in 0u8..6, mut bytes in prop::collection::vec(any::<u8>(), 0..64)) {
+        fn control_tags_with_random_bodies(tag in 0u8..8, mut bytes in prop::collection::vec(any::<u8>(), 0..64)) {
             bytes.insert(0, tag);
             let _ = Control::parse(&bytes);
         }
@@ -623,6 +642,7 @@ mod tests {
             next_input: 5,
             cursor: CursorState {
                 visible: true,
+                inside: true,
                 shape: 6,
                 x: 7,
                 y: 8,
@@ -661,7 +681,17 @@ mod tests {
                 max_fps: 280,
                 max_mbps: 0,
                 audio: true,
+                second_monitor: None,
             }),
+            Control::Start(Start {
+                codec: VideoCodec::Av1,
+                max_fps: 90,
+                max_mbps: 20,
+                audio: false,
+                second_monitor: Some((2880, 1800)),
+            }),
+            Control::Preparing,
+            Control::Removed,
             Control::Started { port: 5 },
             Control::CursorShape(shape.clone()),
             Control::Failed("no display".into()),

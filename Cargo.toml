@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/audio", "crates/host", "crates/input", "crates/media", "crates/net", "crates/proto", "crates/viewer", "tools/bench"]
+members = ["crates/app", "crates/audio", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/proto", "crates/viewer", "tools/bench"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ audio = { path = "crates/audio" }
 host = { path = "crates/host" }
 input = { path = "crates/input" }
 media = { path = "crates/media" }
+monitor = { path = "crates/monitor" }
 net = { path = "crates/net" }
 proto = { path = "crates/proto" }
 viewer = { path = "crates/viewer" }
@@ -23,6 +24,8 @@ ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["av
 [workspace.dependencies.windows]
 version = "0.101"
 features = [
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Display",
   "Win32_Foundation",
   "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D_Fxc",
@@ -35,6 +38,7 @@ features = [
   "Win32_Networking_WinSock",
   "Win32_Security",
   "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_LibraryLoader",
@@ -45,6 +49,8 @@ features = [
   "Win32_UI_HiDpi",
   "Win32_UI_Input",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_Registry",
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ]
 

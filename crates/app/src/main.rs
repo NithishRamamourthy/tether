@@ -24,6 +24,7 @@ On the machine you sit at:
   tether list                 lists devices on this network
   tether pair PIN [IP]        pairs with the device that shows PIN
   tether view [NAME or IP]    shows the paired device's screen
+      --second-monitor        makes this screen an extra monitor of that device
       --windowed              in a window instead of the full screen
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
@@ -36,6 +37,12 @@ On the machine you sit at:
       --simulate loss=2,mbps=20    pretends that the network is this bad
       --hide-from-capture --mute   for testing on a single machine
   tether forget               forgets every paired device
+
+The second monitor, on the machine that got one:
+  tether display              tells whether it is there
+  tether display remove       removes it; it also goes when the viewer leaves
+  tether display install      installs the driver for it, which otherwise happens on first use
+  tether display uninstall    removes the driver
 
 While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
@@ -63,6 +70,7 @@ fn run() -> Result<()> {
                 max_fps: arguments.value("--fps")?,
                 max_mbps: arguments.value("--mbps")?,
                 view_only: arguments.flag("--view-only"),
+                second: Default::default(),
             };
             arguments.end()?;
             media::process::prepare()?;
@@ -88,6 +96,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         "view" => view(arguments),
+        "display" => display(arguments),
         _ => {
             println!("{HELP}");
             Ok(())
@@ -155,6 +164,66 @@ fn anywhere(port: u16) -> SocketAddr {
 /// Binds a node that only makes connections.
 fn client() -> Result<Node> {
     Ok(Node::bind(anywhere(0), &own_name(), store()?)?.0)
+}
+
+/// Manages the virtual display on this machine.
+fn display(mut arguments: Arguments) -> Result<()> {
+    let action = arguments.next().unwrap_or_default();
+    match action.as_str() {
+        "" => {
+            println!(
+                "{}",
+                if monitor::is_attached() {
+                    "The virtual display is in use."
+                } else if monitor::is_installed() {
+                    "The driver is installed. The virtual display is not in use."
+                } else {
+                    "The driver is not installed."
+                }
+            );
+        }
+        "remove" => {
+            println!(
+                "{}",
+                if monitor::detach()? {
+                    "Removed the virtual display."
+                } else {
+                    "There is no virtual display in use."
+                }
+            );
+        }
+        "install" => {
+            if monitor::is_installed() {
+                println!("The driver is installed already.");
+            } else {
+                host::second::install(monitor::Mode {
+                    width: 1920,
+                    height: 1080,
+                    hz: 60,
+                })?;
+                println!("Installed the driver.");
+            }
+        }
+        "uninstall" => {
+            host::second::uninstall()?;
+            println!("Removed the driver.");
+        }
+        // The rest is for our own use.
+        "install-now" => {
+            let mut number = || -> Result<u32> {
+                Ok(arguments
+                    .next()
+                    .ok_or("three numbers are needed")?
+                    .parse()?)
+            };
+            let mode = monitor::Mode::new(number()?, number()?, number()?).ok_or("no such mode")?;
+            monitor::install(&monitor::driver_folder(), mode)?;
+        }
+        "uninstall-now" => monitor::uninstall(&monitor::driver_folder())?,
+        "guard" => host::second::guard(arguments.next().ok_or("which process?")?.parse()?)?,
+        other => return Err(format!("{other} is not understood; see tether help").into()),
+    }
+    arguments.end()
 }
 
 async fn serve(options: host::Options) -> Result<()> {
@@ -281,6 +350,7 @@ fn view(mut arguments: Arguments) -> Result<()> {
         audio: !arguments.flag("--no-sound"),
         mute: arguments.flag("--mute"),
         view_only: arguments.flag("--view-only"),
+        second_monitor: arguments.flag("--second-monitor"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),
         csv: arguments.value("--csv")?,

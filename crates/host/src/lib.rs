@@ -13,6 +13,7 @@ mod cursor;
 mod error;
 pub mod rate;
 mod receive;
+pub mod second;
 mod send;
 mod shared;
 mod sound;
@@ -20,9 +21,12 @@ mod video;
 
 pub use error::{HostError, Result};
 
+use media::Display;
+use monitor::Mode;
 use net::media::Role;
-use net::{Session, control};
-use proto::wire::Control;
+use net::{ConnectionError, Session, control};
+use proto::wire::{Control, Start};
+use second::{SecondError, SecondMonitor};
 use shared::Shared;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -31,6 +35,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 
 const START_LIMIT: Duration = Duration::from_secs(5);
+const FAREWELL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -41,6 +46,8 @@ pub struct Options {
     pub max_mbps: Option<u32>,
     /// Ignore the viewer's keyboard and mouse.
     pub view_only: bool,
+    /// Pass the same one to every session.
+    pub second: SecondMonitor,
 }
 
 /// Ends the threads when `serve` returns or is dropped.
@@ -63,9 +70,63 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
     let Control::Start(start) = first else {
         return Err(net::Error::Protocol.into());
     };
-    let (sender, receiver) = net::media::open(&session, Role::Host, None)?;
+    let second = options.second.clone();
+    let result = match open_second(&mut session, &second, &start).await {
+        Ok(display) => stream(&mut session, options, start, display).await,
+        Err(error) => {
+            // The viewer shows the reason, and then closes.
+            let reason = Control::Failed(error.to_string());
+            let _ = control::send(&mut session.control.0, &reason).await;
+            let _ = timeout(FAREWELL, session.connection.closed()).await;
+            Err(error)
+        }
+    };
+    let ended = match session.connection.close_reason() {
+        Some(ConnectionError::ApplicationClosed(close)) => close.error_code == 0u32.into(),
+        _ => false,
+    };
+    session.connection.close(0u32.into(), b"");
+    let removed = matches!(result, Ok(End::Removed));
+    let _ = tokio::task::spawn_blocking(move || second.release(ended || removed)).await;
+    // A lost connection is how every session ends.
+    result.map(|_| ())
+}
+
+/// Prepares the virtual display if the viewer wants one, and otherwise removes it.
+async fn open_second(
+    session: &mut Session,
+    second: &SecondMonitor,
+    start: &Start,
+) -> Result<Option<Display>> {
+    let second = second.clone();
+    let Some((width, height)) = start.second_monitor else {
+        let _ = tokio::task::spawn_blocking(move || second.release(true)).await;
+        return Ok(None);
+    };
+    let mode =
+        Mode::new(width.into(), height.into(), start.max_fps.into()).ok_or(SecondError::Mode)?;
+    control::send(&mut session.control.0, &Control::Preparing).await?;
+    let name = tokio::task::spawn_blocking(move || second.open(mode))
+        .await
+        .map_err(std::io::Error::other)??;
+    Ok(Some(Display::named(name)))
+}
+
+enum End {
+    Closed,
+    /// Someone at this machine took the virtual display away.
+    Removed,
+}
+
+async fn stream(
+    session: &mut Session,
+    options: Options,
+    start: Start,
+    second: Option<Display>,
+) -> Result<End> {
+    let (sender, receiver) = net::media::open(session, Role::Host, None)?;
     let port = sender.port()?;
-    let shared = Arc::new(Shared::new(options, start, sender));
+    let shared = Arc::new(Shared::new(options, second, start, sender));
     let stop = StopOnDrop(shared.clone());
     let (say, mut to_say) = unbounded_channel();
 
@@ -81,29 +142,31 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
     ];
     let started = Control::Started { port };
     let mut result = control::send(&mut session.control.0, &started).await;
+    let mut end = End::Closed;
     while result.is_ok() {
         tokio::select! {
             _ = session.connection.closed() => break,
             Some(message) = to_say.recv() => {
                 result = control::send(&mut session.control.0, &message).await;
-                if let Control::Failed(_) = message {
+                if let Control::Failed(_) | Control::Removed = message {
+                    if message == Control::Removed {
+                        end = End::Removed;
+                    }
                     // Give the message time to arrive; the viewer then closes.
-                    let _ = timeout(Duration::from_secs(2), session.connection.closed()).await;
+                    let _ = timeout(FAREWELL, session.connection.closed()).await;
                     break;
                 }
             }
         }
     }
     drop(stop);
-    session.connection.close(0u32.into(), b"");
     let _ = tokio::task::spawn_blocking(move || {
         for thread in threads {
             let _ = thread.join();
         }
     })
     .await;
-    // A lost connection is how every session ends.
-    Ok(())
+    Ok(end)
 }
 
 /// Tells the viewer, and with that ends the session, if a thread panics.

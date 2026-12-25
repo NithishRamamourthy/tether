@@ -6,7 +6,6 @@
 use crate::Result;
 use crate::shared::{Shared, lock};
 use input::cursor;
-use media::Display;
 use proto::wire::{Control, CursorShape, CursorState};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const INTERVAL: Duration = Duration::from_millis(2);
 /// How often to check whether the display has moved or changed its resolution.
 const DISPLAY_INTERVAL: Duration = Duration::from_millis(500);
+/// A change of resolution can hide a display for a moment.
+const MISSING_CHECKS: u32 = 3;
 
 /// The viewer keeps at least this many shapes.
 const MAX_KNOWN: usize = 64;
@@ -72,17 +73,23 @@ impl Shapes {
 pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     let mut shapes = Shapes::default();
     let mut checked: Option<Instant> = None;
+    let mut missing = 0;
     while !shared.stopping() {
         if checked.is_none_or(|at| at.elapsed() >= DISPLAY_INTERVAL) {
             checked = Some(Instant::now());
             // A program may have changed the image behind the same handle.
             shapes.current = None;
             // Displays come and go, for example when a driver restarts.
-            if let Some(rect) = Display::find(shared.options.display)
-                .ok()
-                .and_then(|d| d.rect())
-            {
+            if let Some(rect) = shared.source().ok().and_then(|d| d.rect()) {
                 *lock(&shared.display) = Some(rect);
+                missing = 0;
+            } else if shared.second.is_some() {
+                missing += 1;
+                if missing >= MISSING_CHECKS {
+                    // Someone here removed it. Asking for it again would undo that.
+                    let _ = say.send(Control::Removed);
+                    return Ok(());
+                }
             }
         }
         let display = *lock(&shared.display);
@@ -94,13 +101,16 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             let shape = shapes.id_of(handle, say);
             let state = CursorState {
                 visible: visible && !shapes.blank,
+                inside: contains(display, point),
                 shape,
                 x,
                 y,
             };
             let previous = std::mem::replace(&mut *lock(&shared.cursor), state);
-            // The viewer moves the pointer itself, so movements need no message.
-            if (previous.visible, previous.shape) != (state.visible, state.shape) {
+            // Usually the viewer moves the pointer itself, so movements need no message. On a
+            // second monitor the mouse of this machine does.
+            let same_look = (previous.visible, previous.shape) == (state.visible, state.shape);
+            if !same_look || shared.second.is_some() && previous != state {
                 shared.send_status();
             }
         }
@@ -123,6 +133,11 @@ fn pointer() -> Option<(bool, HCURSOR, POINT)> {
         flags => flags == CURSOR_SUPPRESSED,
     };
     Some((visible, info.hCursor, info.ptScreenPos))
+}
+
+fn contains(display: RECT, point: POINT) -> bool {
+    (display.left..display.right).contains(&point.x)
+        && (display.top..display.bottom).contains(&point.y)
 }
 
 /// Position in the picture, where 65535 is the last pixel.
@@ -174,5 +189,7 @@ mod tests {
         assert_eq!(at(-1920, 100), (0, 0));
         assert_eq!(at(-1, 1179), (65535, 65535));
         assert_eq!(at(500, 0), (65535, 0));
+        assert!(contains(display, POINT { x: -1, y: 1179 }));
+        assert!(!contains(display, POINT { x: 0, y: 500 }));
     }
 }

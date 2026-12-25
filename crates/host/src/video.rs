@@ -56,7 +56,7 @@ struct Stream {
 
 /// Runs until the session ends (`Ok`) or something breaks.
 fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
-    let gpu = Gpu::for_display(shared.options.display)?;
+    let gpu = Gpu::of(&shared.source()?)?;
     let mut capturer = Capturer::new(&gpu)?;
     let refresh_hz = capturer.refresh_hz().max(1);
     let wanted = shared.options.max_fps.unwrap_or(u32::MAX);

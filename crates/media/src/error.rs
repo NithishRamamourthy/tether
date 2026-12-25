@@ -10,6 +10,8 @@ pub enum MediaError {
     Ffmpeg { call: &'static str, message: String },
     #[error("no display with index {0}")]
     NoSuchDisplay(u32),
+    #[error("the display is gone")]
+    DisplayGone,
     #[error("unsupported: {0}")]
     Unsupported(String),
 }

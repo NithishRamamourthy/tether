@@ -2,9 +2,9 @@
 
 use crate::Options;
 use crate::rate::Rate;
-use media::EncodedFrame;
 use media::clock::{self, Ns};
 use media::handoff::Handoff;
+use media::{Display, EncodedFrame};
 use net::media::MediaSender;
 use proto::packet::Kind;
 use proto::wire::{CursorState, Report, Start, Status};
@@ -18,6 +18,8 @@ const MAX_PENDING: usize = 1;
 
 pub struct Shared {
     pub options: Options,
+    /// The virtual display, if that is what the viewer shows.
+    pub second: Option<Display>,
     pub start: Start,
     pub sender: MediaSender,
     pub frames: Handoff<EncodedFrame>,
@@ -37,9 +39,15 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(options: Options, start: Start, sender: MediaSender) -> Self {
+    pub fn new(
+        options: Options,
+        second: Option<Display>,
+        start: Start,
+        sender: MediaSender,
+    ) -> Self {
         Self {
             options,
+            second,
             start,
             sender,
             frames: Handoff::new(MAX_PENDING),
@@ -52,10 +60,19 @@ impl Shared {
             // Until it has been looked at, do not claim that a program hides it.
             cursor: Mutex::new(CursorState {
                 visible: true,
+                inside: true,
                 ..Default::default()
             }),
             display: Mutex::default(),
             echo: Mutex::default(),
+        }
+    }
+
+    /// The display to stream.
+    pub fn source(&self) -> media::Result<Display> {
+        match self.second {
+            Some(display) => Ok(display),
+            None => Display::find(self.options.display),
         }
     }
 
