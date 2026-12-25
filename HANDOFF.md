@@ -118,6 +118,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - The driver (Virtual Display Driver 26.12.3) is in `third_party/vdd`, fetched by `scripts/package.ps1`, and must lie in `driver/` beside `tether.exe`. Hashes are in `monitor/src/driver.rs`.
 - Its display counts as plugged in from installation on. So only the layout without it is saved in Windows, and the one with it is applied without saving.
 - The viewer moves its own pointer to the host's position instead of drawing one, and starts without taking keyboard and mouse.
+- The laptop has an older copy of this driver (11.30.4.434, installed on 2026-10-31, disabled), not from Tether. "Install" would replace it and keep its settings as `vdd_settings.before-tether.xml`.
 - `HardwareCursor` must stay on in the driver's settings, or the pointer is painted into the picture.
 - Both machines need the same kit: the session protocol is now version 3 (`tether-session/3`).
 
@@ -134,7 +135,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 
 **Clipboard, matching, service**
 - On a session's connection, every incoming two-way stream after the control stream belongs to the host's clipboard. Nothing else may call `accept_bi`.
-- The clipboard is off for loopback addresses, since both ends would share one. So it cannot be tried with `tether view 127.0.0.1`.
+- The clipboard is off when a machine views itself, at whatever address, since both ends would share one. So it can be tried only with two machines.
 - It must never run with the rights of the system: it would read files that the user may not. The agent sets it off, and `host::stream` checks again.
 - An older copy's files are served only to a paste that had already listed them.
 - Control tags: 7 Ctrl+Alt+Del, 8 rumble and missing gamepad driver, 9 a note for the viewer.
