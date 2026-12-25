@@ -101,11 +101,18 @@ pub fn new_devices(all: &[Device], known: &[Device], own: Option<DeviceId>) -> V
         .collect()
 }
 
+/// Leaves only what shows as itself on one line, and not too much of it. Line breaks and signs
+/// that turn the direction of text could otherwise hide or invent an entry.
+fn plain(name: &str) -> String {
+    let shows = |c: &char| c.is_alphanumeric() || (' '..='~').contains(c);
+    name.chars().filter(shows).take(40).collect()
+}
+
 /// Names can be chosen by anyone, so the start of the id is shown as well.
 pub fn describe(devices: &[Device]) -> String {
     devices
         .iter()
-        .map(|d| format!("{}  (key {}...)\n", d.name, &d.id.to_string()[..8]))
+        .map(|d| format!("{}  (key {}...)\n", plain(&d.name), &d.id.to_string()[..8]))
         .collect()
 }
 
@@ -115,6 +122,8 @@ pub fn store(folder: &Path) -> Store {
 
 /// Notes what the service and the agent do. Never what is typed, copied or shown.
 pub fn log(folder: &Path, line: &str) {
+    // Some lines contain a name from the network.
+    let line = line.replace(char::is_control, " ");
     let path = folder.join(LOG);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
         let _ = std::fs::rename(&path, folder.join("log.old.txt"));
@@ -137,6 +146,16 @@ pub fn log(folder: &Path, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_cannot_pretend_to_be_another_entry() {
+        assert_eq!(plain("Jörg's PC (2)"), "Jörg's PC (2)");
+        assert_eq!(
+            plain("PC\r\n\nLaptop\u{202e}\u{2066}\u{200b}\u{2028}x"),
+            "PCLaptopx"
+        );
+        assert_eq!(plain(&"a".repeat(5000)).len(), 40);
+    }
 
     fn device(digit: char, name: &str) -> Device {
         Device {

@@ -185,15 +185,16 @@ fn listen(mut output: impl Read, folder: &Path) {
 
 // ---- Installing ----
 
-/// This program, if it lies where normal users cannot change it. Otherwise any of their programs
+/// This program, if it is the installed one, and normal users cannot change it. Otherwise any of their programs
 /// could put another one in its place, which would then run with all rights.
 pub fn own_program() -> crate::Result<PathBuf> {
     let program = std::env::current_exe()?;
     let folder = program.parent().ok_or("this program has no folder")?;
-    if rights::is_safe_program_folder(folder)? {
+    // The folders above are Windows' own then.
+    if crate::install::is_installed_copy() && rights::is_safe_program_folder(folder)? {
         Ok(program)
     } else {
-        Err("normal users can change Tether's folder, so it cannot run as a service there. Install Tether first".into())
+        Err("only the installed copy can run as a service, because normal users could change this one. Install Tether first".into())
     }
 }
 

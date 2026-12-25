@@ -24,6 +24,8 @@ use windows::Win32::UI::Shell::{
 use windows::core::{HSTRING, Interface, w};
 
 const PROGRAM: &str = "tether.exe";
+/// More would not fit in the question about them, and nobody would read it.
+const MAX_NEW_DEVICES: usize = 10;
 const QUIT_LIMIT: Duration = Duration::from_secs(5);
 
 /// Where Tether gets installed.
@@ -271,6 +273,12 @@ fn ask_for_handover(user: Option<&str>) -> Result<Handover> {
         Err(error) => return Err(error.into()),
     };
     let devices = vault::new_devices(&from.devices()?, &known, Some(own));
+    if devices.len() > MAX_NEW_DEVICES {
+        return Err(format!(
+            "there are more than {MAX_NEW_DEVICES} new devices. Forget those that you do not use"
+        )
+        .into());
+    }
     if !devices.is_empty()
         && !dialog::confirm(&format!(
             "These devices will be able to see and control this one completely, with the lock \
