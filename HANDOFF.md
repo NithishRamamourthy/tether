@@ -17,7 +17,7 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 
 ## Where things stand
 
-It works from the command line: `tether host` on one machine, `tether view` on the other. There is no window for it yet (T13). **All tests so far ran with both ends on the laptop.** Nothing has been tried between the two machines, nor any AMD hosting over the network.
+It works from the command line: `tether host` on one machine, `tether view` on the other. There is no window for it yet (T13). **All measurements so far ran with both ends on the laptop.** The user has paired both machines and streamed laptop to PC over Wi-Fi, without measuring. AMD hosting over the network is untried.
 
 | Task | State |
 |---|---|
