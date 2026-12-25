@@ -1,12 +1,14 @@
-//! Keyboard and mouse, from the viewer's hands to the host's programs.
+//! Keyboard, mouse and gamepads, from the viewer's hands to the host's programs.
 //!
 //! Nothing here logs or stores what is typed.
 
 pub mod cursor;
+pub mod gamepad;
 pub mod inject;
 pub mod keys;
 pub mod order;
 
+pub use gamepad::Pads;
 pub use inject::Injector;
 pub use order::{Inbox, Outbox};
 

@@ -1804,6 +1804,7 @@ name = "input"
 version = "0.1.0"
 dependencies = [
  "proto",
+ "thiserror 2.0.24",
  "windows 0.101.0",
 ]
 
@@ -3505,6 +3506,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "host",
+ "input",
  "media",
  "monitor",
  "net",
