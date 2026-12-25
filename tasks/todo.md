@@ -15,6 +15,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T2b. Portrait displays** (S, needs T2, T3)
   - Accept: a rotated display is captured upright through a GPU rotation pass; today it returns an error
   - Verify: `capture_stats` and the benchmark on a display set to portrait
+  - Built on 2026-12-25; exact pixels checked on made-up pictures. Open: a display that is really turned
 - [x] **T3. Hardware encode** (M, needs T2)
   - Accept: HEVC through AMF on the PC and Quick Sync on the laptop; GPU colour conversion; one frame in gives one frame out; AV1 on the PC is measured
   - Verify: output file plays correctly; encode time p50/p95 recorded on both machines
@@ -91,6 +92,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T14. In-stream overlay** (S, needs T13)
   - Accept: shortcut shows latency by stage, fps, loss, bitrate, fullscreen and disconnect; costs under 0.5 ms per frame
   - Verify: benchmark with overlay on and off
+  - Built: about 0.12 ms per frame while shown (debug build, Iris Xe). Open: a real session by hand, the PC, and as second monitor
 
 ### Checkpoint 3
 - [ ] You use it as a daily remote desktop for a few days and report problems
@@ -101,24 +103,31 @@ Sizes: S = 1–2 files, M = 3–5 files.
   - Decide first: T7 encrypts the identity for the signed-in Windows user, so a service cannot read it before sign-in. Connecting at the lock screen after a reboot needs a store the service owns
   - Accept: starts at boot, launches the agent in the active session, follows user switching; clean uninstall
   - Verify: reboot, then connect without touching the host
+  - Built: the service starts an agent with the rights of the system, which owns its keys in ProgramData and runs the sessions. **Nothing of it has ever run as a service.** Open: everything by hand, and a clipboard helper with the user's rights, since the agent must not share the clipboard
 - [ ] **T16. Lock screen and UAC** (M, needs T15)
   - Accept: view and control both screens; Ctrl+Alt+Del can be sent
   - Verify: unlock and approve a UAC prompt remotely on both machines
+  - Built, never tried. Ctrl+Alt+Shift+End or Delete sends Ctrl+Alt+Del
 - [ ] **T17. Display matching** (M, needs T13)
   - Accept: host switches to the viewer's resolution and refresh rate, using a virtual display when needed; original layout is always restored
   - Verify: kill the agent mid-stream and confirm the layout returns
+  - Built: real mode first, then the virtual display. A guard process restores the layout. No display has really been changed yet
 - [ ] **T18. Clipboard** (S, needs T13)
   - Accept: text and images both ways, no echo loops, can be disabled, size limit enforced
   - Verify: unit tests plus manual copy in both directions
+  - Built and tested with Windows' real clipboard on a hidden desktop. Open: two machines
 - [ ] **T19. File transfer** (M, needs T18)
   - Accept: drag and drop with progress and cancel; transfers never delay video; unsafe paths rejected
   - Verify: hash match on a 5 GB file while benchmarking the stream; path traversal tests
+  - Built as copy and paste of files and folders: 5.4 GB arrived intact over loopback. Open: beside a live stream over Wi-Fi. Not built: drag and drop into the viewer
 - [ ] **T20. Gamepad** (M, needs T10)
   - Accept: viewer's controller appears on the host as an Xbox pad, with rumble; driver installed only with consent
   - Verify: play a game for 15 minutes
+  - Built with XInput and ViGEmBus, which the user installs from its own page. Never tried with a real pad or the driver
 - [ ] **T21. Wake and remote access** (M, needs T13)
   - Accept: Wake-on-LAN; Tailscale devices listed; connection labelled direct or relayed
   - Verify: connect from a phone hotspot; wake the PC from sleep
+  - Built, never tried with a sleeping machine or with Tailscale
 
 ### Checkpoint 4
 - [ ] Success criteria 4 and 5 pass on both machines
@@ -128,12 +137,14 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T22. Security review** (M, needs T7, T16, T19)
   - Accept: service, pairing, parsers and file handling reviewed; dependency audit clean; all high findings fixed
   - Verify: success criterion 6 demonstrated by tests
+  - Each part was read before merging. Audit of 2026-12-25 against osv.dev: one finding in `curve25519-dalek` 4.1.3 (RUSTSEC-2026-0620) that needs a nightly compiler, so `rust-toolchain.toml` keeps us on stable; three unmaintained crates that are not built on Windows. Open: the service while it runs, and unsigned files
 - [ ] **T23. Soak and tuning** (M, needs T22)
   - Accept: two-hour session meets success criterion 7; no latency regression from Checkpoint 2
   - Verify: saved soak log and benchmark comparison
 - [ ] **T24. Installer** (M, needs T23)
   - Accept: one installer for both machines; adds the service and a private-network firewall rule; full uninstall
   - Verify: install, use and uninstall on both machines
+  - Built: `Install.cmd` in the kit. Never run with administrator rights
 
 ### Checkpoint 5
 - [ ] All seven success criteria pass

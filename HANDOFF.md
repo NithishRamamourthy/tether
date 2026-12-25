@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-25 on `main` after T13 (local only, no remote).
+Last updated 2026-12-25 on `main` after T14 to T22 and T24 were merged (local only, no remote).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -23,10 +23,11 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 |---|---|
 | T1 to T7, T9 loss recovery | Done |
 | T8 video, T10 input, T11 pointer, T12 sound | Built and tested on the laptop alone; checks with both machines are open |
-| T2b portrait displays | Open: a rotated display returns `Unsupported` |
 | **T12b second monitor** | The user's main use. Built, but never run with the real driver; see `tasks/todo.md` |
 | T13 main UI | Built. Pairing, connecting, settings, tray and quitting tested with two copies on the laptop. Open: the tray menu by hand, both machines, and the second monitor from the window. Moonlight and Sunshine settings that Tether lacks come later, each only once it does something |
-| T14 to T24 | Not started |
+| T2b, T14 to T21, T24 | Built by five agents on 2026-12-25, reviewed and merged. Automatic tests only: **no real service, installer run, mode change, sleeping machine, Tailscale, gamepad or second machine yet**. `tasks/todo.md` lists what is open for each |
+| T22 security review | Code read and packages audited. The running service is still to be checked |
+| T23 soak and tuning | Not started; needs both machines |
 
 At the last commit all tests passed (`cargo test --workspace`) and clippy and fmt were clean.
 
@@ -85,7 +86,8 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 | `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `link.rs` (one connection), `render.rs`, reconnecting in `lib.rs` |
 | `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
 | `crates/audio` | `capture`, `playback`, `Sound` (decoder and jitter buffer) |
-| `crates/app` | The `tether` program |
+| `crates/clipboard` | `board` (Windows' clipboard), `link` (requests on the connection), `files` and `names` (what may be read and created), `object` (what Explorer pastes), `pace` (keeps transfers from delaying the video) |
+| `crates/app` | The `tether` program: window, `backend`, `service` and `agent` (before sign-in), `install`, `rights` and `vault` (access lists, keys of the agent), `tailscale` |
 | `tools/bench` | Loopback benchmark. `loopback.rs` is the model for the host and viewer threads |
 
 ## Facts that are easy to get wrong
@@ -117,7 +119,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - Its display counts as plugged in from installation on. So only the layout without it is saved in Windows, and the one with it is applied without saving.
 - The viewer moves its own pointer to the host's position instead of drawing one, and starts without taking keyboard and mouse.
 - `HardwareCursor` must stay on in the driver's settings, or the pointer is painted into the picture.
-- Both machines need the same kit: the session protocol is now version 3.
+- Both machines need the same kit: the session protocol is now version 3 (`tether-session/3`).
 
 **Protocol and network**
 - A datagram is at most 1200 bytes, to fit Tailscale's 1280 MTU.
@@ -127,13 +129,24 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - IPv4 only. Control on UDP port 48710; media on a port the host picks per session. The viewer sends first, so only the host needs a firewall rule.
 - Reading a control message must not be cancelled halfway, so it has its own task.
 - Do not poll a UDP socket with a short timeout: Windows can lose the packet that arrives just then.
-- Keys are encrypted for the signed-in Windows user (DPAPI), so a service cannot read them before sign-in. T15 must solve this.
+- The user's keys are encrypted for the signed-in Windows user (DPAPI). The service's agent has its own copy in `%ProgramData%\Tether`, protected by that folder's access list (`app/src/vault.rs`).
 - TLS uses `aws-lc-rs` for post-quantum key exchange; media packets and pairing proofs use `ring`.
+
+**Clipboard, matching, service**
+- On a session's connection, every incoming two-way stream after the control stream belongs to the host's clipboard. Nothing else may call `accept_bi`.
+- The clipboard is off for loopback addresses, since both ends would share one. So it cannot be tried with `tether view 127.0.0.1`.
+- It must never run with the rights of the system: it would read files that the user may not. The agent sets it off, and `host::stream` checks again.
+- An older copy's files are served only to a paste that had already listed them.
+- Control tags: 7 Ctrl+Alt+Del, 8 rumble and missing gamepad driver, 9 a note for the viewer.
+- `host::Options` in `app/src/agent.rs` names every field on purpose: each new one needs a decision about running with all rights.
+- With the service on, the window never takes the port. It asks the agent through a pipe.
+- A mode change is never saved in Windows. `host/src/matching.rs` starts a guard process first, which restores the layout if the host dies.
+- To undo the service by hand, see the end of this file.
 
 **Tooling**
 - Each new path of a listening program brings up a Windows Firewall prompt, which only the user should answer. The laptop's Wi-Fi is marked public.
 - The Rust crates `shiguredo_amf` and `shiguredo_vpl` are Linux-only, so encoding goes through FFmpeg.
-- `egui-directx11` 0.13 targets egui 0.35. Pin egui and eframe to 0.35 for T13 and T14.
+- `egui-directx11` 0.13 targets egui 0.35. Keep egui and eframe at 0.35.
 - `windows` is 0.101 and rustls is 0.23. Check signatures in `~/.cargo/registry`.
 
 ## Working with this user
@@ -142,3 +155,14 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - Asked for parallel agents in Phase 1. Agents worked in git worktrees and were reviewed before merging. Don't spawn agents unless asked.
 - Approved: the plan, egui, Tailscale as a separate install, private use, support for all resolutions.
 - Ask before installing drivers or services, changing firewall rules, or pushing anywhere.
+
+## Undoing the service and the installation by hand
+
+Only if "Remove" and "Uninstall" fail. In a terminal with administrator rights:
+
+```powershell
+sc.exe stop Tether
+sc.exe delete Tether
+```
+
+Then delete `%ProgramData%\Tether`, `%ProgramFiles%\Tether`, the firewall rule "Tether (incoming)", `Tether.lnk` in the common Start menu, and `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Tether`. The value `SoftwareSASGeneration` in `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` goes back to what `HKLM\SOFTWARE\Tether` notes as `SoftwareSASGenerationBefore` (4294967295 means: delete it); then delete that key too. In safe mode the service does not start.

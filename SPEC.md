@@ -189,3 +189,7 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 8. **Bad networks:** parity grows with random loss, and the bitrate falls when packets start to queue. The bitrate changes in few, coarse steps, because each step costs a keyframe, and on AMD a new encoder. A keyframe is requested only when repair fails.
 9. **Pointer:** the viewer's own pointer takes the host's image, so it never waits for video. If a program on the host hides the pointer, raw movements are sent instead of positions.
 10. **Sound:** Opus at 160 kbit/s in 5 ms slices, each packet with a copy of the slice before it. The host stays audible.
+11. **Clipboard and files:** only what was copied is offered, and it is sent when somebody pastes. The receiver asks for files by number, never by path, and one unsafe name refuses the whole list. Transfers slow down before they delay the video.
+12. **Before sign-in:** only an installed copy in Program Files can add the service. Its agent has the rights of the system, so it never touches the clipboard or files, and only an administrator can let a new device in.
+13. **Matching:** the real display changes first, the virtual one stands in if it cannot. Nothing is saved in Windows, and a guard process restores the layout.
+14. **Gamepads:** ViGEmBus (retired, BSD-3). Tether only opens its page; the user installs it.
