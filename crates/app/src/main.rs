@@ -41,7 +41,7 @@ On the machine to be seen:
   tether host                 waits for viewers, and shows a PIN for pairing
       --display N             display to share, counted from 0
       --fps N  --mbps N       upper limits
-      --view-only             ignores the viewer's keyboard and mouse
+      --view-only             ignores the viewer's keyboard, mouse and gamepads
 
 On the machine you sit at:
   tether list                 lists devices on this network
@@ -51,7 +51,8 @@ On the machine you sit at:
       --windowed              in a window instead of the full screen
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
-      --view-only             sends no keyboard and mouse input
+      --view-only             sends no keyboard, mouse and gamepad input
+      --no-gamepad            leaves the gamepads to this machine
       --no-sound              leaves the host's sound on the host
       --display N  --mbps N
       --seconds N             stops by itself and prints a summary
@@ -368,6 +369,7 @@ fn view(mut arguments: Arguments) -> Result<()> {
         audio: !arguments.flag("--no-sound"),
         mute: arguments.flag("--mute"),
         view_only: arguments.flag("--view-only"),
+        gamepads: !arguments.flag("--no-gamepad"),
         second_monitor: arguments.flag("--second-monitor"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),

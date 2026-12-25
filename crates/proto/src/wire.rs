@@ -250,6 +250,39 @@ impl MouseButton {
     }
 }
 
+/// What is new about a gamepad. The first change also connects it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadChange {
+    /// Bits as in XInput.
+    Buttons(u16),
+    Triggers {
+        left: u8,
+        right: u8,
+    },
+    /// Travels in steps of 4, which is finer than sticks are. The middle and both ends are exact.
+    Stick {
+        right: bool,
+        x: i16,
+        y: i16,
+    },
+    /// The pad was unplugged.
+    Gone,
+}
+
+/// Stick positions have 14 bits on the wire.
+fn stick_to_wire(value: i16) -> u32 {
+    let steps = ((i32::from(value) + 2) >> 2).min(8191);
+    steps as u32 & 0x3FFF
+}
+
+fn stick_from_wire(bits: u32) -> i16 {
+    // Moves the sign to the top and back.
+    match (((bits & 0x3FFF) << 18) as i32) >> 18 {
+        8191 => i16::MAX,
+        steps => (steps * 4) as i16,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputEvent {
     /// A hardware scan code, so the host's keyboard layout applies.
@@ -277,11 +310,18 @@ pub enum InputEvent {
         horizontal: bool,
         delta: i16,
     },
-    /// Lets go of every key and button.
+    /// Lets go of every key and mouse button.
     ReleaseAll,
+    /// `pad` is below [`InputEvent::PADS`].
+    Pad {
+        pad: u8,
+        change: PadChange,
+    },
 }
 
 impl InputEvent {
+    pub const PADS: usize = 4;
+
     /// Every event is this long, so a packet's event count follows from its length.
     const LEN: usize = 5;
 
@@ -300,6 +340,20 @@ impl InputEvent {
                 pair(5, [horizontal.into(), 0], delta.to_be_bytes())
             }
             Self::ReleaseAll => [6, 0, 0, 0, 0],
+            Self::Pad { pad, change } => match change {
+                PadChange::Buttons(buttons) => {
+                    let [high, low] = buttons.to_be_bytes();
+                    [7, pad, high, low, 1]
+                }
+                PadChange::Gone => [7, pad, 0, 0, 0],
+                PadChange::Triggers { left, right } => [8, pad, left, right, 0],
+                PadChange::Stick { right, x, y } => {
+                    let place = u32::from(pad) << 30 | u32::from(right) << 29;
+                    let position = stick_to_wire(x) << 14 | stick_to_wire(y);
+                    let [a, b, c, d] = (place | position).to_be_bytes();
+                    [9, a, b, c, d]
+                }
+            },
         }
     }
 
@@ -332,8 +386,47 @@ impl InputEvent {
                 }
             }
             6 => Self::ReleaseAll,
+            7 => {
+                let (pad, buttons) = (pad(r.u8()?)?, r.u16()?);
+                let change = match (r.bool()?, buttons) {
+                    (true, _) => PadChange::Buttons(buttons),
+                    (false, 0) => PadChange::Gone,
+                    (false, _) => return Err(ProtoError::Malformed),
+                };
+                Self::Pad { pad, change }
+            }
+            8 => {
+                let pad = pad(r.u8()?)?;
+                let (left, right) = (r.u8()?, r.u8()?);
+                Self::Pad {
+                    pad,
+                    change: PadChange::Triggers { left, right },
+                }
+            }
+            9 => {
+                let bits = r.u32()?;
+                if bits & 1 << 28 != 0 {
+                    return Err(ProtoError::Malformed);
+                }
+                Self::Pad {
+                    pad: (bits >> 30) as u8,
+                    change: PadChange::Stick {
+                        right: bits & 1 << 29 != 0,
+                        x: stick_from_wire(bits >> 14),
+                        y: stick_from_wire(bits),
+                    },
+                }
+            }
             _ => return Err(ProtoError::Malformed),
         })
+    }
+}
+
+fn pad(byte: u8) -> Result<u8> {
+    if usize::from(byte) < InputEvent::PADS {
+        Ok(byte)
+    } else {
+        Err(ProtoError::Malformed)
     }
 }
 
@@ -459,9 +552,21 @@ pub enum Control {
     Preparing,
     /// Someone took the second monitor away on the host. Do not ask for it again.
     Removed,
+    /// How strongly the motors of the viewer's gamepad should run.
+    Rumble {
+        pad: u8,
+        large: u8,
+        small: u8,
+    },
+    /// The viewer's gamepad has no effect: the host lacks the driver, or the driver refused.
+    NoGamepad {
+        installed: bool,
+    },
 }
 
 impl Control {
+    /// In place of a pad's number.
+    const NO_GAMEPAD: u8 = 255;
     pub const MAX_LEN: usize = 512 << 10;
     const MAX_REASON: usize = 500;
 
@@ -502,6 +607,10 @@ impl Control {
             }
             Self::Preparing => out.push(5),
             Self::Removed => out.push(6),
+            Self::Rumble { pad, large, small } => out.extend([8, *pad, *large, *small]),
+            Self::NoGamepad { installed } => {
+                out.extend([8, Self::NO_GAMEPAD, (*installed).into()]);
+            }
         }
         out
     }
@@ -546,6 +655,16 @@ impl Control {
             }
             5 => Self::Preparing,
             6 => Self::Removed,
+            8 => match r.u8()? {
+                Self::NO_GAMEPAD => Self::NoGamepad {
+                    installed: r.bool()?,
+                },
+                number => Self::Rumble {
+                    pad: pad(number)?,
+                    large: r.u8()?,
+                    small: r.u8()?,
+                },
+            },
             _ => return Err(ProtoError::Malformed),
         };
         r.end()?;
@@ -578,6 +697,21 @@ mod tests {
             any::<(bool, i16)>()
                 .prop_map(|(horizontal, delta)| InputEvent::Wheel { horizontal, delta }),
             Just(InputEvent::ReleaseAll),
+            (0u8..4, pad_change()).prop_map(|(pad, change)| InputEvent::Pad { pad, change }),
+        ]
+    }
+
+    fn pad_change() -> impl Strategy<Value = PadChange> {
+        let stick = || (0u32..1 << 14).prop_map(stick_from_wire);
+        prop_oneof![
+            any::<u16>().prop_map(PadChange::Buttons),
+            any::<(u8, u8)>().prop_map(|(left, right)| PadChange::Triggers { left, right }),
+            (any::<bool>(), stick(), stick()).prop_map(|(right, x, y)| PadChange::Stick {
+                right,
+                x,
+                y
+            }),
+            Just(PadChange::Gone),
         ]
     }
 
@@ -593,7 +727,7 @@ mod tests {
         }
 
         #[test]
-        fn control_tags_with_random_bodies(tag in 0u8..8, mut bytes in prop::collection::vec(any::<u8>(), 0..64)) {
+        fn control_tags_with_random_bodies(tag in 0u8..12, mut bytes in prop::collection::vec(any::<u8>(), 0..64)) {
             bytes.insert(0, tag);
             let _ = Control::parse(&bytes);
         }
@@ -605,6 +739,27 @@ mod tests {
             prop_assert_eq!(InputPacket::parse(&bytes).unwrap(), InputPacket { first, events });
         }
 
+        /// Whatever arrives for a pad is refused, or means exactly one thing.
+        #[test]
+        fn pad_events_with_random_bodies(tag in 7u8..=9, body in any::<[u8; 4]>()) {
+            let mut bytes = vec![0, 0, 0, 0, tag];
+            bytes.extend(body);
+            if let Ok(packet) = InputPacket::parse(&bytes) {
+                let InputEvent::Pad { pad, .. } = packet.events[0] else {
+                    panic!("{packet:?}");
+                };
+                prop_assert!(usize::from(pad) < InputEvent::PADS);
+                let again = written(|out| InputPacket::write(0, &packet.events, out));
+                prop_assert_eq!(InputPacket::parse(&again).unwrap(), packet);
+            }
+        }
+
+        #[test]
+        fn sticks_arrive_almost_exactly(value in any::<i16>()) {
+            let arrived = stick_from_wire(stick_to_wire(value));
+            prop_assert!((i32::from(arrived) - i32::from(value)).abs() <= 3);
+        }
+
         #[test]
         fn report_round_trip(time in any::<u64>(), broken in any::<Option<u32>>(), n in any::<[u64; 3]>(), queue_us in any::<u32>()) {
             let report = Report {
@@ -612,6 +767,41 @@ mod tests {
                 packets_received: n[0], packets_expected: n[1], bytes_received: n[2],
             };
             prop_assert_eq!(Report::parse(&written(|out| report.write(out))).unwrap(), report);
+        }
+    }
+
+    #[test]
+    fn the_middle_and_the_ends_of_a_stick_are_exact() {
+        for value in [0, i16::MIN, i16::MAX] {
+            assert_eq!(stick_from_wire(stick_to_wire(value)), value);
+        }
+    }
+
+    #[test]
+    fn hostile_pad_messages_are_refused() {
+        for event in [
+            [7, 4, 0, 0, 1],    // No such pad.
+            [7, 255, 0, 0, 0],  // Neither.
+            [7, 0, 0, 0, 2],    // Neither there nor gone.
+            [7, 0, 0, 1, 0],    // Gone, but with a button pressed.
+            [8, 4, 0, 0, 0],    // No such pad.
+            [9, 0x10, 0, 0, 0], // The unused bit.
+        ] {
+            let mut bytes = vec![0; 4];
+            bytes.extend(event);
+            assert!(InputPacket::parse(&bytes).is_err(), "{event:?}");
+        }
+        for message in [
+            &[8][..],
+            &[8, 4, 1, 1],
+            &[8, 254, 1, 1],
+            &[8, 0, 1],
+            &[8, 0, 1, 1, 1],
+            &[8, 255],
+            &[8, 255, 2],
+            &[8, 255, 1, 0],
+        ] {
+            assert!(Control::parse(message).is_err(), "{message:?}");
         }
     }
 
@@ -692,6 +882,13 @@ mod tests {
             }),
             Control::Preparing,
             Control::Removed,
+            Control::Rumble {
+                pad: 3,
+                large: 255,
+                small: 1,
+            },
+            Control::NoGamepad { installed: false },
+            Control::NoGamepad { installed: true },
             Control::Started { port: 5 },
             Control::CursorShape(shape.clone()),
             Control::Failed("no display".into()),

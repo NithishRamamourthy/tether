@@ -5,7 +5,7 @@
 //! send thread:     Handoff -> packets and parity -> UDP
 //! sound thread:    capture -> encode -> UDP
 //! receive thread:  UDP -> reports -> bitrate, parity, keyframes
-//!                      -> input -> Windows
+//!                      -> input -> Windows, or the gamepad driver on a thread of its own
 //! cursor thread:   the pointer's position and visibility -> UDP, its image -> QUIC
 //! ```
 
@@ -44,7 +44,7 @@ pub struct Options {
     /// Limits below what the displays and the default would give.
     pub max_fps: Option<u32>,
     pub max_mbps: Option<u32>,
-    /// Ignore the viewer's keyboard and mouse.
+    /// Ignore the viewer's keyboard, mouse and gamepads.
     pub view_only: bool,
     /// Pass the same one to every session.
     pub second: SecondMonitor,
@@ -131,7 +131,10 @@ async fn stream(
     let (say, mut to_say) = unbounded_channel();
 
     let threads = [
-        spawn("receive", &shared, &say, move |s| receive::run(s, receiver))?,
+        spawn("receive", &shared, &say, {
+            let say = say.clone();
+            move |s| receive::run(s, receiver, say)
+        })?,
         spawn("send", &shared, &say, send::run)?,
         spawn("sound", &shared, &say, sound::run)?,
         spawn("video", &shared, &say, video::run)?,

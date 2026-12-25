@@ -661,7 +661,7 @@ impl App {
     fn this_device(&mut self, ui: &mut Ui) {
         let mut settings = self.backend.settings();
         let before = settings.clone();
-        let (explanation, can_pair, pin, monitor, devices) = {
+        let (explanation, can_pair, pin, monitor, gamepad_driver, devices) = {
             let state = self.backend.state();
             let explanation = match (&state.share_problem, &state.viewed_by) {
                 _ if !settings.share => format!("Nobody can view {}.", self.this()),
@@ -675,6 +675,7 @@ impl App {
                 can_pair,
                 state.pin.clone(),
                 state.monitor,
+                state.gamepad_driver,
                 state.devices.clone(),
             )
         };
@@ -730,6 +731,16 @@ impl App {
                 } else {
                     self.backend.install_driver();
                 }
+            }
+        });
+        let words = if gamepad_driver {
+            "Installed."
+        } else {
+            "Not installed. Needed to use the other device's controller here."
+        };
+        row(ui, "Gamepad driver", words, |ui| {
+            if ui.button("Open its website").clicked() {
+                self.backend.open_gamepad_page();
             }
         });
         for device in devices {
@@ -800,8 +811,14 @@ impl App {
         switch(
             ui,
             "View only",
-            "Sends no keyboard and mouse input.",
+            "Sends no keyboard, mouse and gamepad input.",
             &mut settings.view_only,
+        );
+        switch(
+            ui,
+            "Gamepads",
+            "Controllers here also work on the other device.",
+            &mut settings.gamepads,
         );
 
         section(
