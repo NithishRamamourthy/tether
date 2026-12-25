@@ -106,6 +106,18 @@ impl Backend {
         true
     }
 
+    /// Lets the agent end its session. Returns whether there is an agent.
+    pub(super) fn dismiss_at_agent(&self) -> bool {
+        if !self.has_service() {
+            return false;
+        }
+        let shared = self.shared.clone();
+        self.runtime.spawn(async move {
+            shared.report(ask(Kind::User, &Request::Disconnect).await);
+        });
+        true
+    }
+
     /// Shows a code by way of the agent. Returns whether there is one.
     pub(super) fn show_agent_pin(&self) -> bool {
         let has_service = self.has_service();

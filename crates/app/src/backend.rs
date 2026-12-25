@@ -3,12 +3,13 @@
 
 mod away;
 pub mod reach;
+pub mod why;
 
 use crate::settings::Settings;
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name};
 use away::Away;
-use net::discovery::{Change, Discovery, Found};
+use net::discovery::{Change, Discovery, Found, Kind};
 use net::{Device, DeviceId, Node, PORT, Pin, Store};
 use reach::{Changes, Reach};
 use std::net::{IpAddr, SocketAddr};
@@ -16,16 +17,19 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
+use why::Why;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// As long as `Node` accepts it.
 const PIN_LIFETIME: Duration = Duration::from_secs(120);
 const MONITOR_INTERVAL: Duration = Duration::from_secs(2);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+/// How often to write down that a device is still there.
+const SEEN_INTERVAL: Duration = Duration::from_secs(300);
 const GOODBYE_LIMIT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
@@ -34,7 +38,7 @@ pub struct State {
     pub found: Vec<Found>,
     /// Why nobody can view this device, although the user allows it.
     pub share_problem: Option<String>,
-    pub viewed_by: Option<String>,
+    pub viewed_by: Option<Device>,
     pub pin: Option<(Pin, Instant)>,
     pub pairing: Pairing,
     pub viewing: Option<Viewing>,
@@ -43,6 +47,9 @@ pub struct State {
     pub reach: Reach,
     pub message: Option<Message>,
     pub away: Away,
+    /// A device that has just been paired, and an older entry with the same name.
+    pub twins: Option<(DeviceId, DeviceId)>,
+    pub why: Option<Why>,
     node: Option<Node>,
 }
 
@@ -122,6 +129,7 @@ struct Shared {
     /// The user is about to need fresh news from Tailscale.
     ask_tailscale: Notify,
     second: host::second::SecondMonitor,
+    dismiss: Arc<Notify>,
     changes: Changes,
     installed_copy: bool,
 }
@@ -145,12 +153,14 @@ impl Backend {
             share_changed: Notify::new(),
             ask_tailscale: Notify::new(),
             second: Default::default(),
+            dismiss: Arc::default(),
             changes: Changes::default(),
             installed_copy: reach::is_installed_copy(),
         });
         let runtime = Runtime::new()?;
         runtime.spawn(shared.clone().stay_online());
         runtime.spawn(shared.clone().watch_monitor());
+        runtime.spawn(shared.clone().watch_presence());
         runtime.spawn(shared.clone().watch_tailscale());
         Ok(Self { runtime, shared })
     }
@@ -163,10 +173,14 @@ impl Backend {
         lock(&self.shared.settings).clone()
     }
 
-    pub fn change_settings(&self, new: Settings) {
+    pub fn change_settings(&self, mut new: Settings) {
         // Before the lock, so that an older answer of the agent cannot undo this.
         let _change = self.shared.changes.begin();
-        let old = std::mem::replace(&mut *lock(&self.shared.settings), new.clone());
+        let old = {
+            let mut settings = lock(&self.shared.settings);
+            new.keep_devices_of(&settings);
+            std::mem::replace(&mut *settings, new.clone())
+        };
         self.shared.save(&new);
         if old.share_text() != new.share_text() && self.tell_agent() {
             return;
@@ -203,14 +217,14 @@ impl Backend {
         state.pairing = Pairing::Busy;
         let shared = self.shared.clone();
         self.runtime.spawn(async move {
-            let (addresses, id) = match target {
-                Target::Found(found) => (found.addresses, Some(found.device.id)),
-                Target::Address(ip) => (vec![SocketAddr::from((ip, PORT))], None),
+            let (addresses, id, kind) = match target {
+                Target::Found(found) => (found.addresses, Some(found.device.id), found.kind),
+                Target::Address(ip) => (vec![SocketAddr::from((ip, PORT))], None, None),
             };
             let result = node.pair(&addresses, id, &pin).await;
             let pairing = match result {
                 Ok(device) => {
-                    shared.remember(device.id, addresses.clone());
+                    shared.remember(device.id, addresses.clone(), kind);
                     shared.greet(device.id, addresses);
                     Pairing::Done(device.name)
                 }
@@ -223,7 +237,36 @@ impl Backend {
         });
     }
 
+    pub fn rename(&self, device: &Device, name: &str) {
+        let mut settings = lock(&self.shared.settings);
+        settings.rename(device, name);
+        self.shared.save(&settings);
+    }
+
+    /// The new entry takes the place of the old one, and its name.
+    pub fn replace(&self, new: DeviceId, old: DeviceId) {
+        {
+            let mut settings = lock(&self.shared.settings);
+            if let Some(name) = settings.names.get(&old.to_string()).cloned() {
+                settings.names.insert(new.to_string(), name);
+            }
+        }
+        self.state().twins = None;
+        self.forget(old);
+    }
+
+    /// Ends the session of whoever views this device.
+    pub fn dismiss(&self) {
+        if !self.dismiss_at_agent() {
+            self.shared.dismiss.notify_waiters();
+        }
+    }
+
     pub fn forget(&self, id: DeviceId) {
+        // The agent ends its sessions by itself then.
+        if self.state().viewed_by.as_ref().is_some_and(|d| d.id == id) {
+            self.shared.dismiss.notify_waiters();
+        }
         if !self.forget_at_agent(id) {
             self.shared.forget(id);
         }
@@ -404,12 +447,42 @@ impl State {
         let devices = self.node.as_ref().map(|node| node.store().devices());
         match devices {
             Some(Ok(devices)) => {
+                self.look_for_twins(&devices);
                 self.devices = devices;
                 self.read_wakeable();
             }
             Some(Err(error)) => self.fail(error),
             None => {}
         }
+    }
+
+    /// Setting up a phone or a machine again makes it a new device, and the old entry useless.
+    fn look_for_twins(&mut self, now: &[Device]) {
+        let is_known = |id| self.devices.iter().any(|d| d.id == id);
+        let is_there = |id| self.found.iter().any(|f| f.device.id == id);
+        for new in now.iter().filter(|d| !is_known(d.id)) {
+            let old = self.devices.iter().find(|d| {
+                d.name == new.name && !is_there(d.id) && now.iter().any(|n| n.id == d.id)
+            });
+            if let Some(old) = old {
+                self.twins = Some((new.id, old.id));
+            }
+        }
+        let is_left = |id| now.iter().any(|d| d.id == id);
+        self.twins = self.twins.filter(|&(a, b)| is_left(a) && is_left(b));
+    }
+
+    /// Paired devices that are there now, as far as we know.
+    fn present(&self) -> Vec<DeviceId> {
+        let viewing = self.viewing.as_ref().filter(|v| v.connected).map(|v| v.id);
+        let mut all: Vec<_> = self.found.iter().map(|f| f.device.id).collect();
+        all.extend(&self.away.awake);
+        all.extend(viewing);
+        all.extend(self.viewed_by.as_ref().map(|d| d.id));
+        all.retain(|&id| self.devices.iter().any(|d| d.id == id));
+        all.sort_by_key(ToString::to_string);
+        all.dedup();
+        all
     }
 
     fn notice(&mut self, notice: Notice) {
@@ -424,7 +497,7 @@ impl State {
                 self.hide_pin();
                 self.fail(format!("Pairing failed: {error}."));
             }
-            Notice::Viewing(name, _) => self.viewed_by = Some(name),
+            Notice::Viewing(device, _) => self.viewed_by = Some(device),
             Notice::Left(name, error) => {
                 self.viewed_by = None;
                 // Most sessions end with a closed connection. That is no problem.
@@ -471,17 +544,51 @@ impl Shared {
             state.read_devices();
         });
         let mut settings = lock(&self.settings);
-        settings.addresses.remove(&id.to_string());
+        settings.forget(id);
         self.save(&settings);
     }
 
     /// Keeps the addresses of a paired device for when discovery cannot find it.
-    fn remember(&self, id: DeviceId, addresses: Vec<SocketAddr>) {
+    fn remember(&self, id: DeviceId, addresses: Vec<SocketAddr>, kind: Option<Kind>) {
         let mut settings = lock(&self.settings);
-        let known = settings.addresses.entry(id.to_string()).or_default();
-        if *known != addresses {
-            *known = addresses;
+        let before = settings.clone();
+        settings.addresses.insert(id.to_string(), addresses);
+        if let Some(kind) = kind {
+            settings.kinds.insert(id.to_string(), kind);
+        }
+        if *settings != before {
             self.save(&settings);
+        }
+    }
+
+    /// Writes down when devices came, stayed and left.
+    async fn watch_presence(self: Arc<Self>) {
+        let mut before = Vec::new();
+        let mut written = Instant::now();
+        loop {
+            let now = lock(&self.state).present();
+            let is_due = written.elapsed() >= SEEN_INTERVAL && !now.is_empty();
+            if now != before || is_due {
+                let left: Vec<_> = {
+                    let state = lock(&self.state);
+                    let left = before.iter().filter(|id| !now.contains(id));
+                    // One that has just been removed must not come back into the settings.
+                    left.filter(|&&id| state.devices.iter().any(|d| d.id == id))
+                        .copied()
+                        .collect()
+                };
+                let time = unix_time();
+                let mut settings = lock(&self.settings);
+                for id in now.iter().chain(&left) {
+                    settings.seen.insert(id.to_string(), time);
+                }
+                self.save(&settings);
+                drop(settings);
+                self.context.request_repaint();
+                written = Instant::now();
+                before = now;
+            }
+            sleep(MONITOR_INTERVAL).await;
         }
     }
 
@@ -526,7 +633,12 @@ impl Shared {
         let port = if share { PORT } else { 0 };
         let name = own_name();
         let (node, mut events) = Node::bind(anywhere(port), &name, Store::open(&self.folder)?)?;
-        let discovery = Discovery::start(node.id(), &name, share.then_some(PORT))?;
+        let discovery = Discovery::start_as(
+            node.id(),
+            &name,
+            share.then_some(PORT),
+            crate::system::kind(),
+        )?;
         self.update(|state| {
             state.node = Some(node.clone());
             if share {
@@ -543,6 +655,7 @@ impl Shared {
                 view_only: settings.share_view_only,
                 clipboard: settings.share_clipboard,
                 second: self.second.clone(),
+                dismiss: self.dismiss.clone(),
             }
         };
         let tell = {
@@ -575,7 +688,7 @@ impl Shared {
                     let id = found.device.id;
                     let paired = lock(&self.state).devices.iter().any(|d| d.id == id);
                     if paired {
-                        self.remember(id, found.addresses.clone());
+                        self.remember(id, found.addresses.clone(), found.kind);
                         self.greet(id, found.addresses.clone());
                     }
                     self.update(|state| {
@@ -642,6 +755,11 @@ impl Shared {
     }
 }
 
+pub fn unix_time() -> u64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |time| time.as_secs())
+}
+
 async fn port_is_free() {
     while std::net::UdpSocket::bind(anywhere(PORT)).is_err() {
         sleep(RETRY_INTERVAL).await;
@@ -695,6 +813,30 @@ mod tests {
         ] {
             assert_eq!(measurements(line).as_deref(), words);
         }
+    }
+
+    #[test]
+    fn a_device_that_comes_back_as_a_new_one_is_noticed() {
+        let device = |digit: &str, name: &str| Device {
+            id: digit.repeat(64).parse().unwrap(),
+            name: name.into(),
+        };
+        let (old, other) = (device("a", "Phone"), device("b", "PC"));
+        let new = device("c", "Phone");
+        let mut state = State {
+            devices: vec![old.clone(), other.clone()],
+            ..State::default()
+        };
+        state.look_for_twins(&[old.clone(), other.clone(), device("d", "TV")]);
+        assert_eq!(state.twins, None);
+        let now = [old.clone(), other.clone(), new.clone()];
+        state.look_for_twins(&now);
+        assert_eq!(state.twins, Some((new.id, old.id)));
+        state.devices = now.to_vec();
+        state.look_for_twins(&now);
+        assert!(state.twins.is_some(), "it stays until the user has decided");
+        state.look_for_twins(&[other, new]);
+        assert_eq!(state.twins, None);
     }
 
     #[test]

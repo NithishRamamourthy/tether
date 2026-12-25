@@ -268,6 +268,7 @@ mod tests {
         let near = SocketAddr::from(([192, 0, 2, 7], PORT));
         state.found.push(net::discovery::Found {
             device: pc.clone(),
+            kind: None,
             addresses: vec![near],
         });
         assert_eq!(state.addresses(&settings, &pc), [near]);

@@ -2,7 +2,7 @@
 
 Use one Windows PC from another, or turn your laptop into a second monitor, with as little delay as possible. One app for both machines, written in Rust.
 
-![Home page, with buttons to extend the desktop to this laptop and to control the other device](docs/images/home.png)
+![Home page, with buttons to extend the desktop to this laptop and to control the other device, and the list of paired devices](docs/images/home.png)
 
 ## What it does
 
@@ -11,10 +11,11 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Copy and paste** text, pictures, files and folders in both directions.
 - **Works away from home** through [Tailscale](https://tailscale.com), and can wake a sleeping PC.
 - **Lock screen and permission prompts** can be reached too, if you turn that on.
+- **Your devices in one list.** See which are online or when they were last seen, who is connected now, and rename, remove or disconnect them.
 - **Only paired devices get in.** You pair once with a six-digit code. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.1.3. Video, control and pairing have run between two machines in earlier builds. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.1.4. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Install
 
@@ -44,6 +45,16 @@ Choose **Extend to this laptop** for a second monitor, or **Control** to see and
 | ![Page about this device, with pairing, second monitor and drivers](docs/images/this-device.png) | ![Settings for viewing another device](docs/images/settings.png) | ![Panel with delay, frame rate, bitrate and losses](docs/images/measurements.png) |
 
 The measurements in the picture are from one laptop viewing itself.
+
+### Your devices
+
+Home lists every paired device.
+
+- **Rename** gives a device your own name for it, on this machine only.
+- **Remove** takes it off the list. It then needs a new code to connect.
+- **Replace** is offered when a device pairs under a name that is already in the list, for example after setting up that device again.
+- **Disconnect** appears while another device is connected to this one. It ends that session, but the device stays paired.
+- **Why?** appears when a device cannot be reached. It checks the network, the device's last address, Tether and Tailscale, and says what to try.
 
 ## How fast it is
 

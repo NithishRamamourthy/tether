@@ -22,6 +22,13 @@ the network can then reach Tether, but only paired ones get in.
      Extend to this laptop   makes the laptop a second monitor of the PC
      Control ...             shows the PC's screen and controls it
 
+Home also lists all paired devices, and when each was last seen:
+     Rename       gives a device your own name for it, on this machine only
+     Remove       takes it off the list; it then needs a new code to connect
+     Replace      is offered when a device pairs under a name that is already in the list
+     Disconnect   ends the session of a device that is connected to this one
+     Why?         finds out why a device cannot be reached, and says what to try
+
 Closing the window keeps Tether beside the clock, so that the other device can still connect.
 Right-click the icon there to quit, or turn this off in Settings.
 
@@ -87,8 +94,7 @@ Known limits
     unless Tether was started as administrator too.
   - Ctrl+Alt+Del, the sign-in screen and permission prompts can be reached only with "Reach this
     device before sign-in", which has not been tried on a real machine yet.
-  - The second monitor has not been tried with the real driver yet.
-  - The host keeps playing its sound aloud as well.
+  - The second monitor has only been used briefly.
   - Both machines need the same version of Tether. Replace it on both together.
 
 Measuring (this is what the project needs next)
