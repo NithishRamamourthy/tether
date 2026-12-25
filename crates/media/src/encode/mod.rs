@@ -13,6 +13,7 @@ use crate::ff::{self, Buffer, CodecContext, Frame, Packet, check};
 use crate::gpu::Vendor;
 use crate::{CapturedFrame, Codec, EncodedFrame, Gpu, MediaError, Result, Size, clock};
 use convert::Converter;
+pub(crate) use convert::{compile, created};
 use ffmpeg_sys_next as sys;
 use std::ffi::{CStr, c_int};
 use std::time::{Duration, Instant};
