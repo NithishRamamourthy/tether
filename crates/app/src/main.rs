@@ -52,8 +52,12 @@ On the machine you sit at:
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
       --view-only             sends no keyboard and mouse input
+      --measurements          shows the delay and more from the start
+      --swap-buttons          swaps the left and right mouse buttons
+      --reverse-scroll        scrolls the other way
+      --keep-windows-keys     leaves the Windows key and Alt+Tab with this machine
       --no-sound              leaves the host's sound on the host
-      --display N  --mbps N
+      --display N  --fps N  --mbps N
       --seconds N             stops by itself and prints a summary
       --csv FILE              saves the timing of every frame
       --wait-gpu              measures until the graphics card is done
@@ -69,6 +73,7 @@ The second monitor, on the machine that got one:
 
 While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
+  S   to show measurements and free the mouse for the buttons there, or to hide them
   X   to switch between the full screen and a window
   Q   to quit
 
@@ -349,8 +354,8 @@ async fn pair(pin: &net::Pin, address: Option<IpAddr>) -> Result<()> {
     Ok(())
 }
 
-fn view(mut arguments: Arguments) -> Result<()> {
-    let options = viewer::Options {
+fn viewer_options(arguments: &mut Arguments) -> Result<viewer::Options> {
+    Ok(viewer::Options {
         display: arguments.value("--display")?.unwrap_or(0),
         fullscreen: !arguments.flag("--windowed"),
         present: if arguments.flag("--vsync") {
@@ -368,13 +373,22 @@ fn view(mut arguments: Arguments) -> Result<()> {
         audio: !arguments.flag("--no-sound"),
         mute: arguments.flag("--mute"),
         view_only: arguments.flag("--view-only"),
+        measurements: arguments.flag("--measurements"),
+        swap_buttons: arguments.flag("--swap-buttons"),
+        reverse_scroll: arguments.flag("--reverse-scroll"),
+        windows_keys: !arguments.flag("--keep-windows-keys"),
+        max_fps: arguments.value("--fps")?,
         second_monitor: arguments.flag("--second-monitor"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),
         csv: arguments.value("--csv")?,
         simulation: arguments.value("--simulate")?,
         quit: Arc::default(),
-    };
+    })
+}
+
+fn view(mut arguments: Arguments) -> Result<()> {
+    let options = viewer_options(&mut arguments)?;
     // The window that started us holds the other end of our input, and drops it to stop us.
     if arguments.flag("--quit-with-input") {
         let quit = options.quit.clone();
@@ -505,5 +519,31 @@ mod tests {
         assert!(new("--mbps").value::<u32>("--mbps").is_err());
         assert!(new("--mbps x").value::<u32>("--mbps").is_err());
         assert!(new("--typo").end().is_err());
+    }
+
+    #[test]
+    fn the_viewer_understands_the_settings() {
+        let read = |settings: settings::Settings| {
+            let mut arguments = Arguments(settings.view_options());
+            let options = viewer_options(&mut arguments).unwrap();
+            arguments.end().unwrap();
+            options
+        };
+        let usual = read(settings::Settings::default());
+        assert!(usual.windows_keys && usual.audio && usual.fullscreen);
+        assert!(!usual.measurements && !usual.swap_buttons && !usual.reverse_scroll);
+        assert_eq!((usual.max_fps, usual.max_mbps), (None, None));
+        let changed = read(settings::Settings {
+            measurements: true,
+            swap_buttons: true,
+            reverse_scroll: true,
+            windows_keys: false,
+            view_fps: Some(60),
+            view_mbps: Some(20),
+            ..Default::default()
+        });
+        assert!(changed.measurements && changed.swap_buttons && changed.reverse_scroll);
+        assert!(!changed.windows_keys);
+        assert_eq!((changed.max_fps, changed.max_mbps), (Some(60), Some(20)));
     }
 }

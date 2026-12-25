@@ -771,6 +771,14 @@ impl App {
             &mut settings.view_mbps,
             &limits("Automatic", &rates, "Mbit/s"),
         );
+        let frame_rates = [30u16, 60, 90, 120, 144];
+        choice(
+            ui,
+            "Highest frame rate",
+            "A second monitor also gets it as its refresh rate.",
+            &mut settings.view_fps,
+            &limits("Same as this screen", &frame_rates, "fps"),
+        );
         choice(
             ui,
             "Video format",
@@ -803,6 +811,30 @@ impl App {
             "Sends no keyboard and mouse input.",
             &mut settings.view_only,
         );
+        switch(
+            ui,
+            "Send Windows shortcuts",
+            "Off keeps the Windows key and Alt+Tab on this device.",
+            &mut settings.windows_keys,
+        );
+        switch(
+            ui,
+            "Swap mouse buttons",
+            "Left counts as right on the other device.",
+            &mut settings.swap_buttons,
+        );
+        switch(
+            ui,
+            "Reverse scrolling",
+            "The other device scrolls the other way.",
+            &mut settings.reverse_scroll,
+        );
+        switch(
+            ui,
+            "Show measurements",
+            "Ctrl+Alt+Shift+S changes it while viewing.",
+            &mut settings.measurements,
+        );
 
         section(
             ui,
@@ -822,7 +854,7 @@ impl App {
             "Highest frame rate",
             "",
             &mut settings.share_fps,
-            &limits("Same as the screens", &[30u32, 60, 90, 120, 144], "fps"),
+            &limits("Same as the screens", &frame_rates.map(u32::from), "fps"),
         );
         let rates = rates.map(u32::from);
         choice(
