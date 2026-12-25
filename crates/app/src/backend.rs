@@ -5,6 +5,7 @@ mod away;
 pub mod reach;
 pub mod why;
 
+use crate::deck::{Rights, User};
 use crate::settings::Settings;
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name};
@@ -167,6 +168,10 @@ impl Backend {
 
     pub fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.shared.state)
+    }
+
+    pub fn folder(&self) -> &std::path::Path {
+        &self.shared.folder
     }
 
     pub fn settings(&self) -> Settings {
@@ -658,6 +663,17 @@ impl Shared {
                 dismiss: self.dismiss.clone(),
             }
         };
+        let rights = {
+            let shared = self.clone();
+            move |id| {
+                let settings = lock(&shared.settings);
+                let (allowed, view_only) = (settings.share_panel, settings.share_view_only);
+                drop(settings);
+                let known = lock(&shared.state).devices.iter().any(|d| d.id == id);
+                (allowed && known).then_some(Rights { view_only })
+            }
+        };
+        let user = User::Own(self.folder.clone());
         let tell = {
             let shared = self.clone();
             move |notice| shared.update(|state| state.notice(notice))
@@ -665,7 +681,7 @@ impl Shared {
         // Without sharing, nobody knows the port. Refuse all the same.
         let serve = async {
             if share {
-                share::run(&mut events, options, tell).await;
+                share::run(&mut events, options, user, rights, tell).await;
             } else {
                 while events.recv().await.is_some() {}
             }

@@ -13,6 +13,7 @@
 
 mod app;
 mod bridge;
+mod panel;
 mod play;
 mod sound;
 mod video;

@@ -1,6 +1,7 @@
 //! What lives as long as the app does: this device on the network, and the news for Kotlin.
 
 use crate::lock;
+use crate::panel::Panel;
 use crate::play::{Play, Wishes};
 use ndk::native_window::NativeWindow;
 use net::discovery::{Change, Discovery};
@@ -103,6 +104,7 @@ pub struct App {
     reach: Reach,
     waking: Mutex<Option<JoinHandle<()>>>,
     play: Mutex<Option<Play>>,
+    panel: Mutex<Option<Panel>>,
 }
 
 impl App {
@@ -126,6 +128,7 @@ impl App {
             reach: Reach::default(),
             waking: Mutex::default(),
             play: Mutex::default(),
+            panel: Mutex::default(),
             runtime,
         };
         app.runtime.spawn(watch(
@@ -214,6 +217,33 @@ impl App {
     pub fn stop_waking(&self) {
         if let Some(task) = lock(&self.waking).take() {
             task.abort();
+        }
+    }
+
+    /// Opens the panel of a device and keeps it open. How it goes comes as news.
+    pub fn open_panel(&self, id: DeviceId) {
+        let mut panel = lock(&self.panel);
+        if panel.as_ref().is_none_or(|open| open.id != id) {
+            // The old one first, so that its news cannot come after those of the new one.
+            *panel = None;
+            let (node, reach) = (self.node.clone(), self.reach.clone());
+            *panel = Some(Panel::start(
+                &self.runtime,
+                node,
+                reach,
+                id,
+                self.news.clone(),
+            ));
+        }
+    }
+
+    pub fn close_panel(&self) {
+        *lock(&self.panel) = None;
+    }
+
+    pub fn ask_panel(&self, json: String) {
+        if let Some(panel) = &*lock(&self.panel) {
+            panel.send(json);
         }
     }
 

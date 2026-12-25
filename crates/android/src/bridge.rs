@@ -143,6 +143,30 @@ extern "system" fn Java_app_tether_Core_stopWaking(_: JNIEnv, _: JClass) {
     }
 }
 
+/// Opens the panel of a device and keeps it open. What it tells comes as news.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_panel(mut env: JNIEnv, _: JClass, id: JString) {
+    if let (Some(app), Ok(id)) = (APP.get(), text(&mut env, &id).parse()) {
+        app.open_panel(id);
+    }
+}
+
+/// See `crates/panel/src/message.rs` for what can be asked.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_panelSend(mut env: JNIEnv, _: JClass, json: JString) {
+    let json = text(&mut env, &json);
+    if let Some(app) = APP.get() {
+        app.ask_panel(json);
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_panelStop(_: JNIEnv, _: JClass) {
+    if let Some(app) = APP.get() {
+        app.close_panel();
+    }
+}
+
 /// Shows a device on `surface`. How it goes comes as news.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]

@@ -30,6 +30,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     println!("PIN {}", node.show_pin()?);
     while let Some(event) = events.recv().await {
         match event {
+            Event::Panel(panel) => panel.refuse(),
             Event::Connected(session) => {
                 println!("connected");
                 if let Err(error) = hear(session, picture.clone()).await {

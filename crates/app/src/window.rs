@@ -1,6 +1,7 @@
 //! The window. It draws what the backend knows, and passes on what the user wants.
 
 mod home;
+mod panel;
 mod reach;
 
 use crate::backend::{Backend, Message, Pairing, Target};
@@ -79,6 +80,7 @@ enum Page {
     Home,
     Pair,
     ThisDevice,
+    Panel,
     Settings,
 }
 
@@ -100,6 +102,7 @@ struct App {
     /// The displays of this machine, for the settings.
     displays: Vec<String>,
     is_laptop: bool,
+    panel: panel::Draft,
     /// Whether the title bar has the dark colors, once it has any.
     dark_title_bar: Option<bool>,
 }
@@ -132,6 +135,7 @@ impl App {
             renaming: None,
             displays: displays(),
             is_laptop: system::is_laptop(),
+            panel: panel::Draft::default(),
             dark_title_bar: None,
         }
     }
@@ -145,6 +149,10 @@ impl App {
             self.pin.clear();
             self.mistake = None;
             self.backend.state().pairing = Pairing::Idle;
+        }
+        if page == Page::Panel {
+            // Read the file again.
+            self.panel = panel::Draft::default();
         }
         if page == Page::Settings {
             self.displays = displays();
@@ -188,6 +196,7 @@ impl eframe::App for App {
                 for (page, name) in [
                     (Page::Home, "Home"),
                     (Page::ThisDevice, this),
+                    (Page::Panel, "Panel"),
                     (Page::Settings, "Settings"),
                 ] {
                     if theme::menu_item(ui, name, self.page == page).clicked() {
@@ -206,6 +215,7 @@ impl eframe::App for App {
                     column(ui, |ui| match self.page {
                         Page::Pair => self.pair(ui),
                         Page::ThisDevice => self.this_device(ui),
+                        Page::Panel => self.panel(ui),
                         Page::Settings | Page::Home => self.settings(ui),
                     });
                 });
