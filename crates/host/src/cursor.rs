@@ -19,8 +19,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const INTERVAL: Duration = Duration::from_millis(2);
 /// How often to check whether the display has moved or changed its resolution.
 const DISPLAY_INTERVAL: Duration = Duration::from_millis(500);
+/// The same, while the display is missing.
+const MISSING_INTERVAL: Duration = Duration::from_millis(100);
 /// A change of resolution can hide a display for a moment.
 const MISSING_CHECKS: u32 = 3;
+/// Attempts to bring a display back, unless it stayed for a while in between. Then something
+/// here keeps taking it away.
+const MAX_RETURNS: u32 = 5;
+const GOOD_WHILE: Duration = Duration::from_secs(10);
 
 /// The viewer keeps at least this many shapes.
 const MAX_KNOWN: usize = 64;
@@ -75,10 +81,17 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     let mut shapes = Shapes::default();
     let mut checked: Option<Instant> = None;
     let mut missing = 0;
+    let mut returns = 0;
+    let mut returned = Instant::now();
     let mut desktop = Follower::default();
     while !shared.stopping() {
         desktop.follow();
-        if checked.is_none_or(|at| at.elapsed() >= DISPLAY_INTERVAL) {
+        let interval = if missing > 0 {
+            MISSING_INTERVAL
+        } else {
+            DISPLAY_INTERVAL
+        };
+        if checked.is_none_or(|at| at.elapsed() >= interval) {
             checked = Some(Instant::now());
             // A program may have changed the image behind the same handle.
             shapes.current = None;
@@ -86,12 +99,20 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             if let Some(rect) = shared.source().ok().and_then(|d| d.rect()) {
                 *lock(&shared.display) = Some(rect);
                 missing = 0;
+                if returned.elapsed() > GOOD_WHILE {
+                    returns = 0;
+                }
             } else if shared.second.or(shared.matched).is_some() {
                 missing += 1;
                 if missing >= MISSING_CHECKS {
-                    // Someone here removed it. Asking for it again would undo that.
-                    let _ = say.send(Control::Removed);
-                    return Ok(());
+                    // If someone here removed it, asking for it again would undo that.
+                    if returns >= MAX_RETURNS || !shared.options.second.bring_back() {
+                        let _ = say.send(Control::Removed);
+                        return Ok(());
+                    }
+                    missing = 0;
+                    returns += 1;
+                    returned = Instant::now();
                 }
             }
         }

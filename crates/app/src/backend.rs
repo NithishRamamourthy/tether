@@ -302,7 +302,7 @@ impl Backend {
 
     pub fn remove_monitor(&self) {
         self.monitor_work("Removed the second monitor.", || {
-            Ok(monitor::detach().map(|_| ())?)
+            Ok(monitor::remove().map(|_| ())?)
         });
     }
 

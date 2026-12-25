@@ -4,6 +4,7 @@ Started by scripts/package.ps1. Needs Python 3.12 on Windows: later versions hav
 It takes the list of files from the program's own installer, so the two cannot differ.
 """
 
+import ctypes
 import re
 import sys
 import uuid
@@ -41,6 +42,36 @@ def kit_files():
     files = re.findall(r'"([^"]+)"', listed[2])
     assert len(files) == int(listed[1]), "the list of files was not understood"
     return files
+
+
+def icon_file():
+    """The icon inside tether.exe, as a file of its own for the list of installed apps."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    for function in (k.LoadLibraryExW, k.FindResourceW, k.LoadResource, k.LockResource):
+        function.restype = ctypes.c_void_p
+    module = ctypes.c_void_p(k.LoadLibraryExW(str(KIT / "tether.exe"), None, 2))  # As data only.
+    assert module, "tether.exe cannot be read"
+
+    def resource(kind, name):
+        found = ctypes.c_void_p(
+            k.FindResourceW(module, ctypes.c_void_p(name), ctypes.c_void_p(kind))
+        )
+        assert found, "tether.exe has no icon"
+        data = ctypes.c_void_p(k.LockResource(ctypes.c_void_p(k.LoadResource(module, found))))
+        return ctypes.string_at(data, k.SizeofResource(module, found))
+
+    group = resource(14, 1)
+    count = int.from_bytes(group[4:6], "little")
+    entries, pictures = b"", b""
+    for number in range(count):
+        entry = group[6 + 14 * number:][:14]
+        picture = resource(3, int.from_bytes(entry[12:], "little"))
+        entries += entry[:12] + (6 + 16 * count + len(pictures)).to_bytes(4, "little")
+        pictures += picture
+    k.FreeLibrary(module)
+    path = ROOT / "target" / "tether.ico"
+    path.write_bytes(group[:6] + entries + pictures)
+    return path
 
 
 def stable_id(name):
@@ -191,6 +222,7 @@ def main():
     msilib.add_data(db, "Property", [
         ("UpgradeCode", FAMILY),
         ("ALLUSERS", "1"),
+        ("ARPPRODUCTICON", "Tether.ico"),
         ("ARPNOMODIFY", "1"),
         ("ARPNOREPAIR", "1"),
         ("DefaultUIFont", "Normal"),
@@ -201,6 +233,7 @@ def main():
         ("MSIRESTARTMANAGERCONTROL", "Disable"),
         ("SecureCustomProperties", "OLDVERSION;NEWERVERSION;PUBLICNETWORKS"),
     ])
+    msilib.add_data(db, "Icon", [("Tether.ico", msilib.Binary(str(icon_file())))])
     ids = add_files(db)
     program, component = ids["tether.exe"]
     add_actions(db, program, component)

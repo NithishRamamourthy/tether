@@ -42,20 +42,24 @@ fn main() -> Result<()> {
                 return;
             };
             let mut previous = Vec::new();
-            capture::run(stopping, |slice, time: Ns| {
-                let Ok(current) = encoder.encode(slice) else {
-                    return;
-                };
-                let number = slices.fetch_add(1, Relaxed) as u32;
-                newest.store(time, Relaxed);
-                lock(&sound).push(&AudioPacket {
-                    number,
-                    time,
-                    current: &current,
-                    previous: &previous,
-                });
-                previous = current;
-            });
+            capture::run(
+                stopping,
+                |slice, time: Ns| {
+                    let Ok(current) = encoder.encode(slice) else {
+                        return;
+                    };
+                    let number = slices.fetch_add(1, Relaxed) as u32;
+                    newest.store(time, Relaxed);
+                    lock(&sound).push(&AudioPacket {
+                        number,
+                        time,
+                        current: &current,
+                        previous: &previous,
+                    });
+                    previous = current;
+                },
+                |_| println!("there is a problem"),
+            );
         });
         scope.spawn(|| {
             playback::run(stopping, |out| {

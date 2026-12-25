@@ -9,6 +9,7 @@ pub mod capture;
 mod device;
 pub mod jitter;
 pub mod playback;
+mod programs;
 mod sound;
 
 pub use sound::Sound;

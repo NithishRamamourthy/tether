@@ -1,16 +1,22 @@
 //! Records what this machine plays.
 
 use crate::device::{DefaultDevice, Event, SoundThread, our_format};
+use crate::programs;
 use media::clock::{self, Ns};
 use media::opus::SLICE_SAMPLES;
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::CLSCTX_ALL;
-use windows::core::Result;
+use windows::core::{Error, Result};
 
 pub type Slice = [f32; SLICE_SAMPLES];
 
 const DEVICE_CHECK: Duration = Duration::from_millis(500);
+/// Failures in a row that are worth telling someone.
+const PROBLEM_AFTER: u32 = 4;
+/// A recording that lasted this long worked.
+const GOOD_WHILE: Duration = Duration::from_secs(5);
 /// In units of 100 ns. Only a reserve: the events come every 10 ms.
 const BUFFER: i64 = 1_000_000;
 /// The rest of a slice is worthless after a pause this long.
@@ -18,25 +24,59 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// Some programs play silence without end. Stop sending it after a second.
 const MAX_SILENT_SLICES: u32 = 200;
 
-/// Calls `on_slice` for every 5 ms of sound until `stopping` returns true, and follows changes
-/// of the output device. While nothing plays, there are no calls.
-pub fn run(stopping: impl Fn() -> bool, mut on_slice: impl FnMut(&Slice, Ns)) {
+pub enum Problem {
+    /// Programs have nothing to play to. It can still be plugged in.
+    NoOutput,
+    Failed(Error),
+}
+
+/// Calls `on_slice` for every 5 ms of sound until `stopping` returns true. While nothing plays,
+/// there are no calls. `on_problem` hears why there cannot be any.
+pub fn run(
+    stopping: impl Fn() -> bool,
+    mut on_slice: impl FnMut(&Slice, Ns),
+    mut on_problem: impl FnMut(Problem),
+) {
     let _thread = SoundThread::new();
+    let mut failures = 0u32;
+    if DefaultDevice::open().is_err_and(|e| e.code() == ERROR_NOT_FOUND.to_hresult()) {
+        on_problem(Problem::NoOutput);
+    }
     while !stopping() {
+        let started = Instant::now();
+        let programs =
+            programs::open().and_then(|client| record(&client, None, &stopping, &mut on_slice));
         // An error means that the device is gone, or that there is none.
-        if record(&stopping, &mut on_slice).is_err() {
+        let result = programs.or_else(|_| {
+            let device = DefaultDevice::open()?;
+            // SAFETY: a live object.
+            let client = unsafe { device.device.Activate(CLSCTX_ALL, None) }?;
+            record(&client, Some(&device), &stopping, &mut on_slice)
+        });
+        if started.elapsed() > GOOD_WHILE {
+            failures = 0;
+        }
+        if let Err(error) = result {
+            failures += 1;
+            // A device that is being replaced fails for a moment.
+            if failures == PROBLEM_AFTER {
+                on_problem(Problem::Failed(error));
+            }
             std::thread::sleep(DEVICE_CHECK);
         }
     }
 }
 
-/// Returns when the device has changed.
-fn record(stopping: &impl Fn() -> bool, on_slice: &mut impl FnMut(&Slice, Ns)) -> Result<()> {
-    let device = DefaultDevice::open()?;
+/// Returns when the device, if there is one, is no longer the usual one.
+fn record(
+    client: &IAudioClient,
+    device: Option<&DefaultDevice>,
+    stopping: &impl Fn() -> bool,
+    on_slice: &mut impl FnMut(&Slice, Ns),
+) -> Result<()> {
     let event = Event::new()?;
-    // SAFETY: live objects, a valid format, and an event that outlives the client.
-    let (client, capture) = unsafe {
-        let client: IAudioClient = device.device.Activate(CLSCTX_ALL, None)?;
+    // SAFETY: a live client, a valid format, and an event that outlives the recording.
+    let capture = unsafe {
         client.Initialize(
             AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_LOOPBACK
@@ -51,7 +91,7 @@ fn record(stopping: &impl Fn() -> bool, on_slice: &mut impl FnMut(&Slice, Ns)) -
         client.SetEventHandle(event.handle())?;
         let capture: IAudioCaptureClient = client.GetService()?;
         client.Start()?;
-        (client, capture)
+        capture
     };
     let mut slicer = Slicer::default();
     let mut checked = Instant::now();
@@ -75,7 +115,7 @@ fn record(stopping: &impl Fn() -> bool, on_slice: &mut impl FnMut(&Slice, Ns)) -
         }
         if checked.elapsed() >= DEVICE_CHECK {
             checked = Instant::now();
-            if device.has_changed() {
+            if device.is_some_and(DefaultDevice::has_changed) {
                 break;
             }
         }

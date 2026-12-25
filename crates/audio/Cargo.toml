@@ -9,6 +9,7 @@ license.workspace = true
 media.workspace = true
 proto.workspace = true
 windows.workspace = true
+windows-core = "0.101"
 
 [lints]
 workspace = true

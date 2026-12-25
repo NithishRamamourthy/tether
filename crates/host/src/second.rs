@@ -1,7 +1,7 @@
 //! The virtual display that lets a viewer serve as another monitor of this machine.
 
 use crate::matching::Matched;
-use monitor::{Mode, Name};
+use monitor::{Mode, Name, Removal};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -67,6 +67,7 @@ pub(crate) struct State {
 pub(crate) struct Attached {
     mode: Mode,
     name: Name,
+    removal: Removal,
     guard: Child,
 }
 
@@ -113,6 +114,7 @@ impl SecondMonitor {
             state.refused = matches!(installed, Err(SecondError::Refused));
             installed?;
         }
+        let removal = Removal::watch()?;
         // First the guard, so that the display is never there without one.
         let mut guard = Command::new(std::env::current_exe()?)
             .args(["display", "guard", &std::process::id().to_string()])
@@ -123,7 +125,12 @@ impl SecondMonitor {
             .spawn()?;
         match monitor::attach(mode) {
             Ok(name) => {
-                state.display = Some(Attached { mode, name, guard });
+                state.display = Some(Attached {
+                    mode,
+                    name,
+                    removal,
+                    guard,
+                });
                 Ok(name)
             }
             Err(error) => {
@@ -132,6 +139,22 @@ impl SecondMonitor {
                 Err(error.into())
             }
         }
+    }
+
+    /// Adds the second monitor again if Windows dropped it, which it does when a program leaves an
+    /// exclusive full screen. Returns whether the display is there. It is not if a person here
+    /// removed it. Slow.
+    pub(crate) fn bring_back(&self) -> bool {
+        let state = crate::shared::lock(&self.0);
+        let Some(display) = &state.display else {
+            return false;
+        };
+        if display.removal.is_wanted() {
+            return false;
+        }
+        // The session's threads know it by its name.
+        monitor::is_attached()
+            || monitor::attach_again(display.mode).is_ok_and(|name| name == display.name)
     }
 
     /// Removes the display now, or soon unless a viewer comes back for it.

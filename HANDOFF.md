@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # rebuilds dist/t
 
 Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_other_and_leave` (net, real multicast), `animates` (bench). Hardware tests open small windows.
 
-To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, and run `tether view 127.0.0.1 --hide-from-capture --mute`. `bench motion` gives it something to show, `--simulate loss=2,mbps=20` makes the network bad, and `cargo run -p input --example echo` checks the input's round trip (use `--windowed`). These take the keyboard and mouse, so not while the user is working.
+To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, both the same `TETHER_PORT` if Tether already runs there, and run `tether view 127.0.0.1 --hide-from-capture --mute`. `bench motion` gives it something to show, `--simulate loss=2,mbps=20` makes the network bad, and `cargo run -p input --example echo` checks the input's round trip (use `--windowed`). These take the keyboard and mouse, so not while the user is working.
 
 ## Code map
 
@@ -82,10 +82,10 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 | `crates/proto` | `packet::{Sealer, Opener, Secret}`, `fec::{Splitter, Joiner}`, `wire` (all messages). No I/O, no unsafe |
 | `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
 | `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
-| `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, and runs a guard process that removes the display if the host dies |
+| `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, runs a guard process that removes the display if the host dies, and brings the display back when Windows drops it. `removal.rs` tells that apart from a person's removal, so people's removals must go through `monitor::remove` |
 | `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `link.rs` (one connection), `render.rs`, reconnecting in `lib.rs` |
 | `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
-| `crates/audio` | `capture`, `playback`, `Sound` (decoder and jitter buffer) |
+| `crates/audio` | `programs` (records programs before the volume applies; the output device is only the fallback, because its recording is as quiet as the PC), `capture`, `playback`, `Sound` (decoder and jitter buffer) |
 | `crates/clipboard` | `board` (Windows' clipboard), `link` (requests on the connection), `files` and `names` (what may be read and created), `object` (what Explorer pastes), `pace` (keeps transfers from delaying the video) |
 | `crates/app` | The `tether` program: window, `backend`, `service` and `agent` (before sign-in), `install`, `rights` and `vault` (access lists, keys of the agent), `tailscale` |
 | `tools/bench` | Loopback benchmark. `loopback.rs` is the model for the host and viewer threads |

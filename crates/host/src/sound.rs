@@ -2,15 +2,17 @@
 
 use crate::Result;
 use crate::shared::Shared;
+use audio::capture::Problem;
 use media::opus::Encoder;
 use proto::packet::Kind;
-use proto::wire::AudioPacket;
+use proto::wire::{AudioPacket, Control};
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
 
 /// Without a sign of life for this long, sending is pointless.
 const SILENCE_LIMIT: Duration = Duration::from_millis(1500);
 
-pub fn run(shared: &Shared) -> Result<()> {
+pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     if !shared.start.audio {
         return Ok(());
     }
@@ -43,6 +45,17 @@ pub fn run(shared: &Shared) -> Result<()> {
             let _ = shared.sender.send(Kind::Audio, &payload);
             number = number.wrapping_add(1);
             previous = current;
+        },
+        // Otherwise the viewer hears nothing and cannot know why.
+        |problem| {
+            let _ = say.send(Control::Notice(match problem {
+                Problem::NoOutput => "The other device has no speakers or headphones, so its \
+                                      programs play no sound."
+                    .into(),
+                Problem::Failed(error) => {
+                    format!("The other device's sound cannot be recorded: {error}")
+                }
+            }));
         },
     );
     Ok(())
