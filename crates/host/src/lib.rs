@@ -46,6 +46,8 @@ pub struct Options {
     pub max_mbps: Option<u32>,
     /// Ignore the viewer's keyboard and mouse.
     pub view_only: bool,
+    /// Share the clipboard. With `view_only`, only towards the viewer.
+    pub clipboard: bool,
     /// Pass the same one to every session.
     pub second: SecondMonitor,
 }
@@ -140,6 +142,9 @@ async fn stream(
             move |s| cursor::run(s, &say)
         })?,
     ];
+    let allowed = shared.options.clipboard;
+    let clipboard = allowed
+        .then(|| clipboard::start(&session.connection, Role::Host, shared.options.view_only));
     let started = Control::Started { port };
     let mut result = control::send(&mut session.control.0, &started).await;
     let mut end = End::Closed;
@@ -160,6 +165,9 @@ async fn stream(
         }
     }
     drop(stop);
+    if let Some(clipboard) = clipboard {
+        clipboard.stop().await;
+    }
     let _ = tokio::task::spawn_blocking(move || {
         for thread in threads {
             let _ = thread.join();

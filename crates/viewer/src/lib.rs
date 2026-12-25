@@ -69,6 +69,8 @@ pub struct Options {
     pub mute: bool,
     /// Do not send keyboard and mouse input.
     pub view_only: bool,
+    /// Share the clipboard. With `view_only`, only what the host copies.
+    pub clipboard: bool,
     /// Extend the host's desktop onto this display, instead of showing what the host shows.
     pub second_monitor: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
@@ -93,6 +95,7 @@ impl Default for Options {
             audio: true,
             mute: false,
             view_only: false,
+            clipboard: true,
             second_monitor: false,
             wait_gpu: false,
             length: None,
@@ -432,7 +435,14 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         }
     });
 
+    let clipboard = options
+        .clipboard
+        .then(|| clipboard::start(&session.connection, Role::Viewer, options.view_only));
+
     let result = watch(viewer, &link, &session.connection, &mut messages).await;
+    if let Some(clipboard) = clipboard {
+        clipboard.stop().await;
+    }
     link.stop();
     reader.abort();
     *lock(&viewer.link) = None;

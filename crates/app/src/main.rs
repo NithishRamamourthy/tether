@@ -42,6 +42,7 @@ On the machine to be seen:
       --display N             display to share, counted from 0
       --fps N  --mbps N       upper limits
       --view-only             ignores the viewer's keyboard and mouse
+      --no-clipboard          keeps the clipboards apart
 
 On the machine you sit at:
   tether list                 lists devices on this network
@@ -52,6 +53,7 @@ On the machine you sit at:
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
       --view-only             sends no keyboard and mouse input
+      --no-clipboard          keeps the clipboards apart
       --no-sound              leaves the host's sound on the host
       --display N  --mbps N
       --seconds N             stops by itself and prints a summary
@@ -98,6 +100,7 @@ fn run() -> Result<()> {
                 max_fps: arguments.value("--fps")?,
                 max_mbps: arguments.value("--mbps")?,
                 view_only: arguments.flag("--view-only"),
+                clipboard: !arguments.flag("--no-clipboard"),
                 second: Default::default(),
             };
             arguments.end()?;
@@ -368,6 +371,7 @@ fn view(mut arguments: Arguments) -> Result<()> {
         audio: !arguments.flag("--no-sound"),
         mute: arguments.flag("--mute"),
         view_only: arguments.flag("--view-only"),
+        clipboard: !arguments.flag("--no-clipboard"),
         second_monitor: arguments.flag("--second-monitor"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),

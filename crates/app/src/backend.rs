@@ -483,6 +483,7 @@ impl Shared {
                 max_fps: settings.share_fps,
                 max_mbps: settings.share_mbps,
                 view_only: settings.share_view_only,
+                clipboard: settings.share_clipboard,
                 second: self.second.clone(),
             }
         };
