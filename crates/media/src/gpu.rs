@@ -8,7 +8,8 @@ use windows::Win32::Graphics::Direct3D::{
 };
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::core::Interface;
+use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+use windows::core::{Interface, PCWSTR};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vendor {
@@ -51,6 +52,25 @@ impl Gpu {
             }
         }
         Err(MediaError::NoSuchDisplay(index))
+    }
+
+    /// The display's current refresh rate, rounded to whole hertz.
+    pub fn refresh_hz(&self) -> Result<u32> {
+        let mut mode = DEVMODEW {
+            dmSize: size_of::<DEVMODEW>() as u16,
+            ..Default::default()
+        };
+        // SAFETY: a live output, a NUL-terminated name that outlives the call, and a structure
+        // that states its size.
+        let known = unsafe {
+            let name = self.output.GetDesc()?.DeviceName;
+            EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode)
+        };
+        // Zero and one stand for the hardware's default.
+        Ok(match mode.dmDisplayFrequency {
+            hz if known.as_bool() && hz > 1 => hz,
+            _ => 60,
+        })
     }
 
     /// Blocks until the GPU has finished everything submitted so far, and returns the time.
@@ -141,6 +161,7 @@ mod tests {
     fn opens_the_primary_display() {
         let gpu = Gpu::for_display(0).unwrap();
         assert!(!gpu.name.is_empty());
+        assert!((24..=1000).contains(&gpu.refresh_hz().unwrap()));
     }
 
     #[test]

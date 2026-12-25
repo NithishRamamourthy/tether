@@ -29,6 +29,10 @@ pub enum Kind {
     Video = 1,
     Audio = 2,
     Input = 3,
+    /// Viewer to host: how the stream arrives.
+    Report = 4,
+    /// Host to viewer: the answer.
+    Status = 5,
 }
 
 impl Kind {
@@ -37,6 +41,8 @@ impl Kind {
             1 => Ok(Self::Video),
             2 => Ok(Self::Audio),
             3 => Ok(Self::Input),
+            4 => Ok(Self::Report),
+            5 => Ok(Self::Status),
             _ => Err(ProtoError::Malformed),
         }
     }

@@ -33,6 +33,13 @@ pub struct EncoderConfig {
     pub bitrate_bps: u64,
 }
 
+/// 0.1 bits per pixel, kept within 10 to 150 Mbps. That is 12 Mbps for 1080p60,
+/// 47 for 2880x1800 at 90 fps and 103 for 2560x1440 at 280 fps.
+pub fn default_bitrate_mbps(size: Size, fps: u32) -> u32 {
+    let pixels_per_second = u64::from(size.width) * u64::from(size.height) * u64::from(fps);
+    ((pixels_per_second + 5_000_000) / 10_000_000).clamp(10, 150) as u32
+}
+
 pub struct Encoder {
     codec: CodecContext,
     packet: Packet,
@@ -102,6 +109,22 @@ impl Encoder {
     /// FFmpeg's name for the encoder in use, such as `hevc_qsv`.
     pub fn name(&self) -> &'static str {
         self.name.to_str().unwrap_or("unknown")
+    }
+
+    /// Changes the bitrate from the next frame on. Returns false if this encoder cannot do that
+    /// while running, and has to be replaced instead. Either way the next frame is a keyframe,
+    /// so make few changes.
+    pub fn set_bitrate(&mut self, bitrate_bps: u64) -> bool {
+        // FFmpeg passes changes on to Quick Sync only.
+        if self.name != c"hevc_qsv" || bitrate_bps == 0 || bitrate_bps > i32::MAX as u64 {
+            return false;
+        }
+        // SAFETY: the context is open, and FFmpeg compares these fields before every frame.
+        unsafe {
+            (*self.codec.0).bit_rate = bitrate_bps as i64 - 1;
+            (*self.codec.0).rc_max_rate = bitrate_bps as i64;
+        }
+        true
     }
 
     /// Encodes one frame and blocks until its compressed data is ready.

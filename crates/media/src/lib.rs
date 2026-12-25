@@ -10,7 +10,9 @@ pub mod encode;
 mod error;
 mod ff;
 pub mod gpu;
+pub mod handoff;
 pub mod present;
+pub mod process;
 mod types;
 
 pub use error::{MediaError, Result};

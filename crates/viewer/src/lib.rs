@@ -1,0 +1,415 @@
+//! Shows a paired host's screen.
+//!
+//! ```text
+//! window thread:   messages (the caller's thread)
+//! receive thread:  UDP -> frames in order -> Handoff
+//! report thread:   loss and delay -> host
+//! render thread:   Handoff -> decode -> present
+//! ```
+
+pub mod assembler;
+mod error;
+mod link;
+mod render;
+pub mod simulate;
+pub mod stats;
+pub mod sync;
+mod window;
+
+pub use error::{Result, ViewerError};
+pub use simulate::Simulation;
+
+use link::Link;
+use media::EncodedFrame;
+use media::Gpu;
+use media::clock::{self, Ns};
+use media::handoff::Handoff;
+use media::present::PresentMode;
+use net::media::Role;
+use net::{DeviceId, Node, Session, control};
+use proto::wire::{Control, Start, VideoCodec};
+use stats::{Stats, Summary};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+use tokio::runtime::Handle;
+use tokio::sync::{Notify, mpsc};
+use tokio::time::{interval, sleep, timeout};
+use window::Window;
+
+const START_LIMIT: Duration = Duration::from_secs(5);
+/// The host answers 40 times a second, so this long without a word means it is gone.
+const SILENCE_LIMIT: Duration = Duration::from_millis(2500);
+const RETRY_INTERVAL: Duration = Duration::from_millis(500);
+const REPORT_INTERVAL: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// The display to show the stream on.
+    pub display: u32,
+    pub fullscreen: bool,
+    pub present: PresentMode,
+    pub codec: VideoCodec,
+    pub max_mbps: Option<u16>,
+    /// For testing with both ends on one machine: the stream must not show itself.
+    pub hide_from_capture: bool,
+    /// Take the time once the GPU has finished each frame. For measuring only.
+    pub wait_gpu: bool,
+    /// Stop this long after the first frame.
+    pub length: Option<Duration>,
+    pub csv: Option<PathBuf>,
+    pub simulation: Option<Simulation>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            display: 0,
+            fullscreen: true,
+            present: PresentMode::Immediate,
+            codec: VideoCodec::Hevc,
+            max_mbps: None,
+            hide_from_capture: false,
+            wait_gpu: false,
+            length: None,
+            csv: None,
+            simulation: None,
+        }
+    }
+}
+
+/// How a run went, over all connections.
+pub struct Report {
+    pub summary: Summary,
+    pub seconds: f64,
+    pub connections: u32,
+    pub packets_lost_percent: f64,
+    /// Losses that error correction could not repair.
+    pub breaks: u64,
+}
+
+/// A compressed frame, and when its last packet arrived.
+struct Arrived {
+    frame: EncodedFrame,
+    received: Ns,
+}
+
+struct Viewer {
+    options: Options,
+    window: isize,
+    refresh_hz: u16,
+    frames: Handoff<Arrived>,
+    stats: Mutex<Stats>,
+    link: Mutex<Option<Arc<Link>>>,
+    /// Totals of the links that have ended.
+    ended: Mutex<Ended>,
+    error: Mutex<Option<ViewerError>>,
+    stopping: AtomicBool,
+    stop: Notify,
+    say: Box<dyn Fn(&str) + Send + Sync>,
+}
+
+#[derive(Default)]
+struct Ended {
+    received: u64,
+    expected: u64,
+    breaks: u64,
+    connections: u32,
+}
+
+impl Viewer {
+    fn link(&self) -> Option<Arc<Link>> {
+        lock(&self.link).clone()
+    }
+
+    fn stop(&self) {
+        self.stopping.store(true, Relaxed);
+        self.stop.notify_waiters();
+        self.frames.close();
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Relaxed)
+    }
+
+    /// Ends the whole run.
+    fn fail(&self, error: ViewerError) {
+        lock(&self.error).get_or_insert(error);
+        window::finish(self.window);
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Opens a window on this thread and shows the host in it until the window is closed.
+///
+/// A connection that breaks is restored for as long as the window is open. Failing to connect
+/// in the first place is an error. `say` receives a line of progress now and then.
+pub fn run(
+    runtime: &Handle,
+    node: Node,
+    host: DeviceId,
+    addresses: Vec<SocketAddr>,
+    options: Options,
+    say: impl Fn(&str) + Send + Sync + 'static,
+) -> Result<Report> {
+    let gpu = Gpu::for_display(options.display)?;
+    let window = Window::new(&gpu, options.fullscreen, options.hide_from_capture)?;
+    let viewer = Arc::new(Viewer {
+        window: window.raw(),
+        refresh_hz: gpu.refresh_hz()?.min(u32::from(u16::MAX)) as u16,
+        frames: Handoff::new(usize::MAX),
+        stats: Mutex::new(Stats::new(options.csv.is_some())),
+        link: Mutex::default(),
+        ended: Mutex::default(),
+        error: Mutex::default(),
+        stopping: AtomicBool::new(false),
+        stop: Notify::new(),
+        say: Box::new(say),
+        options,
+    });
+    let render = std::thread::Builder::new().name("render".into()).spawn({
+        let viewer = viewer.clone();
+        move || {
+            let result = media::process::raise_priority()
+                .map_err(ViewerError::from)
+                .and_then(|()| render::run(&viewer));
+            if let Err(error) = result {
+                viewer.fail(error);
+            }
+        }
+    })?;
+    let sessions = runtime.spawn(sessions(viewer.clone(), node.clone(), host, addresses));
+
+    window.run();
+    viewer.stop();
+    // The swapchain must be gone before the window is.
+    let _ = render.join();
+    runtime.block_on(async {
+        let _ = timeout(START_LIMIT, sessions).await;
+        let _ = timeout(Duration::from_secs(1), node.shut_down()).await;
+    });
+    drop(window);
+
+    if let Some(error) = lock(&viewer.error).take() {
+        return Err(error);
+    }
+    let stats = lock(&viewer.stats);
+    if let Some(path) = &viewer.options.csv {
+        stats::write_csv(&stats, path)?;
+    }
+    let ended = lock(&viewer.ended);
+    let first = stats.first_presented;
+    Ok(Report {
+        summary: stats.total.clone(),
+        seconds: if first == 0 {
+            0.0
+        } else {
+            (clock::now() - first) as f64 / 1e9
+        },
+        connections: ended.connections,
+        packets_lost_percent: percent_lost(ended.received, ended.expected),
+        breaks: ended.breaks,
+    })
+}
+
+fn percent_lost(received: u64, expected: u64) -> f64 {
+    (1.0 - received as f64 / expected.max(1) as f64).max(0.0) * 100.0
+}
+
+/// Connects, and connects again whenever the connection is lost.
+async fn sessions(viewer: Arc<Viewer>, node: Node, host: DeviceId, addresses: Vec<SocketAddr>) {
+    let mut connected_before = false;
+    while !viewer.stopping() {
+        let verb = if connected_before {
+            "Reconnecting"
+        } else {
+            "Connecting"
+        };
+        window::set_title(viewer.window, &format!("Tether - {verb}"));
+        let connected = tokio::select! {
+            result = node.connect(&addresses, host) => result,
+            () = viewer.stop.notified() => return,
+        };
+        let session = match connected {
+            Ok(session) => session,
+            Err(error @ net::Error::NotPaired) => return viewer.fail(error.into()),
+            Err(error) if !connected_before => return viewer.fail(error.into()),
+            Err(_) => {
+                sleep(RETRY_INTERVAL).await;
+                continue;
+            }
+        };
+        let name = session.device.name.clone();
+        window::set_title(viewer.window, &format!("Tether - {name}"));
+        (viewer.say)(&format!(
+            "Connected to {name} at {}",
+            session.connection.remote_address()
+        ));
+        let connection = session.connection.clone();
+        let result = run_session(&viewer, session).await;
+        connection.close(0u32.into(), b"");
+        if let Err(error) = result
+            && !viewer.stopping()
+        {
+            // The host may be restarting its graphics driver, so a stream that worked gets
+            // another chance.
+            if !connected_before {
+                return viewer.fail(error);
+            }
+            (viewer.say)(&format!("{error}"));
+            sleep(RETRY_INTERVAL).await;
+        }
+        connected_before = true;
+        if !viewer.stopping() {
+            (viewer.say)("Connection lost, trying again");
+        }
+    }
+}
+
+/// Runs until the connection ends or falls silent.
+async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
+    let options = &viewer.options;
+    let start = Control::Start(Start {
+        codec: options.codec,
+        max_fps: viewer.refresh_hz,
+        max_mbps: options.max_mbps.unwrap_or(0),
+        audio: false,
+    });
+    control::send(&mut session.control.0, &start).await?;
+    let port = match timeout(START_LIMIT, control::receive(&mut session.control.1))
+        .await
+        .map_err(|_| net::Error::Unreachable)??
+    {
+        Control::Started { port } => port,
+        Control::Failed(reason) => return Err(ViewerError::Host(reason)),
+        _ => return Err(net::Error::Protocol.into()),
+    };
+    let (sender, receiver) = net::media::open(&session, Role::Viewer, Some(port))?;
+    let link = Arc::new(Link::new(sender));
+    *lock(&viewer.link) = Some(link.clone());
+
+    let receive = std::thread::Builder::new().name("receive".into()).spawn({
+        let (viewer, link) = (viewer.clone(), link.clone());
+        move || {
+            // Without a raised priority it still works.
+            let _ = media::process::raise_priority();
+            let result = link.receive(&viewer, receiver, viewer.options.simulation);
+            if let Err(error) = result {
+                viewer.fail(error);
+            }
+        }
+    })?;
+    let report = std::thread::Builder::new().name("report".into()).spawn({
+        let link = link.clone();
+        move || link.keep_host_informed()
+    })?;
+
+    // Reading a message must not be cut short, so it gets its own task.
+    let (forward, mut messages) = mpsc::channel(4);
+    let mut from_host = session.control.1;
+    let reader = tokio::spawn(async move {
+        while let Ok(message) = control::receive(&mut from_host).await {
+            if forward.send(message).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let result = watch(viewer, &link, &session.connection, &mut messages).await;
+    link.stop();
+    reader.abort();
+    *lock(&viewer.link) = None;
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = receive.join();
+        let _ = report.join();
+    })
+    .await;
+    let totals = link.totals();
+    let mut ended = lock(&viewer.ended);
+    ended.received += totals.received;
+    ended.expected += totals.expected;
+    ended.breaks += link.breaks();
+    ended.connections += 1;
+    result
+}
+
+async fn watch(
+    viewer: &Viewer,
+    link: &Link,
+    connection: &net::Connection,
+    messages: &mut mpsc::Receiver<Control>,
+) -> Result<()> {
+    let mut check = interval(Duration::from_millis(100));
+    let mut reported = (clock::now(), link.totals());
+    loop {
+        tokio::select! {
+            _ = connection.closed() => {
+                // The host's last words may still be waiting.
+                while let Ok(message) = messages.try_recv() {
+                    if let Control::Failed(reason) = message {
+                        return Err(ViewerError::Host(reason));
+                    }
+                }
+                return Ok(());
+            }
+            () = viewer.stop.notified() => return Ok(()),
+            message = messages.recv() => match message {
+                Some(Control::Failed(reason)) => return Err(ViewerError::Host(reason)),
+                Some(_) => {}
+                None => {
+                    // The stream ended, so the connection is about to.
+                    connection.closed().await;
+                    return Ok(());
+                }
+            },
+            _ = check.tick() => {
+                if viewer.stopping() || link.silence() > SILENCE_LIMIT {
+                    return Ok(());
+                }
+                let now = clock::now();
+                if let Some(length) = viewer.options.length {
+                    let first = lock(&viewer.stats).first_presented;
+                    if first != 0 && now - first >= length.as_nanos() as u64 {
+                        window::finish(viewer.window);
+                    }
+                }
+                if now - reported.0 >= REPORT_INTERVAL.as_nanos() as u64 {
+                    let totals = link.totals();
+                    let line = describe(viewer, link, reported, (now, totals));
+                    (viewer.say)(&line);
+                    reported = (now, totals);
+                }
+            }
+        }
+    }
+}
+
+fn describe(
+    viewer: &Viewer,
+    link: &Link,
+    before: (Ns, link::Totals),
+    now: (Ns, link::Totals),
+) -> String {
+    let recent = lock(&viewer.stats).take_recent();
+    let seconds = (now.0 - before.0) as f64 / 1e9;
+    let (p50, p95) = recent.delay();
+    let clock = lock(&link.clock);
+    format!(
+        "{:>3.0} fps {:>6.1} Mbit/s   delay {p50:>5.1} ms (95%: {p95:.1})   round trip {:.1} ms   \
+         lost {:.1}%   keyframes {}   longest freeze {:.0} ms",
+        recent.presented as f64 / seconds,
+        (now.1.bytes - before.1.bytes) as f64 * 8.0 / seconds / 1e6,
+        clock.round_trip.as_secs_f64() * 1e3,
+        percent_lost(
+            now.1.received - before.1.received,
+            now.1.expected - before.1.expected
+        ),
+        recent.keyframes,
+        recent.longest_freeze_ms,
+    )
+}

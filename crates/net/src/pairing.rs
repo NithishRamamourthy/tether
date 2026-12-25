@@ -77,7 +77,7 @@ impl FromStr for Pin {
         if digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_digit()) {
             Ok(Self(digits))
         } else {
-            Err(Error::WrongPin)
+            Err(Error::NotAPin)
         }
     }
 }

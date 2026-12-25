@@ -18,6 +18,8 @@ const MAX_SHARD: usize = (MAX_PAYLOAD - SHARD_HEADER) & !1;
 pub const MAX_FRAME: usize = 8 << 20;
 /// Frames that may be in progress at once. An older one is given up.
 const FRAMES: usize = 8;
+/// Parity packets per frame on a lossy network, even for a one-packet frame.
+const MIN_PARITY: usize = 2;
 
 fn failed(_: reed_solomon_simd::Error) -> ProtoError {
     ProtoError::Malformed
@@ -38,7 +40,8 @@ impl Splitter {
     /// Passes each packet payload of `frame` to `send`, data first.
     ///
     /// `parity_percent` is relative to the data and rounds up, so any value above zero protects
-    /// even a one-packet frame. It is capped at 100.
+    /// even a one-packet frame. It is capped at 100. Above 10, which means that packets are being
+    /// lost, every frame gets at least two, or small frames would be lost far more often.
     pub fn split(
         &mut self,
         id: u32,
@@ -52,7 +55,10 @@ impl Splitter {
         // A small frame gets small shards instead of padding.
         let size = frame.len().next_multiple_of(2).min(MAX_SHARD);
         let data = frame.len().div_ceil(size);
-        let parity = (data * parity_percent.min(100) as usize).div_ceil(100);
+        let mut parity = (data * parity_percent.min(100) as usize).div_ceil(100);
+        if parity_percent > 10 {
+            parity = parity.max(MIN_PARITY);
+        }
 
         let mut encoder = if parity == 0 {
             None
@@ -132,7 +138,7 @@ impl<'a> Shard<'a> {
             return Err(ProtoError::Malformed);
         }
         let data = frame_len.div_ceil(size);
-        if parity > data || index >= data + parity {
+        if parity > data.max(MIN_PARITY) || index >= data + parity {
             return Err(ProtoError::Malformed);
         }
         Ok(Self {

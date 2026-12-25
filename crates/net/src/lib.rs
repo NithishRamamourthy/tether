@@ -4,9 +4,11 @@
 //! run. [`Node::pair`] makes two devices trust each other, proven by a one-time PIN shown on one
 //! and typed on the other. After that [`Node::connect`] accepts only that exact certificate.
 
+pub mod control;
 pub mod discovery;
 mod error;
 mod identity;
+pub mod media;
 mod node;
 mod pairing;
 mod store;
@@ -16,4 +18,5 @@ pub use error::{Error, Result};
 pub use identity::{Device, DeviceId};
 pub use node::{Event, Node, PORT, Session};
 pub use pairing::Pin;
+pub use quinn::Connection;
 pub use store::Store;
