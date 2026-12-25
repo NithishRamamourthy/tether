@@ -4,24 +4,17 @@
 //! connection. Later, a magic packet with an adapter's MAC address wakes the machine around it.
 
 use crate::{DeviceId, Error, Result, Store};
+#[cfg(windows)]
+use cards::own;
 use quinn::{RecvStream, SendStream};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::PoisonError;
-use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS};
-use windows::Win32::NetworkManagement::IpHelper::{
-    GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
-    GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
-};
-use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 
 const FILE: &str = "wake.bin";
 const MAX_ADAPTERS: usize = 8;
 /// By custom. The network card looks for the packet at any port.
 const PORT: u16 = 9;
-const ETHERNET: u32 = 6;
-const WIFI: u32 = 71;
 
 /// A network card, and the broadcast address of the network that it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,72 +81,115 @@ fn broadcast(address: Ipv4Addr, prefix: u8) -> Ipv4Addr {
     (u32::from(address) | host_bits).into()
 }
 
-/// This machine's real network cards that are connected, and their own addresses.
-fn own() -> Vec<(Adapter, Ipv4Addr)> {
-    let flags = GAA_FLAG_INCLUDE_GATEWAYS
-        | GAA_FLAG_SKIP_ANYCAST
-        | GAA_FLAG_SKIP_DNS_SERVER
-        | GAA_FLAG_SKIP_MULTICAST;
-    let mut size = 32u32 << 10;
-    let mut all = Vec::new();
-    // The list can grow between two calls.
-    for _ in 0..4 {
-        // As `u64`, so that it is aligned for the structures.
-        let mut buffer = vec![0u64; size.div_ceil(8) as usize];
-        let first = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
-        // SAFETY: the buffer has the stated size. On success it holds a linked list, whose
-        // pointers all lead into the buffer or are null.
-        unsafe {
-            match GetAdaptersAddresses(AF_INET.0.into(), flags, None, Some(first), &mut size) {
-                code if code == ERROR_SUCCESS.0 => {
-                    let mut next = first.cast_const();
-                    while let Some(adapter) = next.as_ref() {
-                        all.extend(read(adapter));
-                        next = adapter.Next;
+#[cfg(windows)]
+mod cards {
+    use super::{Adapter, MAX_ADAPTERS, broadcast};
+    use std::net::Ipv4Addr;
+    use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    const ETHERNET: u32 = 6;
+    const WIFI: u32 = 71;
+
+    /// This machine's real network cards that are connected, and their own addresses.
+    pub fn own() -> Vec<(Adapter, Ipv4Addr)> {
+        let flags = GAA_FLAG_INCLUDE_GATEWAYS
+            | GAA_FLAG_SKIP_ANYCAST
+            | GAA_FLAG_SKIP_DNS_SERVER
+            | GAA_FLAG_SKIP_MULTICAST;
+        let mut size = 32u32 << 10;
+        let mut all = Vec::new();
+        // The list can grow between two calls.
+        for _ in 0..4 {
+            // As `u64`, so that it is aligned for the structures.
+            let mut buffer = vec![0u64; size.div_ceil(8) as usize];
+            let first = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+            // SAFETY: the buffer has the stated size. On success it holds a linked list, whose
+            // pointers all lead into the buffer or are null.
+            unsafe {
+                match GetAdaptersAddresses(AF_INET.0.into(), flags, None, Some(first), &mut size) {
+                    code if code == ERROR_SUCCESS.0 => {
+                        let mut next = first.cast_const();
+                        while let Some(adapter) = next.as_ref() {
+                            all.extend(read(adapter));
+                            next = adapter.Next;
+                        }
+                        break;
                     }
-                    break;
+                    code if code == ERROR_BUFFER_OVERFLOW.0 => {}
+                    _ => break,
                 }
-                code if code == ERROR_BUFFER_OVERFLOW.0 => {}
-                _ => break,
             }
         }
+        all.truncate(MAX_ADAPTERS);
+        all
     }
-    all.truncate(MAX_ADAPTERS);
-    all
-}
 
-/// # Safety
-/// The adapter must come from `GetAdaptersAddresses`, with its buffer still alive.
-unsafe fn read(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Option<(Adapter, Ipv4Addr)> {
-    // Without a gateway it is most likely the network of a virtual machine.
-    if adapter.OperStatus != IfOperStatusUp
-        || !matches!(adapter.IfType, ETHERNET | WIFI)
-        || adapter.PhysicalAddressLength != 6
-        || adapter.FirstGatewayAddress.is_null()
-    {
-        return None;
-    }
-    let mac = *adapter.PhysicalAddress.first_chunk()?;
-    // SAFETY: as promised by the caller. We asked for IPv4 only, and check it again.
-    let (address, prefix) = unsafe {
-        let unicast = adapter.FirstUnicastAddress.as_ref()?;
-        let socket = unicast.Address.lpSockaddr.as_ref()?;
-        if socket.sa_family != AF_INET {
+    /// # Safety
+    /// The adapter must come from `GetAdaptersAddresses`, with its buffer still alive.
+    unsafe fn read(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Option<(Adapter, Ipv4Addr)> {
+        // Without a gateway it is most likely the network of a virtual machine.
+        if adapter.OperStatus != IfOperStatusUp
+            || !matches!(adapter.IfType, ETHERNET | WIFI)
+            || adapter.PhysicalAddressLength != 6
+            || adapter.FirstGatewayAddress.is_null()
+        {
             return None;
         }
-        let address = *unicast.Address.lpSockaddr.cast::<SOCKADDR_IN>();
-        let address = u32::from_be(address.sin_addr.S_un.S_addr);
-        (Ipv4Addr::from(address), unicast.OnLinkPrefixLength)
-    };
-    let adapter = Adapter {
-        mac,
-        broadcast: broadcast(address, prefix),
-    };
-    Some((adapter, address))
+        let mac = *adapter.PhysicalAddress.first_chunk()?;
+        // SAFETY: as promised by the caller. We asked for IPv4 only, and check it again.
+        let (address, prefix) = unsafe {
+            let unicast = adapter.FirstUnicastAddress.as_ref()?;
+            let socket = unicast.Address.lpSockaddr.as_ref()?;
+            if socket.sa_family != AF_INET {
+                return None;
+            }
+            let address = *unicast.Address.lpSockaddr.cast::<SOCKADDR_IN>();
+            let address = u32::from_be(address.sin_addr.S_un.S_addr);
+            (Ipv4Addr::from(address), unicast.OnLinkPrefixLength)
+        };
+        let adapter = Adapter {
+            mac,
+            broadcast: broadcast(address, prefix),
+        };
+        Some((adapter, address))
+    }
+}
+
+/// The networks that this device is on, and its addresses there. Other systems do not tell apps
+/// the MAC addresses, and nobody needs to wake a phone.
+#[cfg(not(windows))]
+fn own() -> Vec<(Adapter, Ipv4Addr)> {
+    let all = if_addrs::get_if_addrs().unwrap_or_default();
+    let networks = all.into_iter().filter_map(|network| match network.addr {
+        if_addrs::IfAddr::V4(v4) if !v4.ip.is_loopback() => Some((
+            Adapter {
+                mac: [0; 6],
+                broadcast: broadcast(v4.ip, v4.prefixlen),
+            },
+            v4.ip,
+        )),
+        _ => None,
+    });
+    networks.take(MAX_ADAPTERS).collect()
 }
 
 pub(crate) fn own_adapters() -> Vec<Adapter> {
-    own().into_iter().map(|(adapter, _)| adapter).collect()
+    let all = own().into_iter().map(|(adapter, _)| adapter);
+    all.filter(|adapter| adapter.mac != [0; 6]).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn example() -> Vec<Adapter> {
+    vec![Adapter {
+        mac: [2, 0, 0, 0, 0, 1],
+        broadcast: Ipv4Addr::new(192, 0, 2, 255),
+    }]
 }
 
 fn magic_packet(mac: [u8; 6]) -> Vec<u8> {

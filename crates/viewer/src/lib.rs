@@ -10,34 +10,30 @@
 //! panel thread:    measurements -> picture that is drawn over the video
 //! ```
 
-pub mod assembler;
 mod controls;
 mod error;
-mod link;
 mod meter;
 mod pads;
 mod paint;
 pub mod panel;
 mod render;
-pub mod simulate;
 pub mod stats;
-pub mod sync;
 mod window;
 
 pub use error::{Result, ViewerError};
 pub use pads::NOTE;
-pub use simulate::Simulation;
+pub use stream::Simulation;
 
 use audio::Sound;
 use input::cursor::Cursor;
-use link::Link;
 use media::clock::{self, Ns};
 use media::handoff::Handoff;
 use media::present::PresentMode;
-use media::{EncodedFrame, Gpu, Size};
+use media::{EncodedFrame, FrameTimes, Gpu, Size};
 use net::media::Role;
 use net::{DeviceId, Node, Session, control};
 use panel::Panel;
+use proto::wire::AudioPacket;
 use proto::wire::{Control, CursorShape, CursorState, Start, VideoCodec};
 use stats::{Stats, Summary};
 use std::collections::BTreeMap;
@@ -46,6 +42,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use stream::assembler::Frame;
+use stream::{Link, Sink, link};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc};
 use tokio::time::{interval, sleep, timeout};
@@ -234,6 +232,54 @@ impl Viewer {
     }
 }
 
+impl Sink for Viewer {
+    fn frame(&self, frame: Frame, received: Ns) {
+        let header = frame.header;
+        let size = Size {
+            width: header.width.into(),
+            height: header.height.into(),
+        };
+        *lock(&self.picture) = size;
+        let link = self.link();
+        let local = |host: Ns| link.as_ref().map_or(0, |link| link.local(host));
+        let times = FrameTimes {
+            composed: local(header.composed),
+            captured: local(header.captured),
+            encoded: local(header.encoded),
+            ..Default::default()
+        };
+        let arrived = Arrived {
+            received,
+            frame: EncodedFrame {
+                data: frame.data,
+                keyframe: header.keyframe,
+                size,
+                id: frame.id.into(),
+                times,
+            },
+        };
+        if header.keyframe {
+            self.frames.replace(arrived);
+        } else {
+            self.frames.push(arrived);
+        }
+    }
+
+    fn waiting(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn sound(&self, packet: &AudioPacket) {
+        if let Some(sound) = &self.sound {
+            lock(sound).push(packet);
+        }
+    }
+
+    fn cursor(&self, cursor: CursorState) {
+        self.host_cursor_is(Some(cursor));
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -263,7 +309,7 @@ pub fn run(
         stats: Mutex::new(Stats::new(options.csv.is_some())),
         panel: Arc::default(),
         sound: if options.audio {
-            Some(Mutex::new(Sound::new()?))
+            Some(Mutex::new(audio::sound()?))
         } else {
             None
         },
@@ -478,9 +524,9 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         move || {
             // Without a raised priority it still works.
             let _ = media::process::raise_priority();
-            let result = link.receive(&viewer, receiver, viewer.options.simulation);
+            let result = link.receive(&*viewer, receiver, viewer.options.simulation);
             if let Err(error) = result {
-                viewer.fail(error);
+                viewer.fail(error.into());
             }
         }
     })?;

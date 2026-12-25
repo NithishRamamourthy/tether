@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/proto", "crates/viewer", "tools/bench"]
+members = ["crates/android", "crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/proto", "crates/stream", "crates/viewer", "tools/bench"]
 
 [workspace.package]
 version = "0.1.1"
@@ -17,6 +17,7 @@ media = { path = "crates/media" }
 monitor = { path = "crates/monitor" }
 net = { path = "crates/net" }
 proto = { path = "crates/proto" }
+stream = { path = "crates/stream" }
 viewer = { path = "crates/viewer" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 ring = "0.17"

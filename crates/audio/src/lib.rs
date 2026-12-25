@@ -7,12 +7,16 @@
 
 pub mod capture;
 mod device;
-pub mod jitter;
 pub mod playback;
 mod programs;
-mod sound;
 
-pub use sound::Sound;
+pub use stream::Sample;
+pub use stream::sound::Sound;
 
-/// One moment of stereo sound, left and right.
-pub type Sample = [f32; 2];
+/// The viewer's side, with FFmpeg's decoder.
+pub fn sound() -> media::Result<Sound> {
+    let mut decoder = media::opus::Decoder::new()?;
+    Ok(Sound::new(Box::new(move |packet| {
+        decoder.decode(packet).ok()
+    })))
+}

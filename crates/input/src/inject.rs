@@ -68,6 +68,7 @@ impl Injector {
                 send_mouse(flags, 0, 0, i32::from(delta) as u32);
             }
             InputEvent::ReleaseAll => self.release_all(),
+            InputEvent::Text(c) => send_text(c),
             // See `gamepad`.
             InputEvent::Pad { .. } => {}
         }
@@ -116,6 +117,26 @@ fn send_key(scan: u8, extended: bool, down: bool) {
             },
         },
     });
+}
+
+/// Types a character that may not be on the host's keyboard. No key is held in between.
+fn send_text(c: char) {
+    let mut units = [0; 2];
+    for &unit in c.encode_utf16(&mut units).iter() {
+        for up in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+            send(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE | up,
+                        dwExtraInfo: TAG,
+                        ..Default::default()
+                    },
+                },
+            });
+        }
+    }
 }
 
 fn send_button(button: MouseButton, down: bool) {

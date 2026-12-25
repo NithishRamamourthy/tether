@@ -21,6 +21,7 @@ const PAIRING_LIMIT: Duration = Duration::from_secs(10);
 const MAX_STRANGERS: usize = 16;
 /// The first byte each side sends on a session's control stream.
 const READY: u8 = 1;
+const REFUSED: u8 = 0;
 
 /// Something another device did.
 pub enum Event {
@@ -34,6 +35,8 @@ pub struct Session {
     pub device: Device,
     pub connection: Connection,
     pub control: (SendStream, RecvStream),
+    /// Whether the other side understands typed text, and not only keys.
+    pub text: bool,
 }
 
 #[derive(Clone)]
@@ -104,7 +107,7 @@ impl Node {
         pin: &Pin,
     ) -> Result<Device> {
         let node = &self.0;
-        let connection = node.dial(addresses, tls::PAIRING, expected).await?;
+        let connection = node.dial(addresses, &[tls::PAIRING], expected).await?;
         let joined = pairing::join(&connection, node.id, &node.name, pin, &node.store);
         let result = timeout(PAIRING_LIMIT, joined)
             .await
@@ -118,7 +121,9 @@ impl Node {
     /// Opens a session with a paired device.
     pub async fn connect(&self, addresses: &[SocketAddr], id: DeviceId) -> Result<Session> {
         let device = self.0.store.find(id)?.ok_or(Error::NotPaired)?;
-        let connection = self.0.dial(addresses, tls::SESSION, Some(id)).await?;
+        let protocols = [tls::SESSION, tls::SESSION_WITHOUT_TEXT];
+        let connection = self.0.dial(addresses, &protocols, Some(id)).await?;
+        let text = tls::protocol(&connection).as_deref() == Some(tls::SESSION);
         let greet = async {
             let mut control = connection.open_bi().await?;
             control.0.write_all(&[READY]).await?;
@@ -132,6 +137,7 @@ impl Node {
             device,
             connection,
             control,
+            text,
         })
     }
 
@@ -140,7 +146,7 @@ impl Node {
     pub async fn greet(&self, addresses: &[SocketAddr], id: DeviceId) -> Result<()> {
         let node = &self.0;
         node.store.find(id)?.ok_or(Error::NotPaired)?;
-        let connection = node.dial(addresses, tls::GREETING, Some(id)).await?;
+        let connection = node.dial(addresses, &[tls::GREETING], Some(id)).await?;
         let talk = async {
             let mut stream = connection.open_bi().await?;
             wake::send(&mut stream.0, &wake::own_adapters()).await?;
@@ -151,6 +157,29 @@ impl Node {
             .unwrap_or(Err(Error::Unreachable))?;
         Close::Done.close(&connection);
         node.store.learn(id, theirs, connection.remote_address())
+    }
+
+    /// Asks a paired device that is awake to wake `sleeper`. A sleeping machine hears only its own
+    /// network, so from elsewhere someone there has to call.
+    pub async fn wake_through(
+        &self,
+        addresses: &[SocketAddr],
+        helper: DeviceId,
+        sleeper: DeviceId,
+    ) -> Result<()> {
+        let node = &self.0;
+        node.store.find(helper)?.ok_or(Error::NotPaired)?;
+        let connection = node.dial(addresses, &[tls::WAKING], Some(helper)).await?;
+        let ask = async {
+            let mut stream = connection.open_bi().await?;
+            stream.0.write_all(sleeper.as_bytes()).await?;
+            read_ready(&mut stream.1).await
+        };
+        let result = timeout(HANDSHAKE_LIMIT, ask)
+            .await
+            .unwrap_or(Err(Error::Unreachable));
+        Close::Done.close(&connection);
+        result
     }
 
     /// Closes every connection and waits until the other sides have been told.
@@ -168,10 +197,10 @@ impl Inner {
     async fn dial(
         &self,
         addresses: &[SocketAddr],
-        protocol: &[u8],
+        protocols: &[&[u8]],
         expected: Option<DeviceId>,
     ) -> Result<Connection> {
-        let config = tls::client(&self.identity, protocol, expected)?;
+        let config = tls::client(&self.identity, protocols, expected)?;
         let mut dials = JoinSet::new();
         for &address in addresses {
             // An address that cannot be used at all is the same as one that does not answer.
@@ -197,7 +226,8 @@ impl Inner {
         let connection = timeout(HANDSHAKE_LIMIT, incoming)
             .await
             .map_err(|_| Error::Unreachable)??;
-        match tls::protocol(&connection).as_deref() {
+        let protocol = tls::protocol(&connection);
+        match protocol.as_deref() {
             Some(tls::PAIRING) => {
                 // The other side dials all our addresses and drops the connections it does not
                 // need. Those are no attempts, and must not take the PIN off the screen.
@@ -223,7 +253,7 @@ impl Inner {
                     }
                 }))
             }
-            Some(tls::SESSION) => {
+            Some(tls::SESSION | tls::SESSION_WITHOUT_TEXT) => {
                 // Checked before a single stream is accepted.
                 let Some(device) = self.store.find(tls::peer_id(&connection)?)? else {
                     Close::NotPaired.close(&connection);
@@ -242,6 +272,7 @@ impl Inner {
                     device,
                     connection,
                     control,
+                    text: protocol.as_deref() == Some(tls::SESSION),
                 })))
             }
             Some(tls::GREETING) => {
@@ -261,6 +292,34 @@ impl Inner {
                     Ok(None)
                 };
                 timeout(HANDSHAKE_LIMIT, talk)
+                    .await
+                    .unwrap_or(Err(Error::Unreachable))
+            }
+            Some(tls::WAKING) => {
+                // Checked before a single stream is accepted.
+                if self.store.find(tls::peer_id(&connection)?)?.is_none() {
+                    Close::NotPaired.close(&connection);
+                    return Ok(None);
+                }
+                let help = async {
+                    let mut stream = connection.accept_bi().await?;
+                    let mut id = [0; 32];
+                    stream.1.read_exact(&mut id).await?;
+                    let id = DeviceId::from_bytes(id);
+                    // Only what we are paired with ourselves, and only as that device told us.
+                    let known = self.store.find(id)?.and(self.store.sleeper(id));
+                    let woken = match known {
+                        Some(sleeper) => tokio::task::spawn_blocking(move || sleeper.wake())
+                            .await
+                            .is_ok_and(|result| result.is_ok()),
+                        None => false,
+                    };
+                    let answer = if woken { READY } else { REFUSED };
+                    stream.0.write_all(&[answer]).await?;
+                    connection.closed().await;
+                    Ok(None)
+                };
+                timeout(HANDSHAKE_LIMIT, help)
                     .await
                     .unwrap_or(Err(Error::Unreachable))
             }
@@ -326,7 +385,7 @@ mod tests {
         let addresses = [pc.address().unwrap()];
         let connection = stranger
             .0
-            .dial(&addresses, tls::SESSION, None)
+            .dial(&addresses, &[tls::SESSION], None)
             .await
             .unwrap();
         let mut control = connection.open_bi().await.unwrap();
@@ -334,6 +393,68 @@ mod tests {
         let error = read_ready(&mut control.1).await.unwrap_err();
         assert!(matches!(error, Error::NotPaired), "{error:?}");
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn text_is_allowed_unless_one_side_is_older() {
+        let (pc, mut events) = node("text-pc");
+        let (phone, _events) = node("text-phone");
+        for (a, b) in [(&pc, &phone), (&phone, &pc)] {
+            let device = Device {
+                id: b.id(),
+                name: "other".into(),
+            };
+            a.store().trust(device).unwrap();
+        }
+        let addresses = [pc.address().unwrap()];
+        let session = phone.connect(&addresses, pc.id()).await.unwrap();
+        assert!(session.text);
+        let Some(Event::Connected(same)) = events.recv().await else {
+            panic!("no session");
+        };
+        assert!(same.text);
+        let old = phone
+            .0
+            .dial(&addresses, &[tls::SESSION_WITHOUT_TEXT], None)
+            .await
+            .unwrap();
+        let mut control = old.open_bi().await.unwrap();
+        control.0.write_all(&[READY]).await.unwrap();
+        let Some(Event::Connected(session)) = events.recv().await else {
+            panic!("no session");
+        };
+        assert!(!session.text);
+    }
+
+    fn trust(who: &Node, whom: &Node) {
+        let device = Device {
+            id: whom.id(),
+            name: "other".into(),
+        };
+        who.store().trust(device).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_helper_wakes_only_its_own_devices_and_only_for_its_own_devices() {
+        let (helper, _events) = node("help-laptop");
+        let (phone, _events) = node("help-phone");
+        let (pc, _events) = node("help-pc");
+        let at = [helper.address().unwrap()];
+        trust(&phone, &helper);
+        let ask = || phone.wake_through(&at, helper.id(), pc.id());
+        let result = ask().await;
+        assert!(matches!(result, Err(Error::NotPaired)), "{result:?}");
+        trust(&helper, &phone);
+        assert!(ask().await.is_err(), "the helper does not know the PC");
+        trust(&helper, &pc);
+        assert!(ask().await.is_err(), "the PC never told how to wake it");
+        helper
+            .store()
+            .learn(pc.id(), wake::example(), at[0])
+            .unwrap();
+        ask().await.unwrap();
+        helper.store().remove(pc.id()).unwrap();
+        assert!(ask().await.is_err());
     }
 
     /// The attacker accepts the victim's connection, opens its own to the PC, and passes every
@@ -356,7 +477,7 @@ mod tests {
                 let victim = trap.accept().await.unwrap().await.unwrap();
                 let target = attacker
                     .0
-                    .dial(&pc_address, tls::PAIRING, None)
+                    .dial(&pc_address, &[tls::PAIRING], None)
                     .await
                     .unwrap();
                 let (mut to_victim, mut from_victim) = victim.accept_bi().await.unwrap();

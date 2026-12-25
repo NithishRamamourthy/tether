@@ -1,0 +1,334 @@
+package app.tether
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.media.MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency
+import android.media.MediaCodecList
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Choreographer
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.widget.FrameLayout
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** Where the picture and the controls are. */
+data class Arrangement(
+    val pad: Boolean,
+    val over: Boolean,
+    /** Pixels that the keyboard and the row of keys above it cover. */
+    val covered: Int,
+    val cutLeft: Int,
+    val cutTop: Int,
+    val cutRight: Int,
+)
+
+/** The PC's screen, its mouse pointer, and everything that is touched while playing. */
+@SuppressLint("ViewConstructor")
+class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
+    FrameLayout(context), SurfaceHolder.Callback, Choreographer.FrameCallback {
+    private val density = resources.displayMetrics.density
+    private val surface = SurfaceView(context)
+    private val pointer = PointerView(context)
+    val pad = PadView(context, ::elsewhere)
+    val typing = TypingView(context)
+    private val picture = RectF()
+    private val frame = Path()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var running = false
+
+    private val out = object : Direct.Out {
+        override fun move(dx: Int, dy: Int) = Core.moveBy(dx, dy)
+
+        override fun button(button: Int, down: Boolean) {
+            Core.button(button, down)
+            // A click puts the PC's text cursor somewhere else.
+            if (down) typing.startAnew()
+        }
+
+        override fun wheel(horizontal: Boolean, delta: Int) = Core.wheel(horizontal, delta)
+
+        override fun point(x: Float, y: Float) = Core.moveTo(
+            ((x - picture.left) / picture.width() * 65535).toInt().coerceIn(0, 65535),
+            ((y - picture.top) / picture.height() * 65535).toInt().coerceIn(0, 65535),
+        )
+    }
+    private val trackpad = Trackpad(out, density)
+    private val direct = Direct(out, density)
+
+    var arrangement = Arrangement(false, false, 0, 0, 0, 0)
+        set(value) {
+            if (field != value) {
+                field = value
+                requestLayout()
+                invalidate()
+            }
+        }
+
+    /** The width and height of the PC's screen. */
+    var shape = 1920 to 1080
+        set(value) {
+            if (field != value) {
+                field = value
+                requestLayout()
+                invalidate()
+            }
+        }
+
+    init {
+        setWillNotDraw(false)
+        surface.holder.addCallback(this)
+        addView(surface)
+        addView(typing, LayoutParams(1, 1))
+        addView(pointer)
+        addView(pad)
+        isFocusable = true
+        setOnCapturedPointerListener { _, event -> mouse(event) }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val now = arrangement
+        val (w, h) = (right - left).toFloat() to (bottom - top).toFloat()
+        val inset = maxOf(now.cutLeft, now.cutRight).toFloat()
+        val unit = PadView.unit(w - 2 * inset, h)
+        val area = RectF(0f, 0f, w, h - now.covered)
+        val framed = now.pad && !now.over && now.covered == 0
+        when {
+            framed -> area.set(
+                inset + PadView.SIDE * unit + unit,
+                2.4f * unit,
+                w - inset - PadView.SIDE * unit - unit,
+                h - (PadView.ROW + 2.2f) * unit,
+            )
+            // Upright, the picture is at the top and the rest is the trackpad.
+            h > w -> {
+                area.top = now.cutTop.toFloat()
+                area.bottom = min(area.bottom, area.top + w * shape.second / shape.first)
+            }
+        }
+        val scale = min(area.width() / shape.first, area.height() / shape.second)
+        val (halfWidth, halfHeight) = shape.first * scale / 2 to shape.second * scale / 2
+        picture.set(
+            area.centerX() - halfWidth,
+            area.centerY() - halfHeight,
+            area.centerX() + halfWidth,
+            area.centerY() + halfHeight,
+        )
+        if (now.covered > 0 && w > h) {
+            // Beside the keyboard is no room for all of it, so show the part around the pointer.
+            val by = min(w / shape.first, h / shape.second)
+            val (wide, high) = shape.first * by to shape.second * by
+            val visible = h - now.covered
+            val y = (visible / 2 - pointer.height() * high).coerceIn(visible - high, 0f)
+            picture.set((w - wide) / 2, y, (w + wide) / 2, y + high)
+        }
+        val at = android.graphics.Rect().also(picture::round)
+        for (child in listOf(surface, pointer)) {
+            child.measure(exactly(at.width()), exactly(at.height()))
+            child.layout(at.left, at.top, at.right, at.bottom)
+        }
+        pad.measure(exactly(w.toInt()), exactly(h.toInt()))
+        pad.layout(0, 0, w.toInt(), h.toInt())
+        typing.layout(0, 0, 1, 1)
+        frame.reset()
+        if (framed) {
+            val edge = 0.9f * unit
+            val outer = RectF(at).apply { inset(-edge, -edge) }
+            frame.addRoundRect(outer, 2f * unit, 2f * unit, Path.Direction.CW)
+            frame.addRoundRect(RectF(at), 1.2f * unit, 1.2f * unit, Path.Direction.CCW)
+        }
+    }
+
+    private fun exactly(size: Int) = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY)
+
+    override fun onDraw(canvas: Canvas) {
+        // Everything beside a picture without a frame is dark, so that nothing distracts.
+        if (frame.isEmpty) canvas.drawColor(if (height > width) 0xff2a1c2b.toInt() else 0xff0b060c.toInt())
+    }
+
+    override fun drawChild(canvas: Canvas, child: View, time: Long): Boolean {
+        if (child === pointer && !frame.isEmpty) {
+            paint.style = Paint.Style.FILL
+            paint.color = 0xff160b18.toInt()
+            canvas.drawPath(frame, paint)
+        }
+        return super.drawChild(canvas, child, time)
+    }
+
+    // The picture.
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        val choices = Model.choices
+        val wanted = if (choices.fps == 0) fps else min(choices.fps, fps)
+        val (av1, decoder) = decoder() ?: run {
+            Model.problem = "This device cannot decode the PC's video."
+            Model.screen = Screen.Home
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            holder.surface.setFrameRate(wanted.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
+        }
+        running = Core.play(
+            pc.id, holder.surface, av1, decoder, wanted, choices.mbps, choices.sound, 0, 0,
+        )
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        running = false
+        Core.stop()
+        Model.status = "Connecting"
+    }
+
+    override fun doFrame(time: Long) {
+        if (!running) return
+        pointer.look(picture.width() / shape.first)
+        Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    /** Keeps what is on the screen, and then goes on with [then]. */
+    fun leave(then: () -> Unit) {
+        val wanted = Model.choices.keepPicture && Model.status == null
+        if (!wanted || !surface.holder.surface.isValid) return then()
+        val height = 960 * shape.second / shape.first
+        val copy = Bitmap.createBitmap(960, height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(surface, copy, { result ->
+            if (result == PixelCopy.SUCCESS) Model.savePicture(pc.id, copy)
+            then()
+        }, Handler(Looper.getMainLooper()))
+    }
+
+    /** Whether it is AV1, and the name of the best decoder. Both kinds of PC can send HEVC. */
+    private fun decoder(): Pair<Boolean, String>? {
+        val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
+        for ((av1, type) in listOf(false to "video/hevc", true to "video/av01")) {
+            val best = all
+                .filter { codec -> codec.supportedTypes.any { it.equals(type, true) } }
+                .maxByOrNull {
+                    val quick = Build.VERSION.SDK_INT >= 30 &&
+                        it.getCapabilitiesForType(type).isFeatureSupported(FEATURE_LowLatency)
+                    (if (it.isHardwareAccelerated) 2 else 0) + (if (quick) 1 else 0)
+                }
+            if (best != null) return av1 to best.name
+        }
+        return null
+    }
+
+    // Touch and mouse.
+
+    private fun elsewhere(event: MotionEvent, index: Int) {
+        val id = event.getPointerId(index)
+        val (x, y) = event.getX(index) to event.getY(index)
+        trackpad.speed = Model.choices.speed
+        val direct = Model.choices.direct
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
+                if (direct) this.direct.down(id, x, y, event.eventTime) else trackpad.down(id, x, y, event.eventTime)
+            MotionEvent.ACTION_MOVE -> if (direct) this.direct.move(id, x, y) else trackpad.move(id, x, y)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
+                if (direct) this.direct.up(id, event.eventTime) else trackpad.up(id, event.eventTime)
+            MotionEvent.ACTION_CANCEL -> letGo()
+        }
+    }
+
+    fun letGo() {
+        trackpad.cancel()
+        direct.cancel()
+    }
+
+    /** A mouse that is connected to this device. */
+    private fun mouse(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                var (dx, dy) = event.x to event.y
+                for (i in 0 until event.historySize) {
+                    dx += event.getHistoricalX(i)
+                    dy += event.getHistoricalY(i)
+                }
+                Core.moveBy(dx.roundToInt(), dy.roundToInt())
+            }
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                val button = when (event.actionButton) {
+                    MotionEvent.BUTTON_PRIMARY -> Trackpad.LEFT
+                    MotionEvent.BUTTON_SECONDARY -> Trackpad.RIGHT
+                    MotionEvent.BUTTON_TERTIARY -> Trackpad.MIDDLE
+                    else -> return true
+                }
+                out.button(button, event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS)
+            }
+            MotionEvent.ACTION_SCROLL -> {
+                val (x, y) = event.getAxisValue(MotionEvent.AXIS_HSCROLL) to event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                if (y != 0f) Core.wheel(false, (y * 120).toInt())
+                if (x != 0f) Core.wheel(true, (x * 120).toInt())
+            }
+        }
+        return true
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE) && !hasPointerCapture()
+        if (mouse && event.actionMasked == MotionEvent.ACTION_DOWN) {
+            requestFocus()
+            requestPointerCapture()
+        }
+        return mouse
+    }
+}
+
+/** The PC's mouse pointer. It travels apart from the picture, so that it is quicker. */
+private class PointerView(context: Context) : View(context) {
+    private class Shape(val picture: Bitmap, val hotX: Int, val hotY: Int)
+
+    private val shapes = HashMap<Int, Shape>()
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var cursor = 0L
+    private var scale = 1f
+    private val place = RectF()
+
+    fun look(scale: Float) {
+        val now = Core.cursor()
+        val id = (now ushr 32).toInt()
+        if (now != 0L && id !in shapes) {
+            Core.shape(id)?.let {
+                // Shapes from an earlier session go, before they add up.
+                if (shapes.size > 200) shapes.clear()
+                val picture = Bitmap.createBitmap(it, 4, it[0], it[0], it[1], Bitmap.Config.ARGB_8888)
+                shapes[id] = Shape(picture, it[2], it[3])
+                cursor = 0
+            }
+        }
+        if (now == cursor && scale == this.scale) return
+        cursor = now
+        this.scale = scale
+        invalidate()
+    }
+
+    /** How far down the pointer is, from 0 to 1. */
+    fun height() = (cursor and 0xffff) / 65535f
+
+    override fun onDraw(canvas: Canvas) {
+        if (cursor == 0L) return
+        val shape = shapes[(cursor ushr 32).toInt()] ?: return
+        // Small screens still need a pointer that one can see.
+        val by = maxOf(scale, resources.displayMetrics.density * 0.45f)
+        val x = (cursor ushr 16 and 0xffff) / 65535f * width - shape.hotX * by
+        val y = (cursor and 0xffff) / 65535f * height - shape.hotY * by
+        place.set(x, y, x + shape.picture.width * by, y + shape.picture.height * by)
+        canvas.drawBitmap(shape.picture, null, place, paint)
+    }
+}

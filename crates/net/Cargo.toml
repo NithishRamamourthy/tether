@@ -15,7 +15,13 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 spake2 = "0.4"
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
 windows.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+if-addrs = "0.15"
+socket2 = "0.6"
 
 [dev-dependencies]
 proptest = "1"

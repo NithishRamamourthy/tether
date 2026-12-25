@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tether Android directions</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,500&family=Figtree:wght@400;500;600;700&family=Lexend:wght@400;500;600;700&family=Outfit:wght@300;400;500;600&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#d9d7da;color:#1d1a1f;font:16px/1.5 Figtree,'Segoe UI',sans-serif;padding:0 max(16px,3vw) 70px}
+header{position:sticky;top:0;z-index:9;background:#d9d7da;padding:12px 0;display:flex;justify-content:center}
+.seg{display:flex;gap:4px;background:#c8c5ca;border-radius:26px;padding:4px}
+.seg button{font:600 15px Figtree,sans-serif;min-height:44px;padding:0 20px;border:0;border-radius:22px;background:none;color:#1d1a1f;cursor:pointer}
+.seg button[aria-pressed=true]{background:#1d1a1f;color:#fff}
+button:focus-visible{outline:3px solid #1d1a1f;outline-offset:2px}
+main{max-width:1200px;margin:auto}
+article[hidden]{display:none}
+.say{max-width:64ch;margin:22px 0 22px}.say h2{font-size:32px;line-height:1.08;margin:0 0 6px;font-weight:700}.say p{margin:0}
+h3{font-size:16px;font-weight:600;margin:34px 0 10px}
+.phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,320px));gap:34px;justify-content:space-between}
+.phones h3{margin-top:0}
+/* devices: 1em is a hundredth of a wide screen, or a fortieth of an upright phone */
+.dev{container-type:inline-size;background:#0c0a0d;box-shadow:0 0 0 1px #4b4650,0 30px 50px -24px #0009}
+.wide{border-radius:clamp(18px,4.2vw,52px);padding:clamp(5px,.9vw,11px)}
+.wide .scr{font-size:1cqw;height:45em;border-radius:clamp(13px,3.4vw,42px)}
+.tv{border-radius:8px;padding:clamp(4px,.7vw,8px)}.tv .scr{font-size:1cqw;height:56.25em;border-radius:2px}
+.leg{width:30%;height:16px;margin:auto;background:linear-gradient(#0c0a0d,#3a363d);clip-path:polygon(12% 0,88% 0,100% 100%,0 100%)}
+.up{border-radius:44px;padding:8px}.up .scr{font-size:2.5cqw;height:86em;border-radius:36px}
+.scr{position:relative;overflow:hidden;user-select:none;font-family:var(--f);color:var(--t);background:var(--g);line-height:1.3}
+svg.bg,.fill{position:absolute;inset:0;width:100%;height:100%;display:block}
+.a{position:absolute}
+.scr button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+/* gamepad */
+.k{position:absolute;display:grid;place-items:center;touch-action:none;transition:transform .08s,filter .08s}
+.k.on{transform:scale(.93);filter:brightness(1.35)}
+.st{position:absolute;border-radius:50%;touch-action:none}.cap{position:absolute;border-radius:50%;inset:23%;transition:transform .12s}
+.st.on .cap{transition:none}
+.row{display:flex;align-items:center}
+.sw{width:4.6em;height:2.7em;border-radius:2em;background:var(--ac);position:relative;margin-left:auto;flex:none}
+.sw::after{content:'';position:absolute;width:2.1em;height:2.1em;border-radius:50%;background:var(--on);right:.3em;top:.3em}
+.sl{height:.5em;border-radius:1em;background:linear-gradient(90deg,var(--ac) var(--v),var(--s) var(--v));position:relative;margin:1.5em 0 2.2em}
+.sl::after{content:'';position:absolute;left:var(--v);top:50%;width:2em;height:2em;margin:-1em;border-radius:50%;background:var(--ac);box-shadow:0 .2em .5em #0005}
+.cta{background:var(--ac)!important;color:var(--on)!important;font-weight:600!important}
+.sf{background:var(--s)!important}
+.kb{position:absolute;left:0;right:0;bottom:0;padding:.9em .6em 2.6em;display:grid;gap:.75em;background:var(--kb);color:var(--kt)}
+.kb div{display:flex;gap:.5em}.kb i{font-style:normal;flex:1;text-align:center;font-size:1.75em;padding:.55em 0;border-radius:.35em;background:var(--kk)}
+.pc{position:absolute;overflow:hidden}
+/* chosen: dusk and handheld together */
+.d0{--f:Figtree,'Segoe UI',sans-serif;--g:#2a1c2b;--t:#fff4ee;--q:#dcc3cf;--s:#4b3449;--ac:#ffb199;--on:#3a1420;--kb:#1e131f;--kk:#4b3449;--kt:#fff4ee}
+.d0 .big{font-family:Literata,Georgia,serif;font-weight:400;line-height:1.02;letter-spacing:-.01em}
+.d0 .bt{background:linear-gradient(#6a4a66,#503650);color:#fff4ee;box-shadow:0 .4em 0 #1c0f1e,0 .9em 1.3em #12081488,inset 0 .13em 0 #a07c98}
+.d0 .bt.on{transform:translateY(.3em);box-shadow:0 .1em 0 #1c0f1e,inset 0 .13em 0 #a07c98}
+.d0 .go{background:linear-gradient(#ffc4b0,#ff9f86);color:#3a1420;box-shadow:0 .28em 0 #a8485c,0 .9em 1.4em #12081488,inset 0 .1em 0 #ffe6da}
+.d0 .st{background:radial-gradient(circle,#160b18 45%,#2b1a2d 72%);box-shadow:inset 0 .5em 1em #0009,0 .12em 0 #8d5f7c}
+.d0 .cap{inset:18%;background:radial-gradient(circle at 50% 40%,#f79c86 0 44%,#ffc0ab 47% 61%,#e98474 66%);box-shadow:0 .8em 1.1em #0a040bb0,inset 0 .15em .1em #fff8}
+.d0 .bez{box-shadow:0 0 0 .8em #160b18,0 0 0 .95em #8d5f7c80,0 1.2em 2em #0a040b99}
+.d0 .gl{background:linear-gradient(150deg,#6d4d6a99,#2a1c2b8c 60%,#2a1c2ba6);box-shadow:inset 0 .12em .1em #fff9,inset 0 0 0 .1em #ffffff2e,0 .5em 1.4em #1a0d1c55;backdrop-filter:blur(7px)}
+.d0 .ov .st{background:radial-gradient(circle at 50% 55%,#2a1c2b88 30%,#2a1c2b44 70%);box-shadow:inset 0 0 0 .14em #ffffff59;backdrop-filter:blur(5px)}
+/* 1 dusk glass */
+.d1{--f:Figtree,'Segoe UI',sans-serif;--g:#2a1c2b;--t:#fff4ee;--q:#dcc3cf;--s:#4b3449;--ac:#ffb199;--on:#3a1420;--kb:#1e131f;--kk:#4b3449;--kt:#fff4ee}
+.d1 .big{font-family:Literata,Georgia,serif;font-weight:400;line-height:1.02;letter-spacing:-.01em}
+.d1 .gl{background:linear-gradient(150deg,#6d4d6a99,#2a1c2b8c 60%,#2a1c2ba6);box-shadow:inset 0 .12em .1em #fff9,inset 0 0 0 .1em #ffffff2e,inset 0 -.1em .2em #0002,0 .5em 1.4em #1a0d1c55;backdrop-filter:blur(7px) saturate(1.3);-webkit-backdrop-filter:blur(7px)}
+.d1 .st{background:radial-gradient(circle at 50% 55%,#2a1c2b88 30%,#2a1c2b33 70%);box-shadow:inset 0 0 0 .14em #ffffff59,inset 0 .5em 1.4em #1a0d1c66;backdrop-filter:blur(5px)}
+.d1 .cap{background:radial-gradient(circle at 36% 26%,#ffe0d2,#ffb199 42%,#d97a6c);box-shadow:0 .7em 1.3em #1a0d1c88,inset 0 -.25em .5em #a8485855}
+/* 2 handheld */
+.d2{--f:Lexend,'Segoe UI',sans-serif;--g:#d8475f;--t:#fff;--q:#ffe3dc;--s:#f4c9bd;--ac:#2c1530;--on:#fff;--kb:#f7e6dc;--kk:#fff;--kt:#2c1530}
+.d2 .big{font-weight:700;line-height:.98;letter-spacing:-.035em}
+.d2 .body{background:linear-gradient(175deg,#e9596c,#d23f59 45%,#b92f4d)}
+.d2 .bt{background:linear-gradient(#fffaf4,#f3ddd0);color:#2c1530;box-shadow:0 .45em 0 #8f2140,0 .9em 1.2em #6b143055,inset 0 .15em 0 #fff}
+.d2 .bt.on{transform:translateY(.35em);box-shadow:0 .1em 0 #8f2140}
+.d2 .st{background:radial-gradient(circle,#7d1b3a 40%,#9d2744 72%);box-shadow:inset 0 .5em 1em #4d0c25aa,0 .12em 0 #f08a90}
+.d2 .cap{inset:17%;background:radial-gradient(circle at 50% 40%,#3b1f40 0 46%,#4f2d54 48% 62%,#2c1530 66%);box-shadow:0 .8em 1em #4d0c2599,inset 0 .15em .1em #ffffff38}
+/* 3 quiet */
+.d3{--f:Outfit,'Segoe UI',sans-serif;--g:#0e3138;--t:#f1f8f4;--q:#a9c6c4;--s:#23505a;--ac:#ffe08a;--on:#2b2300;--kb:#0a252b;--kk:#1d4650;--kt:#f1f8f4}
+.d3 .big{font-weight:500;line-height:.95;letter-spacing:-.03em}
+.d3 .gh{color:#fff;text-shadow:0 0 .3em #0009}
+.d3 .st::before{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(from -50deg,#fff 0 28%,#ffffff5c 30% 98%,#fff);-webkit-mask:radial-gradient(circle,#0000 67%,#000 68.5%);mask:radial-gradient(circle,#0000 67%,#000 68.5%)}
+.d3 .cap{background:#ffffffe0;inset:31%;box-shadow:0 .3em .9em #0004}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<header><div class="seg" id="seg"></div></header><main id="m"></main>
+<script>{
+let n=0;
+// Tether's own wallpaper, as in the desktop app
+const wall=(x=0)=>{const i='w'+n++;return `<svg class="bg" viewBox="${x} 0 1600 900" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${i}" x2="0" y2="1"><stop stop-color="#4b2a55"/><stop offset=".45" stop-color="#9a4767"/><stop offset=".75" stop-color="#e58a78"/></linearGradient><linearGradient id="${i}b" x2="0" y2="1"><stop stop-color="#a4456f"/><stop offset="1" stop-color="#7a3263"/></linearGradient></defs>
+<rect width="1600" height="900" fill="url(#${i})"/><circle cx="1130" cy="330" r="190" fill="#ffd9a0" opacity=".16"/><circle cx="1130" cy="330" r="112" fill="#ffd9a0"/>
+<path d="M0 420C160 330 300 360 460 440S700 590 860 520 1120 330 1330 330 1520 380 1600 420V900H0Z" fill="url(#${i}b)"/>
+<path d="M0 600C200 540 420 600 640 570S1000 480 1200 510 1460 580 1600 560V900H0Z" fill="#5d2859"/><path d="M0 700C260 640 520 730 800 700S1300 610 1600 680V900H0Z" fill="#3d1a43"/><path d="M0 800C240 730 560 810 860 800S1380 790 1600 750V900H0Z" fill="#23102a"/></svg>`};
+// a game: evening ride along a lake
+const pine=(x,y,s,c)=>`<path transform="translate(${x} ${y}) scale(${s})" d="M0-120L26-66H14L40-24H22L50 22H8V44H-8V22H-50L-22-24H-40L-14-66H-26Z" fill="${c}"/>`;
+const game=()=>{const i='g'+n++;return `<svg class="bg" viewBox="0 0 2000 1000" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="${i}" x2="0" y2="1"><stop stop-color="#2f6f93"/><stop offset=".6" stop-color="#8cc0bd"/><stop offset="1" stop-color="#f8dda6"/></linearGradient><linearGradient id="${i}l" x2="0" y2="1"><stop stop-color="#f3d7a2"/><stop offset=".35" stop-color="#7fb4b4"/><stop offset="1" stop-color="#2e6a80"/></linearGradient><linearGradient id="${i}h" x2="1" y2="1"><stop stop-color="#7fa45a"/><stop offset="1" stop-color="#3f6c45"/></linearGradient></defs>
+<rect width="2000" height="620" fill="url(#${i})"/><circle cx="1310" cy="392" r="66" fill="#fff3cf"/><circle cx="1310" cy="392" r="150" fill="#fff3cf" opacity=".22"/>
+<path d="M180 210q60-50 130-14 60-44 120 8 70-6 84 34H120q0-34 60-28ZM1490 150q50-40 110-12 54-32 104 10 56 0 66 30h-330q4-30 50-28Z" fill="#fff" opacity=".6"/>
+<path d="M0 520L210 330 330 420 520 220 690 430 800 370 1000 530 1180 440 1420 540 1640 340 1800 450 2000 380V640H0Z" fill="#7ba4ac"/><path d="M520 220L610 332 556 318 520 356 482 312 440 306ZM1640 340L1706 392 1650 388 1600 410 1590 392Z" fill="#f6f3e6"/>
+<path d="M0 560L300 450 560 560 900 520 1200 580 1560 500 2000 570V650H0Z" fill="#4d8286"/>
+<rect y="600" width="2000" height="400" fill="url(#${i}l)"/><path d="M1190 640h240l-40 14h-160ZM1220 690h190l-40 12h-110ZM1250 750h120l-30 10h-60Z" fill="#fff3cf" opacity=".75"/>
+<path d="M0 640C260 590 520 640 700 720S1000 900 1160 1000H0Z" fill="url(#${i}h)"/><path d="M430 1000C520 880 640 800 560 742S330 690 210 668L250 660C420 670 690 694 720 760S650 900 640 1000Z" fill="#dcbf8a"/>
+<path d="M2000 610C1830 620 1700 700 1640 800S1540 960 1520 1000H2000Z" fill="#345d42"/>
+${pine(90,640,1.5,'#2c5640')}${pine(230,610,1.1,'#3a6a4a')}${pine(1900,640,2.1,'#234a38')}${pine(1760,700,1.5,'#2c5640')}${pine(1980,760,2.4,'#1b3b2e')}${pine(20,800,2.2,'#20442f')}
+<ellipse cx="820" cy="872" rx="130" ry="18" fill="#23482f" opacity=".5"/>
+<g transform="translate(820 742) scale(1.12)"><path d="M-92 6C-120 20-124 60-108 88L-98 86C-104 60-100 40-84 28ZM-80 0C-60-22 40-24 66-6L100-66C104-86 128-92 140-80L168-54C172-46 160-38 150-42L132-44 108 20C100 40 84 44 78 46L88 112H74L56 52C20 60-30 58-48 50L-58 114H-72L-70 40C-88 30-92 14-80 0Z" fill="#4a2b24"/><path d="M106-74l-8-16 16 8Z" fill="#4a2b24"/><path d="M100-66C84-70 78-40 62-10L74-6Z" fill="#2c1815"/><path d="M-10-20C-14-60-6-92 16-96S46-70 44-22Z" fill="#c4453c"/><path d="M-10-20C-40-30-74-40-96-20-70-60-30-92 10-92Z" fill="#9d2f33"/><circle cx="24" cy="-112" r="18" fill="#e7b48c"/><path d="M0-114C-2-142 46-146 50-116L62-112H2Z" fill="#33221f"/><path d="M30-66L78-46 74-38 28-48Z" fill="#c4453c"/><path d="M8-24L26 34 16 40-8-18Z" fill="#3a2f45"/></g>
+<path d="M1160 1000C1120 940 1060 900 1000 880 1080 940 1080 980 1090 1000ZM380 1000c-10-40-40-66-80-80 40 30 44 60 46 80Z" fill="#a8c46a"/></svg>`};
+const hud=(l,t)=>`<div class="a" style="left:${l};top:${t};color:#fff;font-size:1.15em;text-shadow:0 .1em .3em #0008"><div style="width:13em;height:.65em;border-radius:1em;background:#0005"><div style="width:72%;height:100%;border-radius:1em;background:#f4f0df"></div></div><div style="margin-top:.4em;font-weight:500">Ride to the north shore</div></div>`;
+// line icons
+const P={pad:'M7 8h10a4 4 0 0 1 4 4l.6 4a2.2 2.2 0 0 1-4 1.4L15.5 15h-7l-2.1 2.4a2.2 2.2 0 0 1-4-1.4L3 12a4 4 0 0 1 4-4ZM8 10.5v3M6.500 12h3M15.500 11h.01M17.500 13h.01',key:'M3 7h18v10H3ZM6.500 10h.01M10 10h.01M13.500 10h.01M17 10h.01M8 14h8',menu:'M5 8h14M5 12h14M5 16h14',view:'M4 7h10v8H4ZM10 15v3h10v-8h-6',mouse:'M12 3a5 5 0 0 1 5 5v8a5 5 0 0 1-10 0V8a5 5 0 0 1 5-5ZM12 7v3',back:'M14 6l-6 6 6 6',gear:'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100'};
+const ic=(k,s=2.4,w=1.7)=>`<svg viewBox="0 0 24 24" style="width:${s}em;height:${s}em;display:block" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"><path d="${P[k]}"/></svg>`;
+const stick=(p,s)=>`<div class="st" style="${p};width:${s}em;height:${s}em"><div class="cap"></div></div>`;
+const key=(c,p,t)=>`<button class="k ${c}" style="${p}">${t}</button>`;
+const four=(c,x,y,g,s,cols,fs=1.9)=>['Y','B','A','X'].map((l,i)=>key(c,`left:${x+[0,g,0,-g][i]-s/2}em;top:${y+[-g,0,g,0][i]-s/2}em;width:${s}em;height:${s}em;border-radius:50%`,`<span style="font-size:${fs}em;font-weight:600;color:${cols[i]}">${l}</span>`)).join('');
+const cross=(p,s,f,extra,ar)=>`<svg class="k" viewBox="0 0 100 100" style="${p};width:${s}em;height:${s}em;overflow:visible;${extra}">${f}<g fill="${ar}"><path d="M50 12l8 11H42ZM50 88l8-11H42ZM12 50l11-8v16ZM88 50l-11-8v16Z"/></g></svg>`;
+const CR='M41 4h18a7 7 0 0 1 7 7v16a7 7 0 0 0 7 7h16a7 7 0 0 1 7 7v18a7 7 0 0 1-7 7H73a7 7 0 0 0-7 7v16a7 7 0 0 1-7 7H41a7 7 0 0 1-7-7V73a7 7 0 0 0-7-7H11a7 7 0 0 1-7-7V41a7 7 0 0 1 7-7h16a7 7 0 0 0 7-7V11a7 7 0 0 1 7-7Z';
+const PC='Desk PC';
+const bar=(c,p,s=4.6)=>`<div class="a row ${c}" style="${p};border-radius:3em;padding:.3em">${['pad','key','mouse'].map((k,i)=>`<button aria-label="${['Gamepad','Keyboard','Mouse'][i]}" style="width:${s}em;height:${s*.82}em;display:grid;place-items:center;border-radius:3em;${i?'':'background:var(--ac);color:var(--on)'}">${ic(k,2.3)}</button>`).join('')}</div>`;
+const kbd=()=>`<div class="kb">${['qwertyuiop','asdfghjkl','zxcvbnm'].map((r,i)=>`<div style="padding:0 ${[0,1.8,5.6][i]}em">${[...r].map(c=>`<i>${c}</i>`).join('')}</div>`).join('')}<div><i style="flex:1.5">123</i><i>,</i><i style="flex:5">space</i><i>.</i><i class="cta" style="flex:1.6">Enter</i></div></div>`;
+const strip=(st)=>['Esc','Tab','Ctrl','Alt','Win','F1','F2'].map((k,i)=>`<button style="font-size:1.4em;flex:none;padding:.5em .85em;border-radius:2em;${i==2?'background:var(--ac);color:var(--on);font-weight:600':st}">${k}</button>`).join('');
+const note=()=>`<div class="fill" style="background:#fffdf9;color:#2a2230;padding:1.7em 2em;font:1.45em/1.5 Figtree,sans-serif"><div style="color:#8a7f8d;font-size:.86em">To: Sam</div><div style="font-weight:600;margin:.2em 0 .5em">Saturday</div>See you at eight! I’ll bring the photos from the lake 🚣 and the good coffee<span style="border-left:.12em solid #b0375a;margin-left:.1em"></span></div>`;
+const sheet=(rows)=>rows.map(([a,b,v])=>v?`<div style="font-size:1.55em"><div class="row"><span>${a}</span><span style="margin-left:auto;opacity:.75">${b}</span></div></div><div class="sl" style="--v:${v}"></div>`:`<div class="row" style="font-size:1.55em;min-height:3.6em"><div>${a}<div style="font-size:.84em;opacity:.75">${b}</div></div></div>`).join('');
+const sw=(a,b)=>`<div class="row" style="min-height:6em"><div style="font-size:1.6em"><div style="font-weight:600">${a}</div><div style="font-size:.86em;opacity:.78">${b}</div></div><div class="sw"></div></div>`;
+const hint=(c)=>`<div class="a row" style="left:4em;bottom:2.5em;gap:2.6em;font-size:1.5em;color:${c}">${[['A','Choose'],['B','Back'],['☰','Hold for menu, mouse and keyboard']].map(([k,t])=>`<span class="row" style="gap:.6em"><b style="display:grid;place-items:center;width:1.7em;height:1.7em;border-radius:50%;background:currentColor"><span style="color:var(--g);font-size:.85em">${k}</span></b>${t}</span>`).join('')}</div>`;
+
+const C=['#ffe08f','#ffb3ad','#bff0c0','#b9dcff'],shade='<div class="fill" style="background:linear-gradient(0deg,#1e0e22 4%,#1e0e2299 40%,#1e0e2233)"></div>',lab=t=>`<span style="font-size:1.5em;font-weight:600">${t}</span>`;
+const D=[{name:'Your mix',c:'d0',say:'Tether’s sunset becomes the body of the console. The game sits uncovered in the middle, with solid buttons to press and warm peach joysticks. One tap switches to the large picture, where the same controls turn to glass.',
+extra:['Playing with the large picture',()=>'<div class="ov fill">'+D[1].play()+'</div>'],
+play:()=>wall()+'<div class="fill" style="background:linear-gradient(0deg,#1e0e22b3,#1e0e2226 60%)"></div>'+`<div class="a bez" style="left:19em;right:19em;top:4.400em;height:34.875em;border-radius:1.4em;overflow:hidden">${game()+hud('3em','2.4em')}</div>
+ ${key('bt','left:1.6em;top:1.5em;width:7.6em;height:4.300em;border-radius:3em .9em .9em .9em',lab('LT'))}${key('bt','left:9.8em;top:1.5em;width:6.8em;height:4.300em;border-radius:.9em',lab('LB'))}
+ ${key('bt','right:1.6em;top:1.5em;width:7.6em;height:4.300em;border-radius:.9em 3em .9em .9em',lab('RT'))}${key('bt','right:9.8em;top:1.5em;width:6.8em;height:4.300em;border-radius:.9em',lab('RB'))}
+ ${stick('left:2.6em;top:9em',13.4)}${cross('left:3.200em;top:27em',12.4,`<path d="${CR}" fill="#1c0f1e" transform="translate(0 4)"/><path d="${CR}" fill="#5d405b" stroke="#a07c98" stroke-width="1"/>`,'','#fff4ee')}
+ ${four('bt',90.6,15.800,4.900,5.300,C,1.8)}${stick('right:3.200em;top:27em',12.4)}
+ <div class="a row" style="left:50%;transform:translateX(-50%);bottom:.45em;gap:1.2em">${['view','pad','key','mouse','menu'].map((k,i)=>`<button class="k" style="position:static;width:5em;height:3em;border-radius:2em;${i==1?'background:var(--ac);color:var(--on)':'background:#1c0f1ecc'}">${ic(k,2)}</button>`).join('')}</div>`,
+tv:()=>wall()+`<div class="fill" style="background:linear-gradient(90deg,#1e0e22d9,#1e0e2266 50%,#1e0e2200 80%),linear-gradient(0deg,#1e0e22e6,#0000 45%)"></div><div class="a bez" style="right:-9em;top:10.500em;width:56em;height:31.500em;border-radius:1.6em;overflow:hidden">${game()}</div>
+ <div class="a row" style="left:3.75em;right:3.75em;top:2.4em;gap:2.6em;font-size:1.6em"><b style="font-weight:600">Home</b><span style="color:var(--q)">Controller</span><span style="color:var(--q)">Settings</span><span style="margin-left:auto">8:42 PM</span></div>
+ <div class="a" style="left:6em;top:16em;width:44em"><div class="big" style="font-size:8.4em">${PC}</div><div style="font-size:1.9em;color:var(--q);margin:.7em 0 1.5em">Awake. Controller connected.</div><div class="row" style="gap:2em"><button class="go" style="font-size:2em;font-weight:600;padding:.8em 1.7em;border-radius:.8em;outline:.2em solid #fff4ee;outline-offset:.3em">Play here</button><button class="bt" style="font-size:2em;padding:.8em 1.2em;border-radius:.8em">Pair a PC</button></div></div>`+hint('#fff4ee'),
+home:()=>wall(560)+shade+`<div class="a row" style="left:2.6em;right:2.6em;top:4.6em"><b style="font-size:1.8em;font-weight:600">Tether</b><span style="margin-left:auto">${ic('gear',2.8)}</span></div><div class="a bez" style="left:2.8em;right:-8em;top:14em;height:28em;border-radius:1.4em;overflow:hidden">${game()}</div>
+ <div class="a" style="left:2.6em;right:2.6em;bottom:4.6em"><div class="big" style="font-size:5.4em">${PC}</div><div style="font-size:1.6em;color:var(--q);margin:.5em 0 1.5em">Awake, on your network</div><button class="go" style="font-size:1.8em;font-weight:600;width:100%;padding:.95em;border-radius:.8em">Play</button><div class="row" style="gap:1.4em;margin-top:2em">${['Trackpad','Pair a PC'].map(t=>`<button class="bt" style="flex:1;font-size:1.6em;padding:.9em 0;border-radius:.8em">${t}</button>`).join('')}</div></div>`,
+type:()=>`<div class="pc" style="left:0;right:0;top:0;height:26em;border-bottom:.6em solid #160b18">${note()}</div><div class="a" style="left:1.4em;right:1.4em;top:28em;height:22.500em;border-radius:1.4em;background:linear-gradient(160deg,#3b273d,#2f1f31);box-shadow:inset 0 .4em .9em #0006,0 .1em 0 #6a4a66;display:grid;place-items:center;color:var(--q)"><span style="font-size:1.5em">Slide to move, tap to click</span></div><div class="a row" style="left:1.4em;right:1.4em;top:52em;gap:1em;height:4.400em">${['Left','Right'].map(t=>`<button class="bt" style="flex:1;height:100%;border-radius:.8em"><span style="font-size:1.4em">${t}</span></button>`).join('')}</div><div class="a row" style="left:1.4em;bottom:23.500em;gap:.6em">${strip('background:var(--s)')}</div>${kbd()}`,
+set:()=>`<div style="height:27em;position:relative">${wall()}${stick('left:3em;top:8em',13)}${four('bt',30,14.5,4.800,5.200,C,1.8)}</div><div style="padding:2em 2.4em 0"><div class="big" style="font-size:3.4em;margin-bottom:.5em">Gamepad</div><div class="row" style="gap:1.2em;margin-bottom:1em">${[['Around the game','M4 5h40v18H4Z','M13 8h22v12H13Z'],['Over the game','M4 5h40v18H4Z','M4 5h40v18H4Z']].map(([t,a,b],i)=>`<button style="flex:1;padding:1em .5em;border-radius:1.2em;background:var(--s);${i?'':'box-shadow:0 0 0 .25em var(--ac)'}"><svg viewBox="0 0 48 28" style="width:11em"><path d="${a}" fill="#23142b"/><path d="${b}" fill="#7fb4b4"/><g fill="#ffb199"><circle cx="8.500" cy="14" r="2.600"/><circle cx="39.500" cy="14" r="2.600"/></g></svg><div style="font-size:1.45em;margin-top:.3em">${t}</div></button>`).join('')}</div>${sw('Show on screen','Hides when you connect a real one')}${sw('Vibration','The phone buzzes with the game')}<div style="height:.6em"></div>${sheet([['Size','Medium','52%']])}<button class="bt" style="width:100%;font-size:1.6em;padding:.9em;border-radius:.8em">Move the buttons</button></div>`},
+{name:'Dusk glass',c:'d1',say:'Tether’s sunset fills the whole phone and TV. The controls are soft glass over the game, with warm joysticks you can find at a glance.',
+play:()=>game()+hud('39em','3.2em')+
+ key('gl','left:2.2em;top:2.2em;width:13em;height:5.4em;border-radius:3.6em 1.4em 1.4em 1.4em','<span style="font-size:1.6em;font-weight:600">LT</span>')+key('gl','left:16em;top:2.2em;width:9.5em;height:5.4em;border-radius:1.4em','<span style="font-size:1.6em;font-weight:600">LB</span>')+
+ key('gl','right:2.2em;top:2.2em;width:13em;height:5.4em;border-radius:1.4em 3.6em 1.4em 1.4em','<span style="font-size:1.6em;font-weight:600">RT</span>')+key('gl','right:16em;top:2.2em;width:9.5em;height:5.4em;border-radius:1.4em','<span style="font-size:1.6em;font-weight:600">RB</span>')+
+ stick('left:4.2em;top:11em',15.5)+cross('left:17.500em;top:27.500em',13.5,`<path d="${CR}" fill="#2a1c2b99" stroke="#ffffff80" stroke-width="1.6"/>`,'filter:drop-shadow(0 .5em .9em #1a0d1c66)','#fff')+
+ four('gl',86.5,18.6,6,6.6,['#ffe08f','#ffb3ad','#bff0c0','#b9dcff'])+stick('right:20.500em;top:27.500em',12.5)+
+ key('gl','left:35.500em;bottom:2.3em;width:5em;height:4.400em;border-radius:3em',ic('view',2.1))+key('gl','right:35.500em;bottom:2.3em;width:5em;height:4.400em;border-radius:3em',ic('menu',2.1))+bar('gl','left:50%;transform:translateX(-50%);bottom:2.3em',5),
+tv:()=>wall()+`<div class="fill" style="background:linear-gradient(90deg,#23102acc,#23102a55 45%,#0000 70%),linear-gradient(0deg,#23102ae6,#0000 40%)"></div>
+ <div class="a row" style="left:3.75em;right:3.75em;top:2.4em;gap:2.6em;font-size:1.6em"><b style="font-weight:600">Home</b><span style="color:var(--q)">Controller</span><span style="color:var(--q)">Settings</span><span style="margin-left:auto">8:42 PM</span></div>
+ <div class="a" style="left:6em;top:18em"><div class="big" style="font-size:8.4em">${PC}</div><div style="font-size:2em;color:var(--q);margin:.7em 0 1.5em">Awake, on your network. Controller connected.</div>
+ <div class="row" style="gap:1.8em"><button class="cta" style="font-size:2em;padding:.85em 1.9em;border-radius:3em;box-shadow:0 0 0 .18em var(--g),0 0 0 .36em #fff4ee,0 1em 2em #0006;transform:scale(1.05)">Play on this TV</button><button style="font-size:2em;padding:.85em 1.6em;border-radius:3em;background:#fff4ee26">Pair another PC</button></div></div>`+hint('#fff4ee'),
+home:()=>wall(560)+`<div class="fill" style="background:linear-gradient(0deg,#23102a 6%,#23102acc 34%,#0000 62%)"></div><div class="a row" style="left:2.4em;right:2.4em;top:4.6em"><b style="font-size:1.8em;font-weight:600">Tether</b><span style="margin-left:auto">${ic('gear',2.8)}</span></div>
+ <div class="a" style="left:2.4em;right:2.4em;bottom:4.4em"><div class="big" style="font-size:5.2em">${PC}</div><div style="font-size:1.6em;color:var(--q);margin:.5em 0 1.5em">Awake, on your network</div>
+ <button class="cta" style="font-size:1.7em;width:100%;padding:1em;border-radius:3em">Play</button><div class="row" style="gap:1em;margin-top:1em"><button style="flex:1;font-size:1.6em;padding:1em;border-radius:3em;background:#fff4ee24">Trackpad</button><button style="flex:1;font-size:1.6em;padding:1em;border-radius:3em;background:#fff4ee24">Pair a PC</button></div></div>`,
+type:()=>`<div class="pc" style="left:0;right:0;top:0;height:26em">${note()}</div><div class="a" style="left:1.2em;right:1.2em;top:27.200em;bottom:28.600em;border-radius:2em;background:linear-gradient(160deg,#4b3449,#382539);display:grid;place-items:center;color:var(--q)"><div style="text-align:center;font-size:1.5em">${`<div style="display:grid;place-items:center;margin-bottom:.4em">${ic('mouse',2.2)}</div>`}Slide to move, tap to click</div></div><div class="a row" style="left:1.2em;bottom:23.700em;gap:.6em">${strip('background:var(--s)')}</div>${kbd()}`,
+set:()=>`<div style="height:30em;position:relative">${game()}<div class="fill" style="background:linear-gradient(0deg,#2a1c2b,#0000 50%)"></div>${stick('left:3em;top:9em',12)}${four('gl',31,15,4.7,5,['#ffe08f','#ffb3ad','#bff0c0','#b9dcff'],1.6)}</div><div style="padding:0 2.4em"><div class="big" style="font-size:3.6em;margin-bottom:.4em">Gamepad</div>${sw('Show on screen','Hides when you connect a real one')}${sw('Vibration','The phone buzzes with the game')}<div style="height:1em"></div>${sheet([['Size','Medium','52%'],['See-through','35%','35%']])}<button class="sf" style="width:100%;font-size:1.6em;padding:1em;border-radius:3em">Move the buttons</button></div>`},
+
+{name:'Handheld',c:'d2',say:'The phone becomes a small console. The game sits in the middle, uncovered, and solid moulded buttons fill the space at both sides that a wide phone leaves empty anyway.',
+play:()=>`<div class="fill body"></div><div class="a" style="left:19em;right:19em;top:4.700em;height:34.875em;border-radius:1.4em;overflow:hidden;box-shadow:0 0 0 .9em #2c1530,0 1.2em 0 .6em #8f2140">${game()+hud('3em','2.4em')}</div>
+ ${key('bt','left:1.6em;top:1.5em;width:7.6em;height:4.300em;border-radius:3em .9em .9em .9em','<span style="font-size:1.5em;font-weight:600">LT</span>')}${key('bt','left:9.8em;top:1.5em;width:6.8em;height:4.300em;border-radius:.9em','<span style="font-size:1.5em;font-weight:600">LB</span>')}
+ ${key('bt','right:1.6em;top:1.5em;width:7.6em;height:4.300em;border-radius:.9em 3em .9em .9em','<span style="font-size:1.5em;font-weight:600">RT</span>')}${key('bt','right:9.8em;top:1.5em;width:6.8em;height:4.300em;border-radius:.9em','<span style="font-size:1.5em;font-weight:600">RB</span>')}
+ ${stick('left:2.6em;top:9em',13.4)}${cross('left:3.200em;top:27em',12.4,`<path d="${CR}" fill="#8f2140" transform="translate(0 4)"/><path d="${CR}" fill="#fdeee3"/>`,'','#2c1530')}
+ ${four('bt',90.6,15.800,4.900,5.300,['#b27800','#c8324c','#2c7f48','#2f62b5'],1.8)}${stick('right:3.200em;top:27em',12.4)}
+ <div class="a row" style="left:50%;transform:translateX(-50%);bottom:.5em;gap:1.2em">${['view','pad','key','menu'].map(k=>`<button class="k" style="position:static;width:5em;height:3em;border-radius:2em;background:#8f2140;color:#ffe3dc">${ic(k,2)}</button>`).join('')}</div>`,
+tv:()=>`<div class="fill body"></div><div class="a" style="right:-9em;top:9em;width:58em;height:33em;border-radius:1.6em;overflow:hidden;box-shadow:0 0 0 1.2em #2c1530,0 2em 0 .8em #8f2140">${game()}</div><div class="a" style="right:12em;top:44em;width:14em;height:5em;background:linear-gradient(#5a2038,#8f2140)"></div>
+ <div class="a row" style="left:2.65em;top:2.1em;gap:.6em;font-size:1.6em">${['Home','Controller','Settings'].map((t,i)=>`<span style="padding:.5em 1.1em;border-radius:2em;${i?'':'background:#2c1530'}">${t}</span>`).join('')}</div>
+ <div class="a" style="left:6em;top:17em;width:42em"><div class="big" style="font-size:8.6em">${PC}</div><div style="font-size:1.95em;color:#fff;margin:.8em 0 1.5em">Awake. Controller connected.</div><div class="row" style="gap:1.8em"><button class="bt" style="font-size:2.100em;font-weight:600;padding:.8em 1.7em;border-radius:.8em;outline:.22em solid #fff;outline-offset:.28em">Play here</button><button style="font-size:2em;padding:.8em 1em;font-weight:500">Pair a PC</button></div></div>`+hint('#fff'),
+home:()=>`<div class="fill body"></div><div class="a row" style="left:2.6em;right:2.6em;top:4.6em"><b style="font-size:1.9em;font-weight:700">Tether</b><span style="margin-left:auto">${ic('gear',2.8,2)}</span></div><div class="a" style="left:2.6em;right:-8em;top:13em;height:35em;border-radius:1.4em;overflow:hidden;box-shadow:0 0 0 .9em #2c1530,0 1.6em 0 .6em #8f2140">${game()}</div>
+ <div class="a" style="left:2.6em;right:2.6em;bottom:4.6em"><div class="big" style="font-size:5.6em">${PC}</div><div style="font-size:1.6em;margin:.6em 0 1.5em">Awake, on your network</div><button class="bt" style="font-size:1.9em;font-weight:600;width:100%;padding:.9em;border-radius:.8em">Play</button><div class="row" style="gap:1.4em;margin-top:2.2em">${['Trackpad','Pair a PC'].map(t=>`<button style="flex:1;font-size:1.6em;font-weight:500;padding:.95em 0;border-radius:.8em;background:#8f2140">${t}</button>`).join('')}</div></div>`,
+type:()=>`<div class="fill" style="background:#f4c9bd"></div><div class="pc" style="left:0;right:0;top:0;height:26em;border-bottom:.8em solid #2c1530">${note()}</div><div class="a" style="left:1.4em;right:1.4em;top:28em;height:22.500em;border-radius:1.4em;background:#d8475f;box-shadow:inset 0 .5em 0 #b92f4d;display:grid;place-items:center;font-size:1em"><span style="font-size:1.5em">Slide to move, tap to click</span></div><div class="a row" style="left:1.4em;right:1.4em;top:52em;gap:1em;height:4.400em">${['Left','Right'].map(t=>`<button class="bt" style="flex:1;height:100%;border-radius:.8em"><span style="font-size:1.4em;font-weight:500">${t}</span></button>`).join('')}</div><div class="a row" style="left:1.4em;bottom:23.500em;gap:.6em;color:#2c1530">${strip('background:#fff')}</div>${kbd()}`,
+set:()=>`<div class="fill" style="background:#f7e6dc"></div><div class="body" style="height:32em;position:relative">${stick('left:3em;top:8.500em',14)}${four('bt',30,15.600,5,5.400,['#b27800','#c8324c','#2c7f48','#2f62b5'],1.8)}</div><div style="padding:2em 2.4em;color:#2c1530;position:relative"><div class="big" style="font-size:3.4em;margin-bottom:.3em">Gamepad</div>${sw('Show on screen','Hides when you connect a real one')}${sw('Vibration','The phone buzzes with the game')}<div class="row" style="gap:1.2em;margin:1.4em 0 2em">${['#d8475f','#2f6f73','#3c3560','#efe3d2'].map((c,i)=>`<span style="width:4.6em;height:4.6em;border-radius:50%;background:${c};box-shadow:0 .4em 0 #0003${i?'':',0 0 0 .3em #f7e6dc,0 0 0 .6em #2c1530'}"></span>`).join('')}<span style="font-size:1.5em">Colour</span></div>${sheet([['Size','Medium','52%']])}</div>`},
+
+{name:'Quiet',c:'d3',say:'As little as possible between you and the game. Controls are thin white marks, and the joystick appears wherever your thumb lands. The home screen is just names, large enough to read from the sofa.',
+play:()=>game()+hud('42em','3em')+
+ ['LT','LB'].map((t,i)=>key('gh',`left:${3+i*8.5}em;top:2em;width:8em;height:5em`,`<span style="font-size:1.8em;font-weight:500;border-bottom:.16em solid;padding:0 .5em .15em">${t}</span>`)).join('')+['RT','RB'].map((t,i)=>key('gh',`right:${3+i*8.5}em;top:2em;width:8em;height:5em`,`<span style="font-size:1.8em;font-weight:500;border-bottom:.16em solid;padding:0 .5em .15em">${t}</span>`)).join('')+
+ stick('left:3.5em;top:11.500em',17)+cross('left:19.500em;top:29em',11.5,'','filter:drop-shadow(0 0 .3em #0008)','#fff')+
+ four('gh',86.5,20,6.2,6.200,['#fff','#fff','#fff','#fff'],2.9)+stick('right:19.500em;top:27em',13.5)+
+ key('gh','left:44em;bottom:2em;width:4em;height:3em',ic('view',2.1))+key('gh','right:44em;bottom:2em;width:4em;height:3em',ic('menu',2.1)),
+tv:()=>`<div class="a" style="right:0;top:0;bottom:0;width:36em;overflow:hidden">${game()}</div><div class="a" style="right:36em;top:0;bottom:0;width:0"></div>
+ <div class="a" style="left:3.55em;top:2.6em;font-size:1.7em;color:var(--q)">8:42 PM</div><div class="a" style="left:6em;top:14.500em"><div class="row" style="gap:2em"><div class="big" style="font-size:9.4em;color:var(--ac)">${PC}</div></div><div style="font-size:2em;margin:.35em 0 1.3em">Press A to play. Awake, on your network.</div><div class="big" style="font-size:4.2em;color:#7fa5a6;line-height:1.35">Pair another PC<br>Settings</div></div>`+hint('#f1f8f4'),
+home:()=>`<div class="a" style="left:0;right:0;top:0;height:38em">${game()}</div><div class="a" style="left:2.6em;right:2.6em;top:43em"><div class="big" style="font-size:6em;color:var(--ac)">${PC}</div><div style="font-size:1.65em;margin:.7em 0 1.5em">Tap to play. Awake, on your network.</div><div class="big" style="font-size:3em;color:#8db3b3;line-height:1.55;font-weight:400">Trackpad<br>Pair another PC<br>Settings</div></div>`,
+type:()=>`<div class="pc" style="left:0;right:0;top:0;height:30em">${note()}</div><div class="a" style="left:0;right:0;top:30em;bottom:28em;display:grid;place-items:center;font-size:1em;color:var(--q)"><span style="font-size:1.6em">Slide to move, tap to click</span></div><div class="a row" style="left:1em;bottom:23.600em;gap:.2em">${strip('')}</div>${kbd()}`,
+set:()=>`<div style="padding:5em 2.6em"><div>${ic('back',3)}</div><div class="big" style="font-size:5em;margin:.7em 0 .5em">Gamepad</div>${sw('Show on screen','Hides when you connect a real one')}${sw('Joystick follows your thumb','It appears wherever you touch')}${sw('Vibration','The phone buzzes with the game')}<div style="height:1.6em"></div>${sheet([['Size','Medium','52%'],['Brightness of the marks','80%','80%']])}<div class="big" style="font-size:2.4em;color:var(--ac);margin-top:1em">Move the buttons</div></div>`}];
+const m=document.getElementById('m'),seg=document.getElementById('seg');
+m.innerHTML=D.map((d,i)=>`<article id="a${i+1}" class="x" ${i?'hidden':''}><div class="say"><h2>${d.name}</h2><p>${d.say}</p></div>
+<h3>Playing on the phone</h3><div class="dev wide"><div class="scr ${d.c}">${d.play()}</div></div>${d.extra?`<h3>${d.extra[0]}</h3><div class="dev wide"><div class="scr ${d.c}">${d.extra[1]()}</div></div>`:''}
+<h3>Home on the TV, with a controller</h3><div class="dev tv"><div class="scr ${d.c}">${d.tv()}</div></div><div class="leg"></div>
+<div class="phones" style="margin-top:40px">${[['Home on the phone','home'],['Typing and trackpad','type'],['Gamepad settings','set']].map(([t,k])=>`<div><h3>${t}</h3><div class="dev up"><div class="scr ${d.c}">${d[k]()}</div></div></div>`).join('')}</div></article>`).join('');
+seg.innerHTML=D.map((d,i)=>`<button id="b${i+1}" aria-pressed="${!i}">${d.name}</button>`).join('');
+const show=i=>{D.forEach((_,j)=>{document.getElementById('a'+(j+1)).hidden=j!=i;document.getElementById('b'+(j+1)).setAttribute('aria-pressed',j==i)});scrollTo(0,0)};
+D.forEach((_,i)=>document.getElementById('b'+(i+1)).onclick=()=>show(i));
+if(+location.hash[1])show(location.hash[1]-1);
+// try it: buttons press, joysticks move
+document.querySelectorAll('.k').forEach(k=>{k.onpointerdown=()=>k.classList.add('on');for(const e of['pointerup','pointerleave','pointercancel'])k.addEventListener(e,()=>k.classList.remove('on'))});
+document.querySelectorAll('.st').forEach(s=>{const c=s.firstElementChild,mv=e=>{const r=s.getBoundingClientRect();let x=e.clientX-r.x-r.width/2,y=e.clientY-r.y-r.height/2;const q=Math.min(1,r.width*.27/(Math.hypot(x,y)||1));c.style.transform=`translate(${x*q}px,${y*q}px)`};
+s.onpointerdown=e=>{s.setPointerCapture(e.pointerId);s.classList.add('on');mv(e)};s.onpointermove=e=>{if(s.classList.contains('on'))mv(e)};s.onpointerup=s.onpointercancel=()=>{s.classList.remove('on');c.style.transform=''}});
+}</script></body></html>

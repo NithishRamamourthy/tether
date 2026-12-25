@@ -1,0 +1,30 @@
+//! The parts of a stream that are the same on every system: putting packets back in order,
+//! relating two clocks, sending input reliably and buffering sound.
+//!
+//! The viewers for Windows and for Android are built around this.
+
+pub mod assembler;
+pub mod clock;
+pub mod handoff;
+pub mod jitter;
+pub mod link;
+pub mod order;
+pub mod simulate;
+pub mod sound;
+pub mod sync;
+pub mod typing;
+
+pub use link::{Link, Sink};
+pub use simulate::Simulation;
+
+/// One moment of stereo sound, left and right.
+pub type Sample = [f32; 2];
+pub const SAMPLE_RATE: u32 = 48_000;
+/// Moments per slice of sound: 5 ms.
+pub const SLICE_FRAMES: usize = 240;
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

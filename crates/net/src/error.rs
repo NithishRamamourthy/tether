@@ -20,6 +20,7 @@ pub enum Error {
     Protocol,
     #[error("the saved identity or device list is damaged: {0}")]
     Damaged(&'static str),
+    #[cfg(windows)]
     #[error("Windows: {0}")]
     Windows(#[from] windows::core::Error),
     #[error(transparent)]

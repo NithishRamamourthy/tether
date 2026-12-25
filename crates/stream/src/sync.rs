@@ -1,6 +1,6 @@
 //! Relates the host's clock to ours, and notices when packets start to queue up.
 
-use media::clock::Ns;
+use crate::clock::Ns;
 use proto::wire::Status;
 use std::time::Duration;
 

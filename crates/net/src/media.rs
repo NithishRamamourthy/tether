@@ -7,15 +7,11 @@ use crate::{Error, Result, Session};
 use proto::packet::{Kind, MAX_DATAGRAM, Opened, Opener, Sealer, Secret};
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::os::windows::io::AsRawSocket;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use windows::Win32::Networking::WinSock::{
-    IPPROTO_UDP, SO_RCVBUF, SO_SNDBUF, SOCKET, SOL_SOCKET, UDP_SEND_MSG_SIZE, setsockopt,
-};
 
 /// Room for a large keyframe, should this process be interrupted while one arrives.
-const SOCKET_BUFFER: i32 = 4 << 20;
+const SOCKET_BUFFER: usize = 4 << 20;
 /// A UDP send cannot be larger than this.
 const MAX_BATCH: usize = 50 * MAX_DATAGRAM;
 
@@ -80,27 +76,7 @@ pub fn open(
         _ => Ipv4Addr::UNSPECIFIED,
     };
     let socket = UdpSocket::bind((local, 0))?;
-    for option in [SO_RCVBUF, SO_SNDBUF] {
-        // Only a hint, so failure is harmless.
-        // SAFETY: the socket is open, and the option is a 32-bit integer passed as its bytes.
-        unsafe {
-            setsockopt(
-                SOCKET(socket.as_raw_socket() as usize),
-                SOL_SOCKET,
-                option,
-                Some(&SOCKET_BUFFER.to_ne_bytes()),
-            );
-        }
-    }
-    // SAFETY: as above.
-    let segments = unsafe {
-        setsockopt(
-            SOCKET(socket.as_raw_socket() as usize),
-            IPPROTO_UDP.0,
-            UDP_SEND_MSG_SIZE,
-            Some(&(MAX_DATAGRAM as u32).to_ne_bytes()),
-        )
-    } == 0;
+    let segments = tune(&socket);
     let (socket, peer) = (Arc::new(socket), Arc::new(Mutex::new(peer)));
     let host = role == Role::Host;
     let sealer = Sealer::new(secret(host)?).map_err(crypto)?;
@@ -119,6 +95,33 @@ pub fn open(
             peer,
         },
     ))
+}
+
+/// Makes room in the socket, and returns whether it cuts large sends into packets.
+#[cfg(windows)]
+fn tune(socket: &UdpSocket) -> bool {
+    use std::os::windows::io::AsRawSocket;
+    use windows::Win32::Networking::WinSock::{
+        IPPROTO_UDP, SO_RCVBUF, SO_SNDBUF, SOCKET, SOL_SOCKET, UDP_SEND_MSG_SIZE, setsockopt,
+    };
+    let socket = SOCKET(socket.as_raw_socket() as usize);
+    let set = |level, option, value: u32| {
+        // SAFETY: the socket is open, and the option is a 32-bit integer passed as its bytes.
+        unsafe { setsockopt(socket, level, option, Some(&value.to_ne_bytes())) == 0 }
+    };
+    // Only hints, so failure is harmless.
+    set(SOL_SOCKET, SO_RCVBUF, SOCKET_BUFFER as u32);
+    set(SOL_SOCKET, SO_SNDBUF, SOCKET_BUFFER as u32);
+    set(IPPROTO_UDP.0, UDP_SEND_MSG_SIZE, MAX_DATAGRAM as u32)
+}
+
+/// Makes room in the socket. The system may allow less, which is harmless.
+#[cfg(not(windows))]
+fn tune(socket: &UdpSocket) -> bool {
+    let socket = socket2::SockRef::from(socket);
+    let _ = socket.set_recv_buffer_size(SOCKET_BUFFER);
+    let _ = socket.set_send_buffer_size(SOCKET_BUFFER);
+    false
 }
 
 fn crypto(error: proto::ProtoError) -> Error {
@@ -193,6 +196,8 @@ impl MediaReceiver {
                     ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::ConnectionReset => {
                         Ok(None)
                     }
+                    // Elsewhere, an unreachable peer. It may only be restarting.
+                    ErrorKind::ConnectionRefused => Ok(None),
                     // WSAEMSGSIZE and WSAENETRESET.
                     _ if matches!(e.raw_os_error(), Some(10040 | 10052)) => Ok(None),
                     _ => Err(e.into()),
@@ -219,15 +224,7 @@ mod tests {
         let socket = || Arc::new(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
         let (a, b) = (socket(), socket());
         let to = b.local_addr().unwrap();
-        // SAFETY: the socket is open, and the option is a 32-bit integer passed as its bytes.
-        let segments = unsafe {
-            setsockopt(
-                SOCKET(a.as_raw_socket() as usize),
-                IPPROTO_UDP.0,
-                UDP_SEND_MSG_SIZE,
-                Some(&(MAX_DATAGRAM as u32).to_ne_bytes()),
-            )
-        } == 0;
+        let segments = tune(&a);
         assert!(segments);
         let sealer = Sealer::new(Secret::new(&[1; 32])).unwrap();
         let sender = MediaSender {

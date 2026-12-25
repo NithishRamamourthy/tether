@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 proto.workspace = true
+stream.workspace = true
 thiserror.workspace = true
 windows.workspace = true
 

@@ -16,10 +16,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Protocols are kept apart by ALPN, so a pairing connection can never become a session.
-pub const SESSION: &[u8] = b"tether-session/3";
+pub const SESSION: &[u8] = b"tether-session/4";
+/// The same without [`proto::wire::InputEvent::Text`]. Each side still accepts it.
+pub const SESSION_WITHOUT_TEXT: &[u8] = b"tether-session/3";
 pub const PAIRING: &[u8] = b"tether-pairing/1";
 /// Two paired devices that tell each other how to wake them.
 pub const GREETING: &[u8] = b"tether-greeting/1";
+/// A paired device far away asks us to wake one that is on our network.
+pub const WAKING: &[u8] = b"tether-waking/1";
 
 #[derive(Debug)]
 struct Verifier {
@@ -156,7 +160,9 @@ pub fn server(identity: &Identity) -> Result<quinn::ServerConfig> {
             identity.key.clone_key().into(),
         )
         .map_err(failed)?;
-    tls.alpn_protocols = vec![SESSION.to_vec(), PAIRING.to_vec(), GREETING.to_vec()];
+    tls.alpn_protocols = [SESSION, SESSION_WITHOUT_TEXT, PAIRING, GREETING, WAKING]
+        .map(<[u8]>::to_vec)
+        .into();
     let tls = QuicServerConfig::try_from(tls).map_err(failed)?;
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(tls));
     config.transport_config(transport()?);
@@ -165,7 +171,7 @@ pub fn server(identity: &Identity) -> Result<quinn::ServerConfig> {
 
 pub fn client(
     identity: &Identity,
-    protocol: &[u8],
+    protocols: &[&[u8]],
     expected: Option<DeviceId>,
 ) -> Result<quinn::ClientConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -183,7 +189,7 @@ pub fn client(
             identity.key.clone_key().into(),
         )
         .map_err(failed)?;
-    tls.alpn_protocols = vec![protocol.to_vec()];
+    tls.alpn_protocols = protocols.iter().map(|p| p.to_vec()).collect();
     let tls = QuicClientConfig::try_from(tls).map_err(failed)?;
     let mut config = quinn::ClientConfig::new(Arc::new(tls));
     config.transport_config(transport()?);

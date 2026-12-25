@@ -1,46 +1,109 @@
-//! The identity and the paired devices, encrypted for the current Windows user, or for this
-//! machine if a Windows service has to read them before anyone signs in.
+//! The identity and the paired devices, encrypted. Windows does that for the current user, or for
+//! this machine if a Windows service has to read them before anyone signs in. Elsewhere the caller
+//! brings a key that the system keeps for it.
 
 use crate::identity::{Identity, clean_name};
 use crate::{Device, DeviceId, Error, Result};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+use ring::rand::{SecureRandom, SystemRandom};
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
-use windows::Win32::Foundation::{HLOCAL, LocalFree};
-use windows::Win32::Security::Cryptography::{
-    CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
-    CryptUnprotectData,
-};
-use windows::core::PCWSTR;
 
 /// Reads the files on every use, because the UI, host and viewer are separate processes.
 pub struct Store {
     folder: PathBuf,
-    whole_machine: bool,
+    protection: Protection,
     pub(crate) writing: Mutex<()>,
 }
 
+/// Who can decrypt the files.
+enum Protection {
+    #[cfg(windows)]
+    User,
+    #[cfg(windows)]
+    Machine,
+    Key(Box<LessSafeKey>),
+}
+
+impl Protection {
+    fn protect(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            #[cfg(windows)]
+            Self::User => dpapi::protect(bytes, false),
+            #[cfg(windows)]
+            Self::Machine => dpapi::protect(bytes, true),
+            Self::Key(key) => {
+                let failed = |_| Error::Crypto("encrypting a file".into());
+                let mut nonce = [0; NONCE_LEN];
+                SystemRandom::new().fill(&mut nonce).map_err(failed)?;
+                let mut sealed = bytes.to_vec();
+                key.seal_in_place_append_tag(
+                    Nonce::assume_unique_for_key(nonce),
+                    Aad::empty(),
+                    &mut sealed,
+                )
+                .map_err(failed)?;
+                Ok([&nonce[..], &sealed].concat())
+            }
+        }
+    }
+
+    fn unprotect(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            #[cfg(windows)]
+            Self::User | Self::Machine => dpapi::unprotect(bytes),
+            Self::Key(key) => {
+                const DAMAGED: Error = Error::Damaged("file");
+                let (nonce, sealed) = bytes.split_first_chunk().ok_or(DAMAGED)?;
+                let mut sealed = sealed.to_vec();
+                let nonce = Nonce::assume_unique_for_key(*nonce);
+                let opened = key
+                    .open_in_place(nonce, Aad::empty(), &mut sealed)
+                    .map_err(|_| DAMAGED)?;
+                Ok(opened.to_vec())
+            }
+        }
+    }
+}
+
 impl Store {
+    /// Encrypts with this key. The files are only as safe as the place where the caller keeps it.
+    pub fn with_key(folder: impl Into<PathBuf>, key: &[u8; 32]) -> Result<Self> {
+        let folder = folder.into();
+        std::fs::create_dir_all(&folder)?;
+        let key = UnboundKey::new(&AES_256_GCM, key)
+            .map_err(|_| Error::Crypto("a key for the files".into()))?;
+        Ok(Self {
+            folder,
+            protection: Protection::Key(Box::new(LessSafeKey::new(key))),
+            writing: Mutex::new(()),
+        })
+    }
+
+    #[cfg(windows)]
     pub fn open(folder: impl Into<PathBuf>) -> Result<Self> {
         let folder = folder.into();
         std::fs::create_dir_all(&folder)?;
         Ok(Self::existing(folder))
     }
 
+    #[cfg(windows)]
     /// Changes nothing on disk before something is written.
     pub fn existing(folder: impl Into<PathBuf>) -> Self {
         Self {
             folder: folder.into(),
-            whole_machine: false,
+            protection: Protection::User,
             writing: Mutex::new(()),
         }
     }
 
+    #[cfg(windows)]
     /// Any user of this machine can decrypt these files, so only the folder protects them. The
     /// caller must have made sure that nobody but administrators can read or change it.
     pub fn for_machine(protected: impl Into<PathBuf>) -> Self {
         Self {
-            whole_machine: true,
+            protection: Protection::Machine,
             ..Self::existing(protected)
         }
     }
@@ -146,7 +209,9 @@ impl Store {
 
     pub(crate) fn read(&self, file: &str, what: &'static str) -> Result<Option<Vec<u8>>> {
         match std::fs::read(self.folder.join(file)) {
-            Ok(bytes) => unprotect(&bytes)
+            Ok(bytes) => self
+                .protection
+                .unprotect(&bytes)
                 .map(Some)
                 .map_err(|_| Error::Damaged(what)),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
@@ -159,67 +224,78 @@ impl Store {
         let temporary = self
             .folder
             .join(format!("{file}.{}.tmp", std::process::id()));
-        std::fs::write(&temporary, protect(bytes, self.whole_machine)?)?;
+        std::fs::write(&temporary, self.protection.protect(bytes)?)?;
         std::fs::rename(&temporary, self.folder.join(file))?;
         Ok(())
     }
 }
 
-fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
-    CRYPT_INTEGER_BLOB {
-        cbData: bytes.len() as u32,
-        pbData: bytes.as_ptr().cast_mut(),
-    }
-}
+#[cfg(windows)]
+mod dpapi {
+    use crate::Result;
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN,
+        CryptProtectData, CryptUnprotectData,
+    };
+    use windows::core::PCWSTR;
 
-/// Copies and frees a buffer that Windows allocated.
-fn take(output: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-    // SAFETY: on success DPAPI returns `cbData` readable bytes, allocated with LocalAlloc and
-    // now ours to free, once.
-    unsafe {
-        let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(Some(HLOCAL(output.pbData.cast())));
-        bytes
+    fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {
+        CRYPT_INTEGER_BLOB {
+            cbData: bytes.len() as u32,
+            pbData: bytes.as_ptr().cast_mut(),
+        }
     }
-}
 
-fn protect(bytes: &[u8], whole_machine: bool) -> Result<Vec<u8>> {
-    let mut flags = CRYPTPROTECT_UI_FORBIDDEN;
-    if whole_machine {
-        flags |= CRYPTPROTECT_LOCAL_MACHINE;
+    /// Copies and frees a buffer that Windows allocated.
+    fn take(output: CRYPT_INTEGER_BLOB) -> Vec<u8> {
+        // SAFETY: on success DPAPI returns `cbData` readable bytes, allocated with LocalAlloc and
+        // now ours to free, once.
+        unsafe {
+            let bytes = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+            LocalFree(Some(HLOCAL(output.pbData.cast())));
+            bytes
+        }
     }
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: the input blob describes a live slice that Windows only reads, and the output is a
-    // valid local.
-    unsafe {
-        CryptProtectData(
-            &blob(bytes),
-            PCWSTR::null(),
-            None,
-            None,
-            None,
-            flags,
-            &mut output,
-        )?;
-    }
-    Ok(take(output))
-}
 
-fn unprotect(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut output = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: as in `protect`.
-    unsafe {
-        CryptUnprotectData(
-            &blob(bytes),
-            None,
-            None,
-            None,
-            None,
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        )?;
+    pub fn protect(bytes: &[u8], whole_machine: bool) -> Result<Vec<u8>> {
+        let mut flags = CRYPTPROTECT_UI_FORBIDDEN;
+        if whole_machine {
+            flags |= CRYPTPROTECT_LOCAL_MACHINE;
+        }
+        let mut output = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: the input blob describes a live slice that Windows only reads, and the output is a
+        // valid local.
+        unsafe {
+            CryptProtectData(
+                &blob(bytes),
+                PCWSTR::null(),
+                None,
+                None,
+                None,
+                flags,
+                &mut output,
+            )?;
+        }
+        Ok(take(output))
     }
-    Ok(take(output))
+
+    pub fn unprotect(bytes: &[u8]) -> Result<Vec<u8>> {
+        let mut output = CRYPT_INTEGER_BLOB::default();
+        // SAFETY: as in `protect`.
+        unsafe {
+            CryptUnprotectData(
+                &blob(bytes),
+                None,
+                None,
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut output,
+            )?;
+        }
+        Ok(take(output))
+    }
 }
 
 #[cfg(test)]
@@ -266,6 +342,24 @@ mod tests {
         let file = std::fs::read(store.folder.join("identity.bin")).unwrap();
         let key = identity.key.secret_pkcs8_der();
         assert!(!file.windows(16).any(|w| w == &key[key.len() - 16..]));
+    }
+
+    #[test]
+    fn a_key_of_our_own_protects_as_well() {
+        let folder = store("key").folder;
+        let store = Store::with_key(&folder, &[7; 32]).unwrap();
+        let identity = store.identity().unwrap();
+        store.add(device("PC")).unwrap();
+        let same = Store::with_key(&folder, &[7; 32]).unwrap();
+        assert_eq!(same.id().unwrap(), Some(identity.id()));
+        assert_eq!(same.devices().unwrap().len(), 1);
+        let other = Store::with_key(&folder, &[8; 32]).unwrap();
+        assert!(matches!(other.identity(), Err(Error::Damaged(_))));
+        let file = std::fs::read(folder.join("identity.bin")).unwrap();
+        let key = identity.key.secret_pkcs8_der();
+        assert!(!file.windows(16).any(|w| w == &key[key.len() - 16..]));
+        std::fs::write(folder.join("identity.bin"), [1, 2, 3]).unwrap();
+        assert!(same.identity().is_err());
     }
 
     #[test]
