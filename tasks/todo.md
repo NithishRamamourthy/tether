@@ -46,7 +46,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
   - Accept: PC to laptop and laptop to PC; paced sending; reconnects after a network drop
   - Verify: benchmark over wired LAN and Wi-Fi, both directions
   - Built. On the laptop alone, streaming to itself: 90 fps, 14.0 ms captured to presented (p50, GPU finished), and it reconnects by itself after the host is killed and restarted
-  - 2026-12-25: first stream between the two machines, laptop to PC, with the laptop on 5 GHz Wi-Fi. Seen from the laptop only: paired, one session for several minutes without reconnecting. Delay, losses and freezes not measured yet
+  - 2026-12-25, laptop to PC, laptop on 5 GHz Wi-Fi, 239 s of ordinary use: captured to presented 9.2 ms p50, 15.5 p95, 25.5 p99 (without `--wait-gpu`, so decoding on the GPU is not included); no packets lost, one connection, one freeze above 100 ms (132 ms, while packets came late, cause unknown). Sound waited up to 39 ms, 2 gaps
   - Still to do with both machines: the runs over wired LAN and Wi-Fi, in both directions
 - [x] **T9. Loss recovery and bitrate** (M, needs T8)
   - Accept: error correction adapts to loss; keyframe requested only when repair fails; bitrate falls before delay builds up
