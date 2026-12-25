@@ -1,9 +1,14 @@
 Tether
 ======
 
-Copy this folder to both machines and double-click tether.exe on each.
+Copy this folder to both machines. Then, on each, either
 
-Windows asks about the firewall the first time. Allow it for the kind of network that you use.
+  double-click tether.exe    to use it from this folder, without installing anything, or
+  double-click Install.cmd   to install it for the whole machine. Windows asks once. Starting a
+                             newer Install.cmd later updates it. To remove it, use the list of
+                             apps in Windows' settings.
+
+Without installing, Windows asks about the firewall the first time. Allow it for the kind of network that you use.
 Windows marks many home networks as "public", so if in doubt, allow both kinds. Other devices on
 the network can then reach Tether, but only paired ones get in.
 
@@ -29,16 +34,26 @@ using the PC's mouse and keyboard. Ctrl+Alt+Shift+Z on the laptop lets its own m
 control the PC too. The monitor goes away when you disconnect, or about ten seconds after a lost
 connection.
 
+Before sign-in, lock screen and permission prompts
+-------------------------------------------------
+
+Only an installed Tether can show these. Choose "Reach this device before sign-in" on the page
+"This PC" of the machine to be reached. It adds a Windows service with full rights, and paired
+devices can then control everything there, so turn it on only if you need it. "Remove" on the
+same page takes it away again. While it is on, showing a pairing code needs an administrator, and
+the clipboard is not shared by that machine.
 
 While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
   X   to switch between the full screen and a window
+  End or Delete   to press Ctrl+Alt+Del on the other machine, if it can be reached before sign-in
   Q   to quit
 
 Known limits
   - Windows ignores the viewer's input while a program with administrator rights is in front,
     unless Tether was started as administrator too.
-  - Ctrl+Alt+Del, the sign-in screen and permission prompts cannot be reached yet.
+  - Ctrl+Alt+Del, the sign-in screen and permission prompts can be reached only with "Reach this
+    device before sign-in", which has not been tried on a real machine yet.
   - The second monitor has not been tried with the real driver yet.
   - The host keeps playing its sound aloud as well.
 
