@@ -317,6 +317,9 @@ pub enum InputEvent {
         pad: u8,
         change: PadChange,
     },
+    /// One character that was typed on a keyboard without scan codes, such as a phone's. Only
+    /// for sessions that allow it.
+    Text(char),
 }
 
 impl InputEvent {
@@ -340,6 +343,10 @@ impl InputEvent {
                 pair(5, [horizontal.into(), 0], delta.to_be_bytes())
             }
             Self::ReleaseAll => [6, 0, 0, 0, 0],
+            Self::Text(c) => {
+                let [a, b, c, d] = u32::from(c).to_be_bytes();
+                [10, a, b, c, d]
+            }
             Self::Pad { pad, change } => match change {
                 PadChange::Buttons(buttons) => {
                     let [high, low] = buttons.to_be_bytes();
@@ -417,6 +424,10 @@ impl InputEvent {
                     },
                 }
             }
+            10 => char::from_u32(r.u32()?)
+                .filter(|c| !c.is_control())
+                .map(Self::Text)
+                .ok_or(ProtoError::Malformed)?,
             _ => return Err(ProtoError::Malformed),
         })
     }
@@ -719,6 +730,9 @@ mod tests {
                 down
             }),
             (button, any::<bool>()).prop_map(|(button, down)| InputEvent::Button { button, down }),
+            any::<char>()
+                .prop_filter("typed", |c| !c.is_control())
+                .prop_map(InputEvent::Text),
             any::<(u16, u16)>().prop_map(|(x, y)| InputEvent::MoveTo { x, y }),
             any::<(i16, i16)>().prop_map(|(dx, dy)| InputEvent::MoveBy { dx, dy }),
             any::<(bool, i16)>()

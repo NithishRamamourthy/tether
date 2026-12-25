@@ -1,15 +1,16 @@
 //! One connection's media path: receives packets, keeps the host informed.
 
 use crate::assembler::Assembler;
+use crate::assembler::Frame;
+use crate::clock::{self, Ns};
+use crate::lock;
+use crate::order::Outbox;
 use crate::simulate::{Incoming, Simulation};
 use crate::sync::HostClock;
-use crate::{Arrived, Result, Viewer, lock};
-use input::Outbox;
-use media::clock::{self, Ns};
-use media::{EncodedFrame, FrameTimes, Size};
+use net::Result;
 use net::media::{MediaReceiver, MediaSender};
 use proto::packet::{Kind, MAX_DATAGRAM};
-use proto::wire::{AudioPacket, InputEvent, Report, Status};
+use proto::wire::{AudioPacket, CursorState, InputEvent, Report, Status};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread;
@@ -20,6 +21,16 @@ const REPORT_INTERVAL: Duration = Duration::from_millis(25);
 const TICK: Duration = Duration::from_millis(2);
 /// A decoder that falls this far behind never catches up by itself.
 const MAX_WAITING: usize = 30;
+
+/// Where a link delivers what arrives. Called on the receiving thread, so it must not block.
+pub trait Sink {
+    /// The next frame to decode. Its last packet arrived at `received`.
+    fn frame(&self, frame: Frame, received: Ns);
+    /// How many frames wait for the decoder.
+    fn waiting(&self) -> usize;
+    fn sound(&self, packet: &AudioPacket);
+    fn cursor(&self, cursor: CursorState);
+}
 
 pub struct Link {
     sender: MediaSender,
@@ -144,7 +155,7 @@ impl Link {
 
     pub fn receive(
         &self,
-        viewer: &Viewer,
+        sink: &impl Sink,
         receiver: MediaReceiver,
         simulation: Option<Simulation>,
     ) -> Result<()> {
@@ -161,12 +172,10 @@ impl Link {
                 totals.bytes += (payload.len() + MAX_DATAGRAM - proto::packet::MAX_PAYLOAD) as u64;
             }
             match kind {
-                Kind::Video => self.video(viewer, payload),
+                Kind::Video => self.video(sink, payload),
                 Kind::Audio => {
-                    if let Some(sound) = &viewer.sound
-                        && let Ok(packet) = AudioPacket::parse(payload)
-                    {
-                        lock(sound).push(&packet);
+                    if let Ok(packet) = AudioPacket::parse(payload) {
+                        sink.sound(&packet);
                     }
                 }
                 Kind::Status => {
@@ -175,7 +184,7 @@ impl Link {
                         lock(&self.assembler).sent(status.last_frame, Instant::now());
                         lock(&self.input).confirmed(status.next_input);
                         if status.time >= self.status_time.swap(status.time, Relaxed) {
-                            viewer.host_cursor_is(Some(status.cursor));
+                            sink.cursor(status.cursor);
                         }
                     }
                 }
@@ -185,47 +194,24 @@ impl Link {
         Ok(())
     }
 
-    fn video(&self, viewer: &Viewer, payload: &[u8]) {
+    fn video(&self, sink: &impl Sink, payload: &[u8]) {
         let frames = lock(&self.assembler).push(payload, Instant::now());
         if frames.is_empty() {
             return;
         }
         let received = clock::now();
         for frame in frames {
-            let header = frame.header;
-            let size = Size {
-                width: header.width.into(),
-                height: header.height.into(),
-            };
-            *lock(&viewer.picture) = size;
-            let local = |host: Ns| lock(&self.clock).to_local(host).unwrap_or(0);
-            let times = FrameTimes {
-                composed: local(header.composed),
-                captured: local(header.captured),
-                encoded: local(header.encoded),
-                ..Default::default()
-            };
-            let id = u64::from(frame.id);
-            if viewer.frames.len() > MAX_WAITING && !header.keyframe {
+            if sink.waiting() > MAX_WAITING && !frame.header.keyframe {
                 // Showing old frames one by one would only keep the delay.
-                self.rejected(id);
+                self.rejected(frame.id.into());
                 return;
             }
-            let arrived = Arrived {
-                received,
-                frame: EncodedFrame {
-                    data: frame.data,
-                    keyframe: header.keyframe,
-                    size,
-                    id,
-                    times,
-                },
-            };
-            if header.keyframe {
-                viewer.frames.replace(arrived);
-            } else {
-                viewer.frames.push(arrived);
-            }
+            sink.frame(frame, received);
         }
+    }
+
+    /// Converts a host time to ours. Zero if that is not possible yet.
+    pub fn local(&self, host: Ns) -> Ns {
+        lock(&self.clock).to_local(host).unwrap_or(0)
     }
 }

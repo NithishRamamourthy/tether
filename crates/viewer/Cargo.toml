@@ -12,6 +12,7 @@ input.workspace = true
 media.workspace = true
 net.workspace = true
 proto.workspace = true
+stream.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 windows.workspace = true

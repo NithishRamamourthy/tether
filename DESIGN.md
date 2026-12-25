@@ -50,3 +50,18 @@ action. If a font is missing, the built-in one takes its place.
 - Two main buttons on a page.
 - A box around every group.
 - A status shown by color alone; words say it too.
+
+## Android: phone and TV
+
+Chosen on 2026-12-25: a mix of "Dusk glass" and "Handheld". The mockup is `design/android.html`,
+"Your mix".
+
+- **The console:** the wallpaper is its body. The game sits in the middle, uncovered, in a dark
+  frame. Buttons are raised plum shapes that sink when pressed; joysticks are peach.
+- **Two layouts:** "Around the game" is the usual one. "Over the game" fills the screen with the
+  picture, and the same controls turn to glass.
+- **Always dark**, on both phone and TV. Colors are those of the dark column above.
+- **Type:** Literata for titles, Figtree for the rest, both shipped with the app (SIL Open Font
+  License).
+- **Main button:** raised peach, one per screen. On the TV, the focused control has a white ring.
+- The PC's last picture on the home screens stays on the device, and can be turned off.

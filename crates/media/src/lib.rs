@@ -5,13 +5,11 @@
 //! `Decoder` and `Presenter` on another. Each side owns its own [`Gpu`].
 
 pub mod capture;
-pub mod clock;
 pub mod decode;
 pub mod encode;
 mod error;
 mod ff;
 pub mod gpu;
-pub mod handoff;
 pub mod opus;
 pub mod overlay;
 pub mod present;
@@ -21,4 +19,5 @@ mod types;
 
 pub use error::{MediaError, Result};
 pub use gpu::{Display, Gpu};
+pub use stream::{clock, handoff};
 pub use types::{CapturedFrame, Codec, DecodedFrame, EncodedFrame, FrameTimes, Size};

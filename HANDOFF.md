@@ -74,6 +74,20 @@ Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_ot
 
 To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, both the same `TETHER_PORT` if Tether already runs there, and run `tether view 127.0.0.1 --hide-from-capture --mute`. `bench motion` gives it something to show, `--simulate loss=2,mbps=20` makes the network bad, and `cargo run -p input --example echo` checks the input's round trip (use `--windowed`). These take the keyboard and mouse, so not while the user is working.
 
+### Android
+
+`. /d/Claude/android-tools/env.sh` sets everything up; nothing is installed system-wide.
+
+```
+export CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=D:/Claude/Game/target/android
+cargo ndk -t arm64-v8a -t x86_64 -P 29 -o android/app/src/main/jniLibs build -p android --release
+cd android && gradle.bat assembleRelease testDebugUnitTest
+```
+
+`crates/stream` holds what both viewers share, `crates/android` the Rust side of the app, `android/`
+the Kotlin side. Plan and state: `tasks/android.md`. The APK is still signed with the debug key.
+From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before building for Windows.
+
 ## Code map
 
 | Crate | Contents |

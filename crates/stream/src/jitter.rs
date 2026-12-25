@@ -4,8 +4,7 @@
 //! up or run dry. Playing up to 0.5% faster or slower keeps it at the wanted level, and nobody
 //! can hear that.
 
-use crate::Sample;
-use media::opus::SAMPLE_RATE;
+use crate::{SAMPLE_RATE, Sample};
 use std::collections::VecDeque;
 
 const MS: f64 = SAMPLE_RATE as f64 / 1000.0;

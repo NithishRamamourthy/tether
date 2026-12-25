@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 media.workspace = true
 proto.workspace = true
+stream.workspace = true
 windows.workspace = true
 windows-core = "0.101"
 

@@ -18,7 +18,7 @@ fn main() -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(10);
     let stop = AtomicBool::new(false);
-    let sound = Mutex::new(Sound::new()?);
+    let sound = Mutex::new(audio::sound()?);
     let slices = AtomicU64::new(0);
     let newest = AtomicU64::new(0);
     let peak = Mutex::new(0.0f32);

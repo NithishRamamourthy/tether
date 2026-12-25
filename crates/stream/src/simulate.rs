@@ -1,6 +1,6 @@
 //! Reception, optionally through a simulated bad network. For testing only.
 
-use crate::Result;
+use net::Result;
 use net::media::MediaReceiver;
 use proto::packet::{HEADER_LEN, Kind, TAG_LEN};
 use std::collections::VecDeque;

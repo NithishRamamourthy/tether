@@ -1,18 +1,19 @@
 //! The viewer's side: packets in, sound out.
 
-use crate::Sample;
+use crate::clock::Ns;
 use crate::jitter::Jitter;
-use media::Result;
-use media::clock::Ns;
-use media::opus::{Decoder, SLICE_FRAMES};
+use crate::{SLICE_FRAMES, Sample};
 use proto::wire::AudioPacket;
 
 const SLICE_TIME: Ns = 5_000_000;
 /// With more missing than this, it is a new beginning.
 const MAX_MISSING: u32 = 20;
 
+/// Turns one packet into interleaved samples. `None` if it is damaged.
+pub type Decode = Box<dyn FnMut(&[u8]) -> Option<Vec<f32>> + Send>;
+
 pub struct Sound {
-    decoder: Decoder,
+    decoder: Decode,
     jitter: Jitter,
     /// The number and capture time of the newest slice.
     newest: Option<(u32, Ns)>,
@@ -20,13 +21,13 @@ pub struct Sound {
 }
 
 impl Sound {
-    pub fn new() -> Result<Self> {
-        Ok(Self {
-            decoder: Decoder::new()?,
+    pub fn new(decoder: Decode) -> Self {
+        Self {
+            decoder,
             jitter: Jitter::default(),
             newest: None,
             lost: 0,
-        })
+        }
     }
 
     /// Forgets the numbering, because a new connection starts its own.
@@ -69,9 +70,9 @@ impl Sound {
     }
 
     fn decode(&mut self, data: &[u8]) {
-        match self.decoder.decode(data) {
-            Ok(samples) => self.jitter.push(samples.as_chunks::<2>().0.iter().copied()),
-            Err(_) => self
+        match (self.decoder)(data) {
+            Some(samples) => self.jitter.push(samples.as_chunks::<2>().0.iter().copied()),
+            None => self
                 .jitter
                 .push(std::iter::repeat_n([0.0; 2], SLICE_FRAMES)),
         }
@@ -95,21 +96,21 @@ impl Sound {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use media::opus::{Encoder, SLICE_SAMPLES};
+
+    fn sound() -> Sound {
+        Sound::new(Box::new(|_| Some(vec![0.2; SLICE_FRAMES * 2])))
+    }
 
     #[test]
     fn single_losses_are_repaired_and_order_does_not_matter() {
-        let mut encoder = Encoder::new().unwrap();
-        let slices: Vec<Vec<u8>> = (0..60)
-            .map(|_| encoder.encode(&[0.2; SLICE_SAMPLES]).unwrap())
-            .collect();
+        let slices = vec![[1u8; 80]; 60];
         let packet = |n: usize| AudioPacket {
             number: n as u32,
             time: n as Ns * SLICE_TIME,
             current: &slices[n],
             previous: if n == 0 { &[] } else { &slices[n - 1] },
         };
-        let mut sound = Sound::new().unwrap();
+        let mut sound = sound();
         // 3 is lost, 8 comes after 9, 12 comes twice, and 20 and 21 are both lost.
         for n in [
             0, 1, 2, 4, 5, 6, 7, 9, 8, 10, 11, 12, 12, 13, 14, 15, 16, 17, 18, 19, 22,
@@ -125,9 +126,8 @@ mod tests {
 
     #[test]
     fn silence_on_the_host_is_not_lateness() {
-        let mut encoder = Encoder::new().unwrap();
-        let data = encoder.encode(&[0.2; SLICE_SAMPLES]).unwrap();
-        let mut sound = Sound::new().unwrap();
+        let data = [1u8; 80];
+        let mut sound = sound();
         let mut out = [[0.0; 2]; 480];
         let mut play = |sound: &mut Sound, numbers: std::ops::Range<u32>, start: Ns| {
             for number in numbers.clone() {

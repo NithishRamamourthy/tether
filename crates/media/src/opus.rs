@@ -5,11 +5,9 @@ use crate::{MediaError, Result};
 use ffmpeg_sys_next as sys;
 use std::ffi::{CStr, c_int};
 use std::ptr;
+pub use stream::{SAMPLE_RATE, SLICE_FRAMES};
 
-pub const SAMPLE_RATE: u32 = 48_000;
 pub const CHANNELS: usize = 2;
-/// Moments per slice: 5 ms.
-pub const SLICE_FRAMES: usize = 240;
 /// Interleaved samples per slice.
 pub const SLICE_SAMPLES: usize = SLICE_FRAMES * CHANNELS;
 const BITRATE: i64 = 160_000;

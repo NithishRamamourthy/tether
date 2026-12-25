@@ -170,7 +170,7 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 
 ## Out of scope (deferred)
 
-- NVIDIA, macOS, Linux, phone and browser clients: not needed for these two machines.
+- NVIDIA, macOS, Linux and browser clients: not needed for these machines. Android phones and TVs are planned in `tasks/android.md`.
 - Compatibility with existing Sunshine or Moonlight installs: ties us to the GameStream protocol.
 - HDR: adds colour work to every stage.
 - 4:4:4 colour: Sunshine offers no 4:4:4 mode for AMD, so small coloured text will be slightly soft.
