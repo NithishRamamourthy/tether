@@ -926,6 +926,12 @@ impl App {
             "Control only: the other screen takes this one's size and refresh rate until you leave.",
             &mut settings.match_screen,
         );
+        switch(
+            ui,
+            "Shared clipboard",
+            "Copy on one device, paste on the other: text, pictures, files, folders.",
+            &mut settings.clipboard,
+        );
 
         section(
             ui,
@@ -960,6 +966,12 @@ impl App {
             "Ignore the viewer's input",
             "Others can look, but not control.",
             &mut settings.share_view_only,
+        );
+        switch(
+            ui,
+            "Shared clipboard",
+            "Works if the other device has it on too.",
+            &mut settings.share_clipboard,
         );
 
         section(ui, "Tether", "");

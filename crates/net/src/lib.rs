@@ -20,5 +20,7 @@ pub use identity::{Device, DeviceId};
 pub use node::{Event, Node, PORT, Session};
 pub use pairing::Pin;
 pub use quinn::{Connection, ConnectionError};
+// For protocols with streams of their own on a session's connection.
+pub use quinn::{ReadError, ReadExactError, RecvStream, SendStream, WriteError};
 pub use store::Store;
 pub use wake::Sleeper;

@@ -43,6 +43,7 @@ On the machine to be seen:
       --display N             display to share, counted from 0
       --fps N  --mbps N       upper limits
       --view-only             ignores the viewer's keyboard, mouse and gamepads
+      --no-clipboard          keeps the clipboards apart
 
 On the machine you sit at:
   tether list                 lists devices on this network
@@ -60,6 +61,7 @@ On the machine you sit at:
       --swap-buttons          swaps the left and right mouse buttons
       --reverse-scroll        scrolls the other way
       --keep-windows-keys     leaves the Windows key and Alt+Tab with this machine
+      --no-clipboard          keeps the clipboards apart
       --no-sound              leaves the host's sound on the host
       --display N  --fps N  --mbps N
       --seconds N             stops by itself and prints a summary
@@ -107,6 +109,7 @@ fn run() -> Result<()> {
                 max_fps: arguments.value("--fps")?,
                 max_mbps: arguments.value("--mbps")?,
                 view_only: arguments.flag("--view-only"),
+                clipboard: !arguments.flag("--no-clipboard"),
                 second: Default::default(),
             };
             arguments.end()?;
@@ -386,6 +389,7 @@ fn viewer_options(arguments: &mut Arguments) -> Result<viewer::Options> {
         reverse_scroll: arguments.flag("--reverse-scroll"),
         windows_keys: !arguments.flag("--keep-windows-keys"),
         max_fps: arguments.value("--fps")?,
+        clipboard: !arguments.flag("--no-clipboard"),
         second_monitor: arguments.flag("--second-monitor"),
         match_display: arguments.flag("--match"),
         wait_gpu: arguments.flag("--wait-gpu"),
