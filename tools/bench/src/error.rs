@@ -6,6 +6,8 @@ pub type Result<T> = std::result::Result<T, BenchError>;
 pub enum BenchError {
     #[error(transparent)]
     Media(#[from] media::MediaError),
+    #[error(transparent)]
+    Viewer(#[from] viewer::ViewerError),
     #[error("Windows: {0}")]
     Windows(#[from] windows::core::Error),
     #[error("cannot write {}: {source}", path.display())]
