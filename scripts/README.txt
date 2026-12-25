@@ -34,8 +34,27 @@ using the PC's mouse and keyboard. Ctrl+Alt+Shift+Z on the laptop lets its own m
 control the PC too. The monitor goes away when you disconnect, or about ten seconds after a lost
 connection.
 
+Copy and paste
+--------------
+
+While one device views the other, copy text, pictures, files or folders on either, and paste them
+on the other. Files are sent only when you paste. Cut (Ctrl+X) only copies. Links to other folders
+are skipped, and whole drives cannot be copied. What a password manager marks as private stays
+where it is. "Shared clipboard" in Settings turns this off; it needs to be on at both ends.
+
+More, all in Settings or on the page "This PC"
+----------------------------------------------
+
+  Gamepads            a controller here also works there. The machine that is controlled needs the
+                      driver ViGEmBus, which you install yourself: "Gamepad driver" opens its page.
+  Match this screen   the other screen takes this one's size and refresh rate until you leave.
+                      With the display driver installed, its own screens may go dark meanwhile.
+  Wake                on Home, for a paired device that is off or asleep. It needs a network cable
+                      there, and Wake-on-LAN turned on in its BIOS and in Windows.
+  Tailscale           if it is installed on both, Tether finds the other device through it.
+
 Before sign-in, lock screen and permission prompts
--------------------------------------------------
+--------------------------------------------------
 
 Only an installed Tether can show these. Choose "Reach this device before sign-in" on the page
 "This PC" of the machine to be reached. It adds a Windows service with full rights, and paired
@@ -58,7 +77,7 @@ Known limits
     device before sign-in", which has not been tried on a real machine yet.
   - The second monitor has not been tried with the real driver yet.
   - The host keeps playing its sound aloud as well.
-
+  - Both machines need the same version of Tether. Replace it on both together.
 
 Measuring (this is what the project needs next)
 -----------------------------------------------

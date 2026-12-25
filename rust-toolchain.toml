@@ -1,0 +1,5 @@
+# Stable only: with a nightly compiler, curve25519-dalek 4 would use its AVX-512 code, which can
+# calculate wrongly (RUSTSEC-2026-0620).
+[toolchain]
+channel = "stable"
+components = ["clippy", "rustfmt"]
