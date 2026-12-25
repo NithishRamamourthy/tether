@@ -32,6 +32,8 @@ connection.
 
 While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
+  S   to show the delay, frame rate and more, with two buttons. The mouse then belongs to this
+      machine, until you press it again to hide them
   X   to switch between the full screen and a window
   Q   to quit
 

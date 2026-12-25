@@ -127,6 +127,11 @@ pub fn cursor_changed(window: isize) {
     post(window, WM_CURSOR);
 }
 
+pub fn is_fullscreen(window: HWND) -> bool {
+    // SAFETY: a plain call. For a window that is gone it returns zero.
+    unsafe { GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CAPTION.0 == 0 }
+}
+
 /// Fills the display that the window is on, or goes back to a normal window.
 pub fn toggle_fullscreen(window: HWND) {
     let mut info = MONITORINFO {
@@ -139,8 +144,7 @@ pub fn toggle_fullscreen(window: HWND) {
         if !GetMonitorInfoW(monitor, &mut info).as_bool() {
             return;
         }
-        let is_fullscreen = GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CAPTION.0 == 0;
-        let (style, rect) = if is_fullscreen {
+        let (style, rect) = if is_fullscreen(window) {
             (WS_OVERLAPPEDWINDOW, centred(info.rcMonitor))
         } else {
             (WS_POPUP, info.rcMonitor)
