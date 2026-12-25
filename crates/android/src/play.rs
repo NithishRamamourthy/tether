@@ -169,7 +169,7 @@ impl Shared {
         self.frames.close();
     }
 
-    /// Tells once per session that there is something to see.
+    /// Tells once per connection that there is something to see.
     pub fn first_picture(&self) {
         if !self.shown.swap(true, Relaxed) {
             self.news.tell(&["shown"]);
@@ -396,6 +396,8 @@ async fn sessions(shared: Arc<Shared>, node: Node, host: DeviceId, reach: Reach)
             }
         };
         let at = session.connection.remote_address();
+        // The app says that it waits for a picture, until it hears of one.
+        shared.shown.store(false, Relaxed);
         shared.news.tell(&[
             "connected",
             &host.to_string(),

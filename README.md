@@ -31,9 +31,9 @@ The portable `.zip` does the same without installing.
 
 ### Android phone or TV
 
-One file serves both. It needs Android 10 or later.
+It needs Android 10 or later. Both downloads are the same app, which shows the interface that fits the device.
 
-1. Download `Tether-Android-….apk` from [Releases](../../releases) and open it on the phone or TV. Android asks you to allow installing from that source.
+1. Download `Tether-Android-Phone-….apk` or `Tether-Android-TV-….apk` from [Releases](../../releases) and open it on the device. Android asks you to allow installing from that source.
 2. On the PC, turn on **Allow connections** and choose **Show a code**.
 3. In the app, choose **Pair a PC** and type the code.
 
@@ -60,7 +60,26 @@ Choose **Extend to this laptop** for a second monitor, or **Control** to see and
 
 The measurements in the picture are from one laptop viewing itself.
 
+### On a phone
+
+![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
+
+**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects.
+
+| Home | Typing on the PC | Settings |
+|---|---|---|
+| ![Home page of the phone app with the PC's last picture](docs/images/phone-home.png) | ![The PC's desktop above the phone's keyboard, with Esc, Tab, Ctrl, Alt, Shift and Win](docs/images/phone-typing.png) | ![Settings for the on-screen gamepad and the trackpad](docs/images/phone-settings.png) |
+
 ### On a TV, or with a controller
+
+![Home page on the TV, with Play here, Desktop and Second monitor](docs/images/tv-home.png)
+
+| Menu while playing | Keyboard for the controller | What the buttons do |
+|---|---|---|
+| ![Menu beside the game, to switch between games and the desktop](docs/images/tv-menu.png) | ![On-screen keyboard below the PC's desktop](docs/images/tv-keyboard.png) | ![List of controller buttons and what each does on the desktop](docs/images/tv-controller.png) |
+
+The game and the desktop in these pictures are drawn examples, shown by the app in Android emulators.
+
 
 In the menus, the D-pad moves, A / ✕ chooses, B / ○ goes back. While connected, hold Menu / Options for the menu, where the controller is set to games or the desktop. On the desktop:
 
