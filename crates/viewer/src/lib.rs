@@ -6,12 +6,16 @@
 //! report thread:   loss, delay and input -> host
 //! sound thread:    buffered sound -> output device
 //! render thread:   Handoff -> decode -> present
+//! panel thread:    measurements -> picture that is drawn over the video
 //! ```
 
 pub mod assembler;
 mod controls;
 mod error;
 mod link;
+mod meter;
+mod paint;
+pub mod panel;
 mod render;
 pub mod simulate;
 pub mod stats;
@@ -30,6 +34,7 @@ use media::present::PresentMode;
 use media::{EncodedFrame, Gpu, Size};
 use net::media::Role;
 use net::{DeviceId, Node, Session, control};
+use panel::Panel;
 use proto::wire::{Control, CursorShape, CursorState, Start, VideoCodec};
 use stats::{Stats, Summary};
 use std::collections::BTreeMap;
@@ -69,6 +74,16 @@ pub struct Options {
     pub mute: bool,
     /// Do not send keyboard and mouse input.
     pub view_only: bool,
+    /// Show the panel with the measurements from the start.
+    pub measurements: bool,
+    /// Send the left mouse button as the right one, and the other way round.
+    pub swap_buttons: bool,
+    pub reverse_scroll: bool,
+    /// Send the Windows key, Alt+Tab and the like to the host. Otherwise this machine acts on
+    /// them.
+    pub windows_keys: bool,
+    /// Never more frames per second than this. The display's refresh rate limits them too.
+    pub max_fps: Option<u16>,
     /// Extend the host's desktop onto this display, instead of showing what the host shows.
     pub second_monitor: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
@@ -93,6 +108,11 @@ impl Default for Options {
             audio: true,
             mute: false,
             view_only: false,
+            measurements: false,
+            swap_buttons: false,
+            reverse_scroll: false,
+            windows_keys: true,
+            max_fps: None,
             second_monitor: false,
             wait_gpu: false,
             length: None,
@@ -127,6 +147,7 @@ struct Viewer {
     display_size: (u16, u16),
     frames: Handoff<Arrived>,
     stats: Mutex<Stats>,
+    panel: Arc<Panel>,
     /// `None` if the user wants no sound.
     sound: Option<Mutex<Sound>>,
     /// The size of the host's screen.
@@ -224,6 +245,7 @@ pub fn run(
         refresh_hz: display.refresh_hz().min(u32::from(u16::MAX)) as u16,
         frames: Handoff::new(usize::MAX),
         stats: Mutex::new(Stats::new(options.csv.is_some())),
+        panel: Arc::default(),
         sound: if options.audio {
             Some(Mutex::new(Sound::new()?))
         } else {
@@ -317,6 +339,12 @@ fn percent_lost(received: u64, expected: u64) -> f64 {
     (1.0 - received as f64 / expected.max(1) as f64).max(0.0) * 100.0
 }
 
+/// A second monitor gets this as its refresh rate, and no display has less than 24.
+fn frame_rate(refresh_hz: u16, limit: Option<u16>, second_monitor: bool) -> u16 {
+    let lowest = if second_monitor { 24 } else { 1 };
+    limit.map_or(refresh_hz, |limit| limit.max(lowest).min(refresh_hz))
+}
+
 /// Connects, and connects again whenever the connection is lost.
 async fn sessions(viewer: Arc<Viewer>, node: Node, host: DeviceId, addresses: Vec<SocketAddr>) {
     let mut connected_before = false;
@@ -373,7 +401,7 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
     let options = &viewer.options;
     let start = Control::Start(Start {
         codec: options.codec,
-        max_fps: viewer.refresh_hz,
+        max_fps: frame_rate(viewer.refresh_hz, options.max_fps, options.second_monitor),
         max_mbps: options.max_mbps.unwrap_or(0),
         audio: options.audio,
         second_monitor: options.second_monitor.then_some(viewer.display_size),
@@ -540,4 +568,18 @@ fn describe(
         recent.keyframes,
         recent.longest_freeze_ms,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_frame_rate_has_two_limits() {
+        assert_eq!(frame_rate(90, None, false), 90);
+        assert_eq!(frame_rate(90, Some(60), false), 60);
+        assert_eq!(frame_rate(90, Some(144), true), 90);
+        assert_eq!(frame_rate(90, Some(0), false), 1);
+        assert_eq!(frame_rate(90, Some(10), true), 24);
+    }
 }
