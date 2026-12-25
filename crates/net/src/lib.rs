@@ -18,5 +18,5 @@ pub use error::{Error, Result};
 pub use identity::{Device, DeviceId};
 pub use node::{Event, Node, PORT, Session};
 pub use pairing::Pin;
-pub use quinn::{Connection, ConnectionError};
+pub use quinn::{Connection, ConnectionError, RecvStream, SendStream};
 pub use store::Store;

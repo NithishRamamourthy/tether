@@ -1,4 +1,5 @@
-//! The identity and the paired devices, encrypted for the current Windows user.
+//! The identity and the paired devices, encrypted for the current Windows user, or for this
+//! machine if a Windows service has to read them before anyone signs in.
 
 use crate::identity::{Identity, clean_name};
 use crate::{Device, DeviceId, Error, Result};
@@ -7,13 +8,15 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
-    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    CRYPT_INTEGER_BLOB, CRYPTPROTECT_LOCAL_MACHINE, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    CryptUnprotectData,
 };
 use windows::core::PCWSTR;
 
 /// Reads the files on every use, because the UI, host and viewer are separate processes.
 pub struct Store {
     folder: PathBuf,
+    whole_machine: bool,
     writing: Mutex<()>,
 }
 
@@ -21,9 +24,57 @@ impl Store {
     pub fn open(folder: impl Into<PathBuf>) -> Result<Self> {
         let folder = folder.into();
         std::fs::create_dir_all(&folder)?;
-        Ok(Self {
-            folder,
+        Ok(Self::existing(folder))
+    }
+
+    /// Changes nothing on disk before something is written.
+    pub fn existing(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            folder: folder.into(),
+            whole_machine: false,
             writing: Mutex::new(()),
+        }
+    }
+
+    /// Any user of this machine can decrypt these files, so only the folder protects them. The
+    /// caller must have made sure that nobody but administrators can read or change it.
+    pub fn for_machine(protected: impl Into<PathBuf>) -> Self {
+        Self {
+            whole_machine: true,
+            ..Self::existing(protected)
+        }
+    }
+
+    /// The id of this device. Makes an identity on first use.
+    pub fn own_id(&self) -> Result<DeviceId> {
+        Ok(self.identity()?.id())
+    }
+
+    /// The id of this device, if it has one already.
+    pub fn id(&self) -> Result<Option<DeviceId>> {
+        Ok(self.saved_identity()?.map(|identity| identity.id()))
+    }
+
+    /// Becomes the same device as `other`, and also trusts `devices`. If this store belonged to
+    /// another identity, its devices know only that one, so they are forgotten.
+    ///
+    /// Only reads from `other`, because this may run with more rights than its owner has.
+    pub fn take_over(&self, other: &Store, devices: &[Device]) -> Result<()> {
+        let identity = other.saved_identity()?.ok_or(Error::Damaged("identity"))?;
+        if self.id().ok().flatten() != Some(identity.id()) {
+            // The devices go first. A crash in between must not leave them with a new identity.
+            let _guard = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            self.write("devices.bin", b"")?;
+            self.write("identity.bin", &identity.to_bytes())?;
+        }
+        devices.iter().try_for_each(|d| self.trust(d.clone()))
+    }
+
+    /// Trusts a device without a PIN. Only for one that a store of the same user trusts already.
+    pub fn trust(&self, device: Device) -> Result<()> {
+        self.add(Device {
+            name: clean_name(&device.name),
+            ..device
         })
     }
 
@@ -76,12 +127,20 @@ impl Store {
     /// identity would silently break every existing pairing.
     pub(crate) fn identity(&self) -> Result<Identity> {
         let _guard = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(bytes) = self.read("identity.bin", "identity")? {
-            return Identity::from_bytes(&bytes).ok_or(Error::Damaged("identity"));
+        if let Some(identity) = self.saved_identity()? {
+            return Ok(identity);
         }
         let identity = Identity::generate()?;
         self.write("identity.bin", &identity.to_bytes())?;
         Ok(identity)
+    }
+
+    fn saved_identity(&self) -> Result<Option<Identity>> {
+        let Some(bytes) = self.read("identity.bin", "identity")? else {
+            return Ok(None);
+        };
+        let identity = Identity::from_bytes(&bytes).ok_or(Error::Damaged("identity"))?;
+        Ok(Some(identity))
     }
 
     fn read(&self, file: &str, what: &'static str) -> Result<Option<Vec<u8>>> {
@@ -99,7 +158,7 @@ impl Store {
         let temporary = self
             .folder
             .join(format!("{file}.{}.tmp", std::process::id()));
-        std::fs::write(&temporary, protect(bytes)?)?;
+        std::fs::write(&temporary, protect(bytes, self.whole_machine)?)?;
         std::fs::rename(&temporary, self.folder.join(file))?;
         Ok(())
     }
@@ -123,7 +182,11 @@ fn take(output: CRYPT_INTEGER_BLOB) -> Vec<u8> {
     }
 }
 
-fn protect(bytes: &[u8]) -> Result<Vec<u8>> {
+fn protect(bytes: &[u8], whole_machine: bool) -> Result<Vec<u8>> {
+    let mut flags = CRYPTPROTECT_UI_FORBIDDEN;
+    if whole_machine {
+        flags |= CRYPTPROTECT_LOCAL_MACHINE;
+    }
     let mut output = CRYPT_INTEGER_BLOB::default();
     // SAFETY: the input blob describes a live slice that Windows only reads, and the output is a
     // valid local.
@@ -134,7 +197,7 @@ fn protect(bytes: &[u8]) -> Result<Vec<u8>> {
             None,
             None,
             None,
-            CRYPTPROTECT_UI_FORBIDDEN,
+            flags,
             &mut output,
         )?;
     }
@@ -202,6 +265,33 @@ mod tests {
         let file = std::fs::read(store.folder.join("identity.bin")).unwrap();
         let key = identity.key.secret_pkcs8_der();
         assert!(!file.windows(16).any(|w| w == &key[key.len() - 16..]));
+    }
+
+    #[test]
+    fn a_machine_store_takes_over_identity_and_devices() {
+        let (user, folder) = (store("user"), store("machine").folder);
+        let machine = Store::for_machine(&folder);
+        assert_eq!(machine.id().unwrap(), None);
+        let (a, b) = (device("PC"), device("Tablet"));
+        assert!(machine.take_over(&user, &[]).is_err());
+        assert_eq!(user.id().unwrap(), None);
+        user.own_id().unwrap();
+        user.add(a.clone()).unwrap();
+        machine.take_over(&user, std::slice::from_ref(&a)).unwrap();
+        assert_eq!(machine.id().unwrap(), user.id().unwrap());
+        assert_eq!(machine.devices().unwrap(), std::slice::from_ref(&a));
+
+        // More devices of the same user are added, and what was paired since then stays.
+        machine.add(b.clone()).unwrap();
+        machine.take_over(&user, &[]).unwrap();
+        assert_eq!(machine.devices().unwrap(), [a, b]);
+
+        // With another identity, the old devices would never get in anyway.
+        let other = store("other-user");
+        other.own_id().unwrap();
+        machine.take_over(&other, &[]).unwrap();
+        assert_eq!(machine.id().unwrap(), other.id().unwrap());
+        assert_eq!(machine.devices().unwrap(), []);
     }
 
     #[test]
