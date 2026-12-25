@@ -19,6 +19,8 @@ viewer = { path = "crates/viewer" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 ring = "0.17"
 thiserror = "2"
+# The overlay library for Direct3D 11 is not available for newer versions yet.
+eframe = { version = "0.35", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
 ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec"] }
 
 [workspace.dependencies.windows]
@@ -30,6 +32,7 @@ features = [
   "Win32_Graphics_Direct3D",
   "Win32_Graphics_Direct3D_Fxc",
   "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
@@ -41,6 +44,7 @@ features = [
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_Console",
   "Win32_System_LibraryLoader",
   "Win32_System_Performance",
   "Win32_System_Power",

@@ -165,7 +165,7 @@ async fn a_changed_identity_is_not_trusted() {
     // Same name and same place, but another key.
     let impostor = Peer::new("PC");
     let result = laptop.node.connect(&impostor.at(), pc.node.id()).await;
-    assert!(matches!(result, Err(Error::Connection(_))), "accepted");
+    assert!(matches!(result, Err(Error::WrongDevice)), "accepted");
     assert!(laptop.trusts(&pc) && !laptop.trusts(&impostor));
 }
 

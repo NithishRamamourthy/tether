@@ -1,0 +1,46 @@
+//! Lets paired devices view this one, for the command line and the window alike.
+
+use net::{Device, Event};
+use tokio::sync::mpsc::Receiver;
+use tokio::task::JoinHandle;
+
+pub enum Notice {
+    Paired(Device),
+    PairingFailed(net::Error),
+    /// The name, and the address it came from.
+    Viewing(String, String),
+    Left(String, Option<host::HostError>),
+}
+
+/// Runs until the node is gone. `options` is asked again for each viewer.
+pub async fn run(
+    events: &mut Receiver<Event>,
+    options: impl Fn() -> host::Options,
+    tell: impl Fn(Notice) + Clone + Send + 'static,
+) {
+    let mut current: Option<(net::Connection, JoinHandle<()>)> = None;
+    while let Some(event) = events.recv().await {
+        match event {
+            Event::Paired(device) => tell(Notice::Paired(device)),
+            Event::PairingFailed(error) => tell(Notice::PairingFailed(error)),
+            Event::Connected(session) => {
+                // One viewer at a time, and the newest wins: it is usually the same device,
+                // back after its connection broke.
+                if let Some((connection, serving)) = current.take() {
+                    connection.close(0u32.into(), b"");
+                    let _ = serving.await;
+                }
+                let name = session.device.name.clone();
+                let connection = session.connection.clone();
+                let address = connection.remote_address().to_string();
+                tell(Notice::Viewing(name.clone(), address));
+                let (options, tell) = (options(), tell.clone());
+                let serving = tokio::spawn(async move {
+                    let result = host::serve(session, options).await;
+                    tell(Notice::Left(name, result.err()));
+                });
+                current = Some((connection, serving));
+            }
+        }
+    }
+}

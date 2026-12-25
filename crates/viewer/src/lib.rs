@@ -77,6 +77,8 @@ pub struct Options {
     pub length: Option<Duration>,
     pub csv: Option<PathBuf>,
     pub simulation: Option<Simulation>,
+    /// Notify it to end the viewer from outside.
+    pub quit: Arc<Notify>,
 }
 
 impl Default for Options {
@@ -96,6 +98,7 @@ impl Default for Options {
             length: None,
             csv: None,
             simulation: None,
+            quit: Arc::default(),
         }
     }
 }
@@ -264,11 +267,19 @@ pub fn run(
             }
         }
     })?;
+    let quit = runtime.spawn({
+        let viewer = viewer.clone();
+        async move {
+            viewer.options.quit.notified().await;
+            window::finish(viewer.window);
+        }
+    });
     let sessions = runtime.spawn(sessions(viewer.clone(), node.clone(), host, addresses));
 
     let controls = controls::attach(viewer.clone(), &window);
     media::process::stay_awake();
     window.run();
+    quit.abort();
     drop(controls);
     viewer.stop();
     // The swapchain must be gone before the window is.

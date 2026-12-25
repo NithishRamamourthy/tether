@@ -1,19 +1,42 @@
-//! The command line. The windowed app will sit on the same functions.
+//! Without arguments, Tether opens its window. With them, it is a command line tool.
+
+mod backend;
+mod icon;
+mod scene;
+mod settings;
+mod share;
+mod system;
+mod theme;
+mod tray;
+mod window;
 
 use media::present::PresentMode;
 use net::discovery::{Change, Discovery, Found};
-use net::{DeviceId, Event, Node, PORT, Store};
+use net::{DeviceId, Node, PORT, Store};
 use proto::wire::VideoCodec;
+use share::Notice;
 use std::error::Error;
+use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Runtime;
-use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use windows::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+
+/// What the driver offers at first. Others are added when a viewer needs them.
+const USUAL_MODE: monitor::Mode = monitor::Mode {
+    width: 1920,
+    height: 1080,
+    hz: 60,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const HELP: &str = "\
+Without anything after it, tether opens its window. For the command line:
+
 On the machine to be seen:
   tether host                 waits for viewers, and shows a PIN for pairing
       --display N             display to share, counted from 0
@@ -62,6 +85,11 @@ fn main() {
 
 fn run() -> Result<()> {
     let mut arguments = Arguments(std::env::args().skip(1).collect());
+    if arguments.0.is_empty() {
+        media::process::prepare()?;
+        leave_console();
+        return window::run(&folder()?);
+    }
     let command = arguments.next().unwrap_or_default();
     match command.as_str() {
         "host" => {
@@ -100,6 +128,17 @@ fn run() -> Result<()> {
         _ => {
             println!("{HELP}");
             Ok(())
+        }
+    }
+}
+
+/// Older versions of Windows ignore our manifest and open a console for us. Closes it.
+fn leave_console() {
+    let mut processes = [0; 2];
+    // SAFETY: a valid array. One that others use as well belongs to a shell.
+    unsafe {
+        if GetConsoleProcessList(&mut processes) == 1 {
+            let _ = FreeConsole();
         }
     }
 }
@@ -146,11 +185,15 @@ impl Arguments {
     }
 }
 
+fn folder() -> Result<PathBuf> {
+    Ok(match std::env::var_os("TETHER_FOLDER") {
+        Some(folder) => folder.into(),
+        None => PathBuf::from(std::env::var("LOCALAPPDATA")?).join("Tether"),
+    })
+}
+
 fn store() -> Result<Store> {
-    Ok(Store::open(match std::env::var("TETHER_FOLDER") {
-        Ok(folder) => folder,
-        Err(_) => format!("{}\\Tether", std::env::var("LOCALAPPDATA")?),
-    })?)
+    Ok(Store::open(folder()?)?)
 }
 
 fn own_name() -> String {
@@ -196,11 +239,7 @@ fn display(mut arguments: Arguments) -> Result<()> {
             if monitor::is_installed() {
                 println!("The driver is installed already.");
             } else {
-                host::second::install(monitor::Mode {
-                    width: 1920,
-                    height: 1080,
-                    hz: 60,
-                })?;
+                host::second::install(USUAL_MODE)?;
                 println!("Installed the driver.");
             }
         }
@@ -229,7 +268,7 @@ fn display(mut arguments: Arguments) -> Result<()> {
 async fn serve(options: host::Options) -> Result<()> {
     let name = own_name();
     let (node, mut events) = Node::bind(anywhere(PORT), &name, store()?)?;
-    let _announced = Discovery::start(node.id(), &name, PORT)?;
+    let _announced = Discovery::start(node.id(), &name, Some(PORT))?;
     println!("{name} can be viewed by its paired devices. Press Ctrl+C to stop.");
     show_pin(&node)?;
     // Only a person at this machine gets to ask for another PIN. Showing one after a failed
@@ -243,43 +282,22 @@ async fn serve(options: host::Options) -> Result<()> {
             }
         }
     });
-    let mut current: Option<(net::Connection, JoinHandle<()>)> = None;
+    let sharing = share::run(
+        &mut events,
+        || options.clone(),
+        |notice| match notice {
+            Notice::Paired(device) => println!("Paired with {}", device.name),
+            Notice::PairingFailed(error) => println!("Pairing failed: {error}"),
+            Notice::Viewing(name, address) => println!("{name} is viewing, from {address}"),
+            Notice::Left(name, None) => println!("{name} left"),
+            Notice::Left(name, Some(error)) => println!("{name} left: {error}"),
+        },
+    );
+    tokio::pin!(sharing);
     loop {
-        let event = tokio::select! {
-            event = events.recv() => event,
-            Some(()) = enter.recv() => {
-                show_pin(&node)?;
-                continue;
-            }
-        };
-        let Some(event) = event else {
-            return Ok(());
-        };
-        match event {
-            Event::Paired(device) => println!("Paired with {}", device.name),
-            Event::PairingFailed(error) => println!("Pairing failed: {error}"),
-            Event::Connected(session) => {
-                // One viewer at a time, and the newest wins: it is usually the same device,
-                // back after its connection broke.
-                if let Some((connection, serving)) = current.take() {
-                    connection.close(0u32.into(), b"");
-                    let _ = serving.await;
-                }
-                let name = session.device.name.clone();
-                println!(
-                    "{name} is viewing, from {}",
-                    session.connection.remote_address()
-                );
-                let connection = session.connection.clone();
-                let options = options.clone();
-                let serving = tokio::spawn(async move {
-                    match host::serve(session, options).await {
-                        Ok(()) => println!("{name} left"),
-                        Err(error) => println!("{name} left: {error}"),
-                    }
-                });
-                current = Some((connection, serving));
-            }
+        tokio::select! {
+            () = &mut sharing => return Ok(()),
+            Some(()) = enter.recv() => show_pin(&node)?,
         }
     }
 }
@@ -355,6 +373,30 @@ fn view(mut arguments: Arguments) -> Result<()> {
         length: arguments.value("--seconds")?.map(Duration::from_secs),
         csv: arguments.value("--csv")?,
         simulation: arguments.value("--simulate")?,
+        quit: Arc::default(),
+    };
+    // The window that started us holds the other end of our input, and drops it to stop us.
+    if arguments.flag("--quit-with-input") {
+        let quit = options.quit.clone();
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            quit.notify_one();
+            // Nobody could stop a viewer that hangs now, so it must not outlive this.
+            std::thread::sleep(Duration::from_secs(5));
+            std::process::exit(1);
+        });
+    }
+    // The window knows already where the device is.
+    let known = match arguments.value::<DeviceId>("--device")? {
+        Some(id) => {
+            let at: String = arguments.value("--at")?.ok_or("--device needs --at")?;
+            let addresses = at
+                .split(',')
+                .map(str::parse)
+                .collect::<std::result::Result<_, _>>()?;
+            Some((id, addresses))
+        }
+        None => None,
     };
     let target = arguments.next();
     arguments.end()?;
@@ -363,9 +405,13 @@ fn view(mut arguments: Arguments) -> Result<()> {
     let runtime = Runtime::new()?;
     let _inside = runtime.enter();
     let node = client()?;
-    let (host, addresses) = runtime.block_on(find(&node, target.as_deref()))?;
+    let (host, addresses) = match known {
+        Some(known) => known,
+        None => runtime.block_on(find(&node, target.as_deref()))?,
+    };
     let report = viewer::run(runtime.handle(), node, host, addresses, options, |line| {
-        println!("{line}");
+        // Whoever reads this may be gone. `println` would panic then.
+        let _ = writeln!(std::io::stdout(), "{line}");
     })?;
 
     let summary = &report.summary;
@@ -421,7 +467,7 @@ async fn find(node: &Node, target: Option<&str>) -> Result<(DeviceId, Vec<Socket
 
 /// Looks for devices for a few seconds, or until one is `enough`.
 async fn search(node: &Node, enough: impl Fn(&Found) -> bool) -> Result<Vec<Found>> {
-    let mut discovery = Discovery::start(node.id(), &own_name(), node.address()?.port())?;
+    let mut discovery = Discovery::start(node.id(), &own_name(), None)?;
     let mut all: Vec<Found> = Vec::new();
     let _ = timeout(SEARCH, async {
         while let Some(change) = discovery.next().await {

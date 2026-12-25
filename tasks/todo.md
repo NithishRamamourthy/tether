@@ -87,6 +87,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T13. Main UI** (M, needs T8)
   - Accept: device list, pairing, connect, "Use as second monitor", quality settings and tray icon; keyboard navigable
   - Verify: pair and connect from a fresh state without the command line
+  - Built on 2026-12-25 and tested with two copies on the laptop: wrong and right code, connect, disconnect, restart, tray, second start, quit, both bitrate lists. Open: by hand on both machines, and "Extend" with the real driver
 - [ ] **T14. In-stream overlay** (S, needs T13)
   - Accept: shortcut shows latency by stage, fps, loss, bitrate, fullscreen and disconnect; costs under 0.5 ms per frame
   - Verify: benchmark with overlay on and off

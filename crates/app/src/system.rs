@@ -1,0 +1,63 @@
+//! What the window asks Windows.
+
+use eframe::egui::Color32;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumThreadWindows, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SystemParametersInfoW,
+};
+use windows::core::BOOL;
+
+/// Whether this machine has a battery.
+pub fn is_laptop() -> bool {
+    const NO_BATTERY: u8 = 128;
+    const UNKNOWN: u8 = 255;
+    let mut status = SYSTEM_POWER_STATUS::default();
+    // SAFETY: a valid local.
+    let known = unsafe { GetSystemPowerStatus(&mut status) }.is_ok();
+    known && status.BatteryFlag != UNKNOWN && status.BatteryFlag & NO_BATTERY == 0
+}
+
+/// Whether the user wants to see things move.
+pub fn wants_animations() -> bool {
+    let mut wanted = BOOL(1);
+    // SAFETY: this query writes one BOOL.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut wanted).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    wanted.as_bool()
+}
+
+/// Colors the title bars of this thread's windows. Before Windows 11 they stay as they are.
+pub fn color_title_bar(ground: Color32, text: Color32) {
+    let native = |c: Color32| COLORREF(u32::from_le_bytes([c.r(), c.g(), c.b(), 0]));
+    let colors = [native(ground), native(text)];
+    // SAFETY: the callback gets the address of the colors, which outlive the call.
+    unsafe {
+        let _ = EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(color_one),
+            LPARAM(colors.as_ptr() as isize),
+        );
+    }
+}
+
+unsafe extern "system" fn color_one(window: HWND, colors: LPARAM) -> BOOL {
+    // SAFETY: `color_title_bar` passes the address of two colors. Each has the stated size.
+    unsafe {
+        let colors = &*(colors.0 as *const [COLORREF; 2]);
+        for (what, color) in [DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR].iter().zip(colors) {
+            let size = size_of::<COLORREF>() as u32;
+            let _ = DwmSetWindowAttribute(window, *what, std::ptr::from_ref(color).cast(), size);
+        }
+    }
+    BOOL(1)
+}

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Tether style directions</title>
+<meta name="viewport" content="width=device-width">
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#dcdcde;color:#1b1b1f;font:16px/1.5 'Segoe UI Variable Text','Segoe UI',sans-serif;padding:0 max(16px,3vw) 60px}
+body.dark{background:#3a3a3f;color:#f4f4f6}
+header{position:sticky;top:0;z-index:5;background:inherit;display:flex;gap:10px 28px;flex-wrap:wrap;padding:14px 0;justify-content:center}
+.seg{display:flex;align-items:center;gap:4px}
+.seg button{font:inherit;font-size:15px;min-height:40px;padding:0 14px;border:0;border-radius:9px;background:transparent;color:inherit;cursor:pointer}
+.seg button[aria-pressed=true]{background:#1b1b1f;color:#fff}.dark .seg button[aria-pressed=true]{background:#f4f4f6;color:#1b1b1f}
+article{max-width:860px;margin:34px auto 64px}
+article>h2{font-size:26px;line-height:1.15;margin:0 0 4px;font-weight:600}article>p{margin:0 0 16px;max-width:62ch}
+.win{border-radius:12px;overflow:hidden;box-shadow:0 1px 2px #0003,0 24px 60px -18px #0007;background:var(--g);color:var(--t);font-family:var(--f);position:relative}
+.cap{height:36px;display:flex;align-items:center;padding:0 0 0 16px;font-size:13px;color:var(--q)}
+.cap svg{margin-left:auto}
+.win button,.kit button{font:inherit;cursor:pointer;border:0;min-height:46px;padding:0 22px;border-radius:var(--r);transition:filter .15s}
+.win button:hover,.kit button:hover{filter:brightness(1.08)}
+button:focus-visible{outline:3px solid var(--a);outline-offset:3px}
+.go{background:var(--a);color:var(--on);font-weight:600!important}
+.no{background:var(--s);color:var(--t)}
+nav{display:flex;gap:4px}nav button{background:transparent!important;color:var(--q);padding:0 14px!important}
+nav button.on{color:var(--t);font-weight:600!important}
+.q{color:var(--q)}
+/* the two screens */
+.desk{display:flex;align-items:flex-end;justify-content:center;gap:2.2%}
+.mon{width:52%}.lap{width:32.5%}
+.pane{display:block;width:100%;border-radius:8px;border:5px solid var(--z);background:var(--z);overflow:hidden;position:relative}
+.lap .pane{border-radius:9px 9px 0 0}
+.pane svg{display:block;width:100%;height:auto;border-radius:3px}
+.neck{width:16%;height:22px;margin:auto;background:linear-gradient(var(--z2),var(--z))}.foot{width:36%;height:5px;margin:auto;border-radius:4px 4px 0 0;background:var(--z)}
+.base{height:9px;margin:0 -6%;border-radius:2px 2px 9px 9px;background:linear-gradient(var(--z2),var(--z))}
+.lap .pane svg{transition:transform .7s cubic-bezier(.2,.8,.2,1),opacity .5s;transform:translateX(-101%);opacity:0}
+.linked .lap .pane svg{transform:none;opacity:1}
+.off{position:absolute;inset:0;background:var(--w);z-index:0;display:grid;place-items:center;color:#cfcbd6;font-size:14px;text-align:center;transition:opacity .3s}
+.lap svg{position:relative;z-index:1}
+.away .mon svg{filter:grayscale(1) brightness(.35)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.d1{--w:#33253a}.d2{--w:#232732}
+/* 1 Dusk */
+.d1{--f:'Segoe UI Variable Text','Segoe UI',sans-serif;--r:23px;--g:#f8ece6;--t:#33202f;--q:#785a6c;--s:#ecd8d0;--a:#b0375a;--on:#fff;--z:#3b2836;--z2:#6b5063}
+.dark .d1{--g:#2a1c2b;--t:#fbeee8;--q:#c9adbd;--s:#443145;--a:#ffb199;--on:#3a1420;--z:#120b13;--z2:#5a4359}
+.d1 .top{display:flex;justify-content:center}.d1 .desk{padding:22px 40px 0}
+.d1 .say{text-align:center;padding:26px 24px 34px}.d1 h3{font-family:'Sitka Heading',Sitka,Georgia,serif;font-size:42px;line-height:1.05;font-weight:400;margin:0 0 6px}
+.d1 .acts{display:flex;gap:10px;justify-content:center;margin-top:22px;flex-wrap:wrap}
+/* 2 Daylight */
+.d2{--f:'Segoe UI Variable Text','Segoe UI',sans-serif;--r:10px;--g:#fff;--t:#14171f;--q:#5b6270;--s:#eef0f3;--a:#1d4fd8;--on:#fff;--z:#1a1d24;--z2:#8d95a3}
+.dark .d2{--g:#171a21;--t:#f2f4f8;--q:#a4acba;--s:#2a2f3a;--a:#7fa5ff;--on:#0b1a44;--z:#05070a;--z2:#4a5160}
+.d2 .in{display:grid;grid-template-columns:minmax(0,.72fr) minmax(0,1.28fr);gap:26px;align-items:center;padding:26px 34px 34px}
+.d2 h3{font-family:'Segoe UI Variable Display','Segoe UI',sans-serif;font-size:46px;line-height:1;font-weight:600;margin:0 0 10px;letter-spacing:-.02em}
+.d2 .acts{display:grid;gap:8px;margin-top:26px}.d2 .bar{padding:0 20px}
+.d2 ul{list-style:none;margin:0;padding:6px 34px 14px;border-top:1px solid var(--s)}
+.d2 li,.row{display:flex;align-items:center;gap:12px;min-height:50px}.d2 li span:first-of-type{font-weight:500}.end{margin-left:auto}
+/* 3 Panorama */
+.d3{--f:Bahnschrift,'Segoe UI',sans-serif;--r:4px;--g:#f3f6f4;--t:#10262b;--q:#4a636a;--s:#dce6e3;--a:#0f5f6b;--on:#fff;--z:#10262b;--z2:#456}
+.dark .d3{--g:#0c2026;--t:#eef7f5;--q:#a3bfc3;--s:#1c3a42;--a:#ffd27a;--on:#3b2600;--z:#06151a;--z2:#456}
+.d3 .pic{position:relative}.d3 .pic>svg{display:block;width:100%;height:auto}
+.frame{position:absolute;border:3px solid #fff;border-radius:7px;color:#fff;transition:all .6s cubic-bezier(.2,.8,.2,1)}
+.away .pic svg{filter:grayscale(.9) brightness(.45)}.frame b{position:absolute;left:10px;top:8px;font-weight:500;font-size:14px;line-height:1.3;background:#0b2228d9;padding:4px 10px;border-radius:4px}
+.f1{left:5%;top:15%;width:51.5%;height:70%;box-shadow:0 0 0 2000px #06151a99}
+.d3 .pic{overflow:hidden}
+.f2{left:59%;top:33%;width:35%;height:52%;border-style:dashed;border-color:#ffffffb0}
+.linked .f2{border-style:solid;border-color:#fff}
+.linked .f1{box-shadow:none}.veil{position:absolute;inset:0;background:#06151a99;opacity:0;transition:opacity .5s}
+.d3 .low{display:flex;align-items:center;gap:20px;padding:22px 28px 26px;flex-wrap:wrap}
+.d3 h3{font-size:34px;line-height:1.05;font-weight:650;margin:0 0 4px}.d3 .acts{display:flex;gap:8px;margin-left:auto;flex-wrap:wrap}
+/* same parts, side by side */
+.kit{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;background:var(--g);color:var(--t);font-family:var(--f);border-radius:12px;padding:20px 24px;margin-top:14px;font-size:15px}
+.kit label{display:block;font-weight:500;margin-bottom:6px}
+.code{display:flex;gap:6px}.code i{flex:1;height:46px;display:grid;place-items:center;font-style:normal;font-size:21px;border-radius:min(var(--r),10px);background:var(--s)}
+.code i.now{box-shadow:inset 0 0 0 2px var(--a)}
+.tog{width:46px;height:26px;border-radius:13px;background:var(--a);position:relative;margin-left:auto;flex:none}.tog::after{content:"";position:absolute;right:3px;top:3px;width:20px;height:20px;border-radius:50%;background:var(--on)}
+@media(max-width:640px){.d2 .in{grid-template-columns:1fr}.kit{grid-template-columns:1fr}.d1 .desk{padding:16px 16px 0}.d3 .acts{margin:0}}
+</style></head><body>
+<header><div class="seg" id="look" role="group" aria-label="Theme"><button data-v="light">Light</button><button data-v="dark">Dark</button></div>
+<div class="seg" id="state" role="group" aria-label="State"><button data-v="ready">Ready</button><button data-v="linked">Second monitor on</button><button data-v="away">PC is off</button></div></header>
+<main id="m"></main>
+<script>{
+const P={
+dusk:{l:['#ffd9b8','#f59b8b','#fff3df','#d9738a','#a94c78','#6d2f63','#3f1d47'],d:['#3b2150','#c25a75','#ffd9a8','#8d3a6c','#5f2759','#3d1a45','#210f2b']},
+day:{l:['#8fc7f2','#dff1fb','#fffbe8','#7fb0c9','#4f93a3','#3b7a5e','#1f4f45'],d:['#12204a','#3f5fa3','#f3f1da','#34548c','#264274','#1a3059','#0e1c39']},
+sea:{l:['#74bcc4','#fbe6b9','#fff8e0','#6fa7a8','#3f8088','#1f5f6b','#0f3f4a'],d:['#0d3442','#e0a45f','#ffe9b8','#2d6470','#1c4c59','#123845','#0a242d']}};
+let n=0;
+const scene=(p,vb)=>{const g='g'+(++n);return `<svg viewBox="${vb}" aria-hidden="true"><defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${p[0]}"/><stop offset=".8" stop-color="${p[1]}"/></linearGradient></defs>
+<rect x="-60" y="-60" width="1160" height="560" fill="url(#${g})"/><circle cx="455" cy="165" r="46" fill="${p[2]}"/>
+<path fill="${p[3]}" d="M-60 230C40 150 110 130 190 190S330 260 410 190 540 120 640 190 800 250 880 180 1020 150 1100 190V500H-60Z"/>
+<path fill="${p[4]}" d="M-60 270C60 220 130 260 230 250S400 190 500 235 690 300 780 240 960 210 1100 260V500H-60Z"/>
+<path fill="${p[5]}" d="M-60 320C80 260 200 310 300 300S480 250 600 290 820 330 910 285 1040 270 1100 290V500H-60Z"/>
+<path fill="${p[6]}" d="M-60 350C60 330 160 300 280 335S520 350 640 325 860 360 1100 330V500H-60Z"/></svg>`};
+const desk=p=>`<div class="desk"><div class="mon"><div class="pane">${scene(p,'0 40 576 324')}</div><div class="neck"></div><div class="foot"></div></div>
+<div class="lap"><div class="pane" >${scene(p,'600 139 360 225')}<div class="off">This laptop</div></div><div class="base"></div></div></div>`;
+const T={ready:['PC','Online. 2560 × 1440 at 280 Hz','Extend to this laptop','Control PC'],linked:['PC and this laptop','One desktop, 4.8 ms apart','Remove second monitor','Sound on'],away:['PC','Off or on another network','Try again','Enter its address']};
+const cap=`<div class="cap">Tether<svg width="138" height="36" fill="none" stroke="currentColor" aria-hidden="true"><path d="M18 18h10M64 13h10v10H64zM110 13l10 10M120 13l-10 10"/></svg></div>`;
+const nav=`<nav><button class="on">Home</button><button>This laptop</button><button>Settings</button></nav>`;
+const kit=c=>`<div class="kit ${c}"><div><label>Pairing code</label><div class="code"><i>4</i><i>0</i><i>7</i><i class="now"></i><i></i><i></i></div></div>
+<div><label>Sound</label><div class="row" style="min-height:46px"><span class="q">Play the PC's sound here</span><span class="tog"></span></div></div>
+<div><label>Allow the laptop to connect?</label><div style="display:flex;gap:8px"><button class="go" style="padding:0 18px">Allow</button><button class="no" style="padding:0 18px">Not now</button></div></div></div>`;
+const root=document.getElementById('m');let look=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',state='ready';
+const h=location.hash.slice(1).split('-');if(h[1]){look=h[0];state=h[1]}
+function draw(){n=0;const k=look[0],[t,s,a,b]=T[state],acts=`<div class="acts"><button class="go" data-main>${a}</button><button class="no">${b}</button></div>`,c=state;
+document.body.className=look;
+root.innerHTML=`<article><h2>1. Dusk</h2><p>Warm and quiet, with your two screens in the middle and one question: extend or not.</p>
+<div class="win d1 ${c}">${cap}<div class="top">${nav}</div>${desk(P.dusk[k])}<div class="say"><h3>${t}</h3><span class="q">${s}</span>${acts}</div></div>${kit('d1')}</article>
+<article><h2>2. Daylight</h2><p>Crisp and familiar, closest to a good Windows or Mac app. Other devices sit in a list below.</p>
+<div class="win d2 ${c}">${cap}<div class="bar">${nav}</div><div class="in"><div><h3>${t}</h3><span class="q">${s}</span>${acts}</div>${desk(P.day[k])}</div>
+<ul><li><span>Old laptop</span><span class="q">Last seen yesterday</span><button class="no end">Connect</button></li><li><span>Pair a new device</span><button class="no end">Pair</button></li></ul></div>${kit('d2')}</article>
+<article><h2>3. Panorama</h2><p>The most striking. One wide view fills the window, and each screen is a frame on it.</p>
+<div class="win d3 ${c}">${cap}<div style="padding:0 14px 8px">${nav}</div><div class="pic">${scene(P.sea[k],'0 60 1000 400')}<div class="frame f1"><b>PC</b></div><div class="frame f2"><b>This laptop</b></div></div>
+<div class="low"><div><h3>${t}</h3><span class="q">${s}</span></div>${acts}</div></div>${kit('d3')}</article>`;
+root.querySelectorAll('[data-main]').forEach(x=>x.onclick=()=>{state=state==='linked'?'ready':'linked';sync()});
+for(const[id,v]of[['look',look],['state',state]])document.querySelectorAll('#'+id+' button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===v))}
+function sync(){const [t,s,a,b]=T[state];document.querySelectorAll('.win').forEach(w=>{w.classList.remove('ready','linked','away');w.classList.add(state);w.querySelector('h3').textContent=t;w.querySelector('h3+.q').textContent=s;const z=w.querySelectorAll('.acts button');z[0].textContent=a;z[1].textContent=b});
+document.querySelectorAll('#state button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.v===state))}
+document.querySelectorAll('#look button').forEach(x=>x.onclick=()=>{look=x.dataset.v;draw()});
+document.querySelectorAll('#state button').forEach(x=>x.onclick=()=>{state=x.dataset.v;sync()});
+draw()}</script></body></html>
