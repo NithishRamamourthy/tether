@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/net", "crates/proto", "crates/viewer", "tools/bench"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 publish = false
 license = "MIT"
@@ -45,6 +45,7 @@ features = [
   "Win32_Graphics_Gdi",
   "Win32_Media",
   "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_NetworkManagement_WindowsFirewall",

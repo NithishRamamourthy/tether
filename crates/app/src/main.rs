@@ -77,6 +77,10 @@ On the machine you sit at:
       --hide-from-capture --mute   for testing on a single machine
   tether forget               forgets every paired device
 
+When there is no sound:
+  tether sound                tells what this machine plays and whether it can be recorded;
+                              run it on both, on the machine to be seen while music plays
+
 The second monitor, on the machine that got one:
   tether display              tells whether it is there
   tether display remove       removes it; it also goes when the viewer leaves
@@ -149,6 +153,12 @@ fn run() -> Result<()> {
             Ok(())
         }
         "view" => view(arguments),
+        "sound" => {
+            arguments.end()?;
+            println!("Listening for five seconds...");
+            println!("{}", audio::check::run());
+            Ok(())
+        }
         "display" => display(arguments),
         "install" => install::install(arguments),
         "uninstall" => install::uninstall(arguments),

@@ -6,8 +6,10 @@
 //! ```
 
 pub mod capture;
+pub mod check;
 mod device;
 pub mod jitter;
+pub mod meters;
 pub mod playback;
 mod programs;
 mod sound;

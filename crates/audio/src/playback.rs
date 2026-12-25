@@ -2,26 +2,64 @@
 
 use crate::Sample;
 use crate::device::{DefaultDevice, Event, SoundThread, our_format};
+use crate::meters::Output as Mixer;
 use media::opus::SAMPLE_RATE;
 use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree};
-use windows::core::{GUID, Result};
+use windows::core::{Error, GUID, Result};
 
 const DEVICE_CHECK: Duration = Duration::from_millis(500);
+/// Failures in a row that are worth telling someone.
+const PROBLEM_AFTER: u32 = 4;
 /// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT.
 const FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 
+pub enum Problem {
+    /// The device, or this program in Windows' volume mixer, is muted or at zero.
+    Mute,
+    Failed(Error),
+}
+
 /// Plays what `fill` writes until `stopping` returns true, and follows changes of the output
-/// device.
-pub fn run(stopping: impl Fn() -> bool, mut fill: impl FnMut(&mut [Sample])) {
+/// device. `on_problem` hears why nobody can hear it.
+pub fn run(
+    stopping: impl Fn() -> bool,
+    mut fill: impl FnMut(&mut [Sample]),
+    mut on_problem: impl FnMut(Problem),
+) {
     let _thread = SoundThread::new();
+    let mut failures = 0u32;
+    let mut told = false;
     while !stopping() {
+        let on_start = || {
+            failures = 0;
+            if !told && is_mute() {
+                told = true;
+                on_problem(Problem::Mute);
+            }
+        };
         // An error means that the device is gone, or that there is none.
-        if play(&stopping, &mut fill).is_err() {
+        if let Err(error) = play(&stopping, &mut fill, on_start) {
+            failures += 1;
+            if failures == PROBLEM_AFTER {
+                on_problem(Problem::Failed(error));
+            }
             std::thread::sleep(DEVICE_CHECK);
         }
     }
+}
+
+fn is_mute() -> bool {
+    Mixer::read().is_ok_and(|mixer| {
+        let own = std::process::id();
+        let silenced = |p: &crate::meters::Program| p.muted || p.volume == 0.0;
+        mixer.is_mute()
+            || mixer
+                .programs
+                .iter()
+                .any(|p| p.process == own && silenced(p))
+    })
 }
 
 struct Output {
@@ -32,7 +70,12 @@ struct Output {
 }
 
 /// Returns when the device has changed.
-fn play(stopping: &impl Fn() -> bool, fill: &mut impl FnMut(&mut [Sample])) -> Result<()> {
+fn play(
+    stopping: &impl Fn() -> bool,
+    fill: &mut impl FnMut(&mut [Sample]),
+    on_start: impl FnOnce(),
+) -> Result<()> {
+    let mut on_start = Some(on_start);
     let device = DefaultDevice::open()?;
     let event = Event::new()?;
     // The quickest way does not convert the format, so not every device can use it.
@@ -66,6 +109,9 @@ fn play(stopping: &impl Fn() -> bool, fill: &mut impl FnMut(&mut [Sample])) -> R
                 client.Start()?;
                 started = true;
             }
+        }
+        if let Some(on_start) = on_start.take() {
+            on_start();
         }
         event.wait(20);
         if checked.elapsed() >= DEVICE_CHECK {

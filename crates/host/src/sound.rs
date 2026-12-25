@@ -55,6 +55,14 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
                 Problem::Failed(error) => {
                     format!("The other device's sound cannot be recorded: {error}")
                 }
+                Problem::Silent { mute: true } => "The other device is muted, and Windows there \
+                                                   records its sound only while it is not. \
+                                                   Turn up its volume."
+                    .into(),
+                Problem::Silent { mute: false } => "Something plays on the other device, but \
+                                                    Windows there does not let it be recorded. \
+                                                    It may be protected against copying."
+                    .into(),
             }));
         },
     );
