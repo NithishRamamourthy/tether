@@ -19,6 +19,7 @@ pub mod second;
 mod send;
 mod shared;
 mod sound;
+pub mod speaker;
 mod video;
 
 pub use error::{HostError, Result};
@@ -96,7 +97,11 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
     };
     session.connection.close(0u32.into(), b"");
     let removed = matches!(result, Ok(End::Removed));
-    let _ = tokio::task::spawn_blocking(move || second.release(ended || removed)).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        speaker::release(ended || removed);
+        second.release(ended || removed);
+    })
+    .await;
     // A lost connection is how every session ends.
     result.map(|_| ())
 }
@@ -135,9 +140,18 @@ async fn stream(
     start: Start,
     (second, matched): (Option<Display>, Option<Display>),
 ) -> Result<End> {
+    let address = session.connection.remote_address().ip();
+    let same_machine = address.is_loopback() || session.connection.local_ip() == Some(address);
     let (sender, receiver) = net::media::open(session, Role::Host, None)?;
     let port = sender.port()?;
-    let shared = Arc::new(Shared::new(options, second, matched, start, sender));
+    let shared = Arc::new(Shared::new(
+        options,
+        second,
+        matched,
+        start,
+        sender,
+        same_machine,
+    ));
     let stop = StopOnDrop(shared.clone());
     let (say, mut to_say) = unbounded_channel();
 

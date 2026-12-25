@@ -24,6 +24,8 @@ pub struct Shared {
     pub matched: Option<Display>,
     pub start: Start,
     pub sender: MediaSender,
+    /// The viewer runs here too, which happens only in tests.
+    pub same_machine: bool,
     pub frames: Handoff<EncodedFrame>,
     pub rate: Mutex<Rate>,
     stop: AtomicBool,
@@ -47,6 +49,7 @@ impl Shared {
         matched: Option<Display>,
         start: Start,
         sender: MediaSender,
+        same_machine: bool,
     ) -> Self {
         Self {
             options,
@@ -54,6 +57,7 @@ impl Shared {
             matched,
             start,
             sender,
+            same_machine,
             frames: Handoff::new(MAX_PENDING),
             rate: Mutex::new(Rate::new(0, Instant::now())),
             stop: AtomicBool::new(false),
