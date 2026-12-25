@@ -57,7 +57,17 @@ impl Link {
 
     /// Sends a key press or mouse movement to the host.
     pub fn input(&self, event: InputEvent) {
-        lock(&self.input).push(event);
+        self.inputs(&[event]);
+    }
+
+    /// Sends what belongs together in one packet.
+    pub fn inputs(&self, events: &[InputEvent]) {
+        {
+            let mut input = lock(&self.input);
+            for &event in events {
+                input.push(event);
+            }
+        }
         self.send_input();
     }
 

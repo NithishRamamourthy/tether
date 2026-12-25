@@ -269,6 +269,9 @@ impl Controls {
                 );
             }
         }
+        self.viewer
+            .pads
+            .input_is(self.taken.get() && self.focused.get());
     }
 
     /// Where the picture is in the window, or `None` before the first one.

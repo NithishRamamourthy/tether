@@ -2,30 +2,40 @@
 
 use crate::Result;
 use crate::shared::{Shared, lock};
-use input::{Inbox, Injector};
+use input::{Inbox, Injector, Pads};
 use net::media::MediaReceiver;
 use proto::packet::Kind;
-use proto::wire::{InputPacket, Report};
+use proto::wire::{Control, InputEvent, InputPacket, Report};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
 
 const TIMEOUT: Duration = Duration::from_millis(100);
 /// Let go of all keys if the viewer is silent for this long. It reports 40 times a second.
 const RELEASE_AFTER: Duration = Duration::from_millis(700);
 
-pub fn run(shared: &Shared, mut receiver: MediaReceiver) -> Result<()> {
+pub fn run(
+    shared: &Shared,
+    mut receiver: MediaReceiver,
+    say: UnboundedSender<Control>,
+) -> Result<()> {
     receiver.set_timeout(TIMEOUT)?;
     let mut inbox = Inbox::default();
     // Dropping it, however this function ends, releases what is held.
     let mut injector = Injector::default();
+    let mut pads = Pads::new(move |message| {
+        let _ = say.send(message);
+    });
     while !shared.stopping() {
         let Some(packet) = receiver.receive()? else {
             if shared.silence().is_some_and(|t| t > RELEASE_AFTER) {
                 injector.release_all();
+                pads.let_go(true);
             }
             continue;
         };
         shared.heard_now();
+        pads.let_go(false);
         // The peer is paired, but a malformed message is still only ignored.
         match packet.kind {
             Kind::Report => {
@@ -40,8 +50,10 @@ pub fn run(shared: &Shared, mut receiver: MediaReceiver) -> Result<()> {
                     && let Some(display) = *lock(&shared.display)
                 {
                     for &event in inbox.accept(&packet) {
-                        if !shared.options.view_only {
-                            injector.apply(event, display);
+                        match event {
+                            _ if shared.options.view_only => {}
+                            InputEvent::Pad { pad, change } => pads.apply(pad, change),
+                            _ => injector.apply(event, display),
                         }
                     }
                     shared.next_input.store(inbox.next, Relaxed);
