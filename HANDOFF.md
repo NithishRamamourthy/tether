@@ -32,7 +32,7 @@ At the last commit all tests passed (`cargo test --workspace`) and clippy and fm
 ### Measured on the laptop, streaming to itself through the real network path
 - 2880x1800 at 90 fps, 58 Mbit/s: 14.0 ms captured to presented (median, GPU finished), 17.1 ms p95.
 - Simulated 2% loss: longest freeze 19 ms, nothing beyond repair. 20 Mbit/s limit: 40 ms.
-- Input: about 1.2 ms from a key press on the viewer to its injection on the host.
+- Input: 0.6 ms (keys) and 1.5 ms (mouse) from the viewer to its injection on the host, medians.
 - Sound: about 18 ms buffered on the real device. A simulated half hour with 150 ppm of drift stayed at 13 ms.
 
 ### Measured on the laptop
@@ -51,6 +51,9 @@ Same loopback, 2560x1440 at 280 fps, one run each ([details](docs/benchmarks/REA
 1. Copy `dist/tether.zip` to the PC and follow its README.txt: pair, view in both directions, and measure over cable and Wi-Fi.
 2. By hand: typing, Win key, Alt+Tab, a game, pointer shapes, and switching the output device during sound.
 3. By hand, while streaming: a resolution change, a UAC prompt, Win+L.
+
+### Open question
+After the host's pointer was hidden and shown again, normal mouse movements once stopped reaching the viewer's window. The suspect was unregistering raw input, so it now stays registered. **Not yet confirmed**: the laptop locked first. To check: play a game that hides the pointer, close it, and see whether the mouse still works.
 
 ## Commands
 
@@ -119,6 +122,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - TLS uses `aws-lc-rs` for post-quantum key exchange; media packets and pairing proofs use `ring`.
 
 **Tooling**
+- Each new path of a listening program brings up a Windows Firewall prompt, which only the user should answer. The laptop's Wi-Fi is marked public.
 - The Rust crates `shiguredo_amf` and `shiguredo_vpl` are Linux-only, so encoding goes through FFmpeg.
 - `egui-directx11` 0.13 targets egui 0.35. Pin egui and eframe to 0.35 for T13 and T14.
 - `windows` is 0.101 and rustls is 0.23. Check signatures in `~/.cargo/registry`.

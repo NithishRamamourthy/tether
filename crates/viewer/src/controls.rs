@@ -75,6 +75,16 @@ pub fn attach(viewer: Arc<Viewer>, window: &Window) -> Attached {
     CONTROLS.set(Some(controls.clone()));
     // SAFETY: a timer for a window of this thread. It ends with the window.
     unsafe { SetTimer(Some(controls.window), FOCUS_TIMER, FOCUS_INTERVAL, None) };
+    let device = RAWINPUTDEVICE {
+        // Generic desktop controls, mouse.
+        usUsagePage: 1,
+        usUsage: 2,
+        dwFlags: RAWINPUTDEVICE_FLAGS(0),
+        hwndTarget: controls.window,
+    };
+    // SAFETY: one valid structure of the stated size, for a window of this thread. Without it,
+    // only the relative mode is missing.
+    let _ = unsafe { RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32) };
     controls.check_focus();
     Attached
 }
@@ -189,24 +199,6 @@ impl Controls {
         let cursor = *lock(&self.viewer.host_cursor);
         let relative = self.taken.get() && self.focused.get() && cursor.is_some_and(|c| !c.visible);
         if self.relative.replace(relative) != relative {
-            let device = RAWINPUTDEVICE {
-                // Generic desktop controls, mouse.
-                usUsagePage: 1,
-                usUsage: 2,
-                dwFlags: if relative {
-                    RAWINPUTDEVICE_FLAGS(0)
-                } else {
-                    RIDEV_REMOVE
-                },
-                hwndTarget: if relative {
-                    self.window
-                } else {
-                    HWND::default()
-                },
-            };
-            // SAFETY: one valid structure of the stated size, for a window of this thread.
-            let _ =
-                unsafe { RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32) };
             if relative {
                 self.hold_pointer();
             } else {

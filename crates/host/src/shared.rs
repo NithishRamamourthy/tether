@@ -49,7 +49,11 @@ impl Shared {
             broken: AtomicU64::new(0),
             last_frame: AtomicU32::new(0),
             next_input: AtomicU32::new(0),
-            cursor: Mutex::default(),
+            // Until it has been looked at, do not claim that a program hides it.
+            cursor: Mutex::new(CursorState {
+                visible: true,
+                ..Default::default()
+            }),
             display: Mutex::default(),
             echo: Mutex::default(),
         }

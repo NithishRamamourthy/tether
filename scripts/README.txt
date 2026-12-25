@@ -7,7 +7,9 @@ Copy this folder to both machines. Open a terminal in it.
 
      .\tether host
 
-   Windows asks about the firewall the first time. Allow it on private networks.
+   Windows asks about the firewall the first time. Allow it for the kind of network that you
+   use. Windows marks many home networks as "public", so if in doubt, allow both kinds. Other
+   devices on the network can then reach Tether, but only paired ones get in.
    A six-digit PIN appears. Leave this window open.
 
 2. On the machine you sit at, once:
