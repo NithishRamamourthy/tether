@@ -1,5 +1,6 @@
 //! What the window remembers, in a text file with one `name = value` per line.
 
+use mouse::Side;
 use net::discovery::Kind;
 use net::{Device, DeviceId};
 use std::collections::BTreeMap;
@@ -12,11 +13,49 @@ const ADDRESS: &str = "address.";
 const NAME: &str = "name.";
 const SEEN: &str = "seen.";
 const KIND: &str = "kind.";
+const SIDE: &str = "side.";
 const SHARE: &str = "share";
 const MAX_NAME: usize = 40;
 
+/// What to use the other device for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Purpose {
+    /// One mouse and keyboard for both.
+    Mouse,
+    /// This screen extends the other one's desktop.
+    #[default]
+    SecondMonitor,
+    Control,
+}
+
+const PURPOSES: [(&str, Purpose); 3] = [
+    ("mouse", Purpose::Mouse),
+    ("second monitor", Purpose::SecondMonitor),
+    ("control", Purpose::Control),
+];
+const SIDES: [(&str, Side); 4] = [
+    ("left", Side::Left),
+    ("right", Side::Right),
+    ("above", Side::Above),
+    ("below", Side::Below),
+];
+
+fn word<T: PartialEq>(all: &[(&'static str, T)], one: &T) -> String {
+    let known = all.iter().find(|(_, other)| other == one);
+    known.map_or(String::new(), |(word, _)| (*word).into())
+}
+
+fn meaning<T: Copy>(all: &[(&'static str, T)], word: &str) -> Option<T> {
+    all.iter().find(|(w, _)| *w == word).map(|(_, one)| *one)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    pub purpose: Purpose,
+    /// Share the mouse again whenever the device is there with which it was shared last.
+    pub mouse_by_itself: bool,
+    /// The id of that device.
+    pub mouse_with: Option<String>,
     pub view_mbps: Option<u16>,
     pub view_fps: Option<u16>,
     pub av1: bool,
@@ -42,6 +81,10 @@ pub struct Settings {
     pub share_clipboard: bool,
     /// Let paired phones use the panel.
     pub share_panel: bool,
+    /// The shared mouse leaves this device only after a push against the edge.
+    pub share_mouse_push: bool,
+    /// The shared mouse stays in a game that fills the screen.
+    pub share_mouse_games: bool,
     pub tray: bool,
     /// Where each paired device was last found, for networks where discovery cannot reach.
     pub addresses: BTreeMap<String, Vec<SocketAddr>>,
@@ -50,11 +93,15 @@ pub struct Settings {
     /// When each paired device was last there, in seconds since 1970.
     pub seen: BTreeMap<String, u64>,
     pub kinds: BTreeMap<String, Kind>,
+    pub sides: BTreeMap<String, Side>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            purpose: Purpose::default(),
+            mouse_by_itself: true,
+            mouse_with: None,
             view_mbps: None,
             view_fps: None,
             av1: false,
@@ -76,11 +123,14 @@ impl Default for Settings {
             share_view_only: false,
             share_clipboard: true,
             share_panel: true,
+            share_mouse_push: true,
+            share_mouse_games: true,
             tray: true,
             addresses: BTreeMap::new(),
             names: BTreeMap::new(),
             seen: BTreeMap::new(),
             kinds: BTreeMap::new(),
+            sides: BTreeMap::new(),
         }
     }
 }
@@ -123,6 +173,11 @@ impl Settings {
         for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
             let (name, value) = (name.trim(), value.trim());
             match name {
+                "purpose" => all.purpose = meaning(&PURPOSES, value).unwrap_or_default(),
+                "mouse_by_itself" => read(value, &mut all.mouse_by_itself),
+                "mouse_with" => {
+                    all.mouse_with = Some(value.into()).filter(|id: &String| !id.is_empty())
+                }
                 "view_mbps" => read_limit(value, &mut all.view_mbps),
                 "view_fps" => read_limit(value, &mut all.view_fps),
                 "av1" => read(value, &mut all.av1),
@@ -144,6 +199,8 @@ impl Settings {
                 "share_view_only" => read(value, &mut all.share_view_only),
                 "share_clipboard" => read(value, &mut all.share_clipboard),
                 "share_panel" => read(value, &mut all.share_panel),
+                "share_mouse_push" => read(value, &mut all.share_mouse_push),
+                "share_mouse_games" => read(value, &mut all.share_mouse_games),
                 "tray" => read(value, &mut all.tray),
                 _ => {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
@@ -153,6 +210,9 @@ impl Settings {
                         all.names.insert(id.into(), value.into());
                     } else if let Some(id) = name.strip_prefix(SEEN) {
                         all.seen.extend(value.parse().map(|at| (id.into(), at)));
+                    } else if let Some(id) = name.strip_prefix(SIDE) {
+                        all.sides
+                            .extend(meaning(&SIDES, value).map(|side| (id.into(), side)));
                     } else if let Some(id) = name.strip_prefix(KIND) {
                         all.kinds
                             .extend(Kind::parse(value).map(|kind| (id.into(), kind)));
@@ -167,6 +227,9 @@ impl Settings {
         let on = |on: bool| on.to_string();
         let mut text = String::new();
         for (key, value) in [
+            ("purpose", word(&PURPOSES, &self.purpose)),
+            ("mouse_by_itself", on(self.mouse_by_itself)),
+            ("mouse_with", self.mouse_with.clone().unwrap_or_default()),
             ("view_mbps", limit(self.view_mbps)),
             ("view_fps", limit(self.view_fps)),
             ("av1", on(self.av1)),
@@ -188,6 +251,8 @@ impl Settings {
             ("share_view_only", on(self.share_view_only)),
             ("share_clipboard", on(self.share_clipboard)),
             ("share_panel", on(self.share_panel)),
+            ("share_mouse_push", on(self.share_mouse_push)),
+            ("share_mouse_games", on(self.share_mouse_games)),
             ("tray", on(self.tray)),
         ] {
             text += &format!("{key} = {value}\n");
@@ -201,6 +266,9 @@ impl Settings {
         }
         for (id, at) in &self.seen {
             text += &format!("{SEEN}{id} = {at}\n");
+        }
+        for (id, side) in &self.sides {
+            text += &format!("{SIDE}{id} = {}\n", word(&SIDES, side));
         }
         for (id, kind) in &self.kinds {
             text += &format!("{KIND}{id} = {}\n", kind.word());
@@ -226,6 +294,20 @@ impl Settings {
         }
     }
 
+    /// What concerns the shared mouse on this device.
+    pub fn mouse_options(&self) -> mouse::Options {
+        mouse::Options {
+            push: self.share_mouse_push,
+            stay_in_games: self.share_mouse_games,
+        }
+    }
+
+    /// Where this device stands, seen from the other one.
+    pub fn side(&self, id: DeviceId) -> Side {
+        let side = self.sides.get(&id.to_string()).copied();
+        side.unwrap_or(Side::Right)
+    }
+
     /// Whether the device was ever seen to offer its screen. Phones never do.
     pub fn is_viewable(&self, id: DeviceId) -> bool {
         self.addresses
@@ -239,6 +321,10 @@ impl Settings {
         self.names.remove(&id);
         self.seen.remove(&id);
         self.kinds.remove(&id);
+        self.sides.remove(&id);
+        if self.mouse_with.as_ref() == Some(&id) {
+            self.mouse_with = None;
+        }
     }
 
     /// Takes over what is known about devices, which changes while a page shows older settings.
@@ -247,6 +333,8 @@ impl Settings {
         self.names = other.names.clone();
         self.seen = other.seen.clone();
         self.kinds = other.kinds.clone();
+        self.sides = other.sides.clone();
+        self.mouse_with = other.mouse_with.clone();
     }
 
     /// Only what concerns being viewed. All those names start with `share`.
@@ -307,6 +395,9 @@ mod tests {
     #[test]
     fn settings_survive_saving() {
         let mut settings = Settings {
+            purpose: Purpose::Mouse,
+            mouse_by_itself: false,
+            mouse_with: Some("ab".into()),
             view_mbps: Some(60),
             view_fps: Some(120),
             av1: true,
@@ -328,11 +419,14 @@ mod tests {
             share_view_only: true,
             share_clipboard: false,
             share_panel: false,
+            share_mouse_push: false,
+            share_mouse_games: false,
             tray: false,
             addresses: BTreeMap::new(),
             names: [("ab".into(), "My = PC é".into())].into(),
             seen: [("ab".into(), 1_798_000_000)].into(),
             kinds: [("ab".into(), Kind::Laptop)].into(),
+            sides: [("ab".into(), Side::Above)].into(),
         };
         settings.addresses.insert(
             "ab".into(),

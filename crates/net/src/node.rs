@@ -27,6 +27,7 @@ const REFUSED: u8 = 0;
 pub enum Event {
     Connected(Session),
     Panel(Panel),
+    Mouse(Mouse),
     Paired(Device),
     PairingFailed(Error),
 }
@@ -51,6 +52,20 @@ impl Panel {
     /// Tells the other side that there is none, at least now.
     pub fn refuse(self) {
         Close::NoPanel.close(&self.connection);
+    }
+}
+
+/// An open connection to a paired computer that shares its mouse and keyboard with this one.
+pub struct Mouse {
+    pub device: Device,
+    pub connection: Connection,
+    pub stream: (SendStream, RecvStream),
+}
+
+impl Mouse {
+    /// Tells the other side that this is not wanted, at least now.
+    pub fn refuse(self) {
+        Close::NoMouse.close(&self.connection);
     }
 }
 
@@ -158,8 +173,34 @@ impl Node {
 
     /// Opens the panel of a paired device. An older one refuses with [`Error::TooOld`].
     pub async fn panel(&self, addresses: &[SocketAddr], id: DeviceId) -> Result<Panel> {
+        let (device, connection, stream) = self.open(addresses, id, tls::PANEL).await?;
+        Ok(Panel {
+            device,
+            connection,
+            stream,
+        })
+    }
+
+    /// Shares the mouse and keyboard with a paired computer. An older one refuses with
+    /// [`Error::TooOld`].
+    pub async fn mouse(&self, addresses: &[SocketAddr], id: DeviceId) -> Result<Mouse> {
+        let (device, connection, stream) = self.open(addresses, id, tls::MOUSE).await?;
+        Ok(Mouse {
+            device,
+            connection,
+            stream,
+        })
+    }
+
+    /// Connects to a paired device for something with a single stream.
+    async fn open(
+        &self,
+        addresses: &[SocketAddr],
+        id: DeviceId,
+        protocol: &[u8],
+    ) -> Result<(Device, Connection, (SendStream, RecvStream))> {
         let device = self.0.store.find(id)?.ok_or(Error::NotPaired)?;
-        let connection = self.0.dial(addresses, &[tls::PANEL], Some(id)).await?;
+        let connection = self.0.dial(addresses, &[protocol], Some(id)).await?;
         let greet = async {
             let mut stream = connection.open_bi().await?;
             stream.0.write_all(&[READY]).await?;
@@ -169,11 +210,7 @@ impl Node {
         let stream = timeout(HANDSHAKE_LIMIT, greet)
             .await
             .unwrap_or(Err(Error::Unreachable))?;
-        Ok(Panel {
-            device,
-            connection,
-            stream,
-        })
+        Ok((device, connection, stream))
     }
 
     /// Tells a paired device how to wake this one, and learns the same about it. If this works,
@@ -310,7 +347,8 @@ impl Inner {
                     text: protocol.as_deref() == Some(tls::SESSION),
                 })))
             }
-            Some(tls::PANEL) => {
+            Some(which @ (tls::PANEL | tls::MOUSE)) => {
+                let is_panel = which == tls::PANEL;
                 // Checked before a single stream is accepted.
                 let Some(device) = self.store.find(tls::peer_id(&connection)?)? else {
                     Close::NotPaired.close(&connection);
@@ -318,9 +356,11 @@ impl Inner {
                 };
                 let greet = async {
                     let mut stream = connection.accept_bi().await?;
-                    // This one is all that a panel needs.
-                    connection.set_max_concurrent_bi_streams(0u8.into());
-                    connection.set_max_concurrent_uni_streams(0u8.into());
+                    // This one is all that a panel needs. With the mouse goes the clipboard.
+                    if is_panel {
+                        connection.set_max_concurrent_bi_streams(0u8.into());
+                        connection.set_max_concurrent_uni_streams(0u8.into());
+                    }
                     read_ready(&mut stream.1).await?;
                     stream.0.write_all(&[READY]).await?;
                     Ok::<_, Error>(stream)
@@ -328,11 +368,19 @@ impl Inner {
                 let stream = timeout(HANDSHAKE_LIMIT, greet)
                     .await
                     .unwrap_or(Err(Error::Unreachable))?;
-                Ok(Some(Event::Panel(Panel {
-                    device,
-                    connection,
-                    stream,
-                })))
+                Ok(Some(if is_panel {
+                    Event::Panel(Panel {
+                        device,
+                        connection,
+                        stream,
+                    })
+                } else {
+                    Event::Mouse(Mouse {
+                        device,
+                        connection,
+                        stream,
+                    })
+                }))
             }
             Some(tls::GREETING) => {
                 // Checked before a single stream is accepted.
@@ -483,6 +531,14 @@ mod tests {
         same.refuse();
         let ended: Error = panel.connection.closed().await.into();
         assert!(matches!(ended, Error::NoPanel));
+        // The same way in, but told apart.
+        let mouse = phone.mouse(&addresses, pc.id()).await.unwrap();
+        let Some(Event::Mouse(same)) = events.recv().await else {
+            panic!("no mouse");
+        };
+        same.refuse();
+        let ended: Error = mouse.connection.closed().await.into();
+        assert!(matches!(ended, Error::NoMouse));
         // An older version refuses what it does not know.
         let node = &phone.0;
         let unknown = node.dial(&addresses, &[b"tether-other/1"], None).await;

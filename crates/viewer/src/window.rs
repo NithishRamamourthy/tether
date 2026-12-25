@@ -21,6 +21,9 @@ const ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 /// Closes the window from another thread. The numbers below `WM_APP` belong to Windows.
 const WM_FINISH: u32 = WM_APP + 1;
 
+/// Pauses from another thread, or goes on.
+const WM_PAUSE: u32 = WM_APP + 3;
+
 /// The host's cursor changed.
 const WM_CURSOR: u32 = WM_APP + 2;
 
@@ -118,22 +121,39 @@ pub fn set_title(window: isize, title: &str) {
 }
 
 pub fn finish(window: isize) {
-    post(window, WM_FINISH);
+    post(window, WM_FINISH, 0);
 }
 
-fn post(window: isize, message: u32) {
+pub fn pause(window: isize, paused: bool) {
+    post(window, WM_PAUSE, paused.into());
+}
+
+fn post(window: isize, message: u32, value: usize) {
     let window = HWND(window as *mut _);
     // SAFETY: plain values; a stale handle is reported as an error.
-    let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
+    let _ = unsafe { PostMessageW(Some(window), message, WPARAM(value), LPARAM(0)) };
 }
 
 pub fn cursor_changed(window: isize) {
-    post(window, WM_CURSOR);
+    post(window, WM_CURSOR, 0);
 }
 
 pub fn is_fullscreen(window: HWND) -> bool {
     // SAFETY: a plain call. For a window that is gone it returns zero.
     unsafe { GetWindowLongPtrW(window, GWL_STYLE) as u32 & WS_CAPTION.0 == 0 }
+}
+
+/// Gets out of the way, or comes back to the front.
+pub fn minimise(window: HWND, away: bool) {
+    // SAFETY: plain calls for a window of this thread.
+    unsafe {
+        if away {
+            let _ = ShowWindow(window, SW_MINIMIZE);
+        } else {
+            let _ = ShowWindow(window, SW_RESTORE);
+            let _ = SetForegroundWindow(window);
+        }
+    }
 }
 
 /// Fills the display that the window is on, or goes back to a normal window.
@@ -185,6 +205,10 @@ extern "system" fn window_procedure(
 ) -> LRESULT {
     if message == WM_CURSOR {
         controls::cursor_changed();
+        return LRESULT(0);
+    }
+    if message == WM_PAUSE {
+        controls::pause(wparam.0 != 0);
         return LRESULT(0);
     }
     if let Some(result) = controls::handle(message, wparam, lparam) {

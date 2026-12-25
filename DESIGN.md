@@ -1,8 +1,8 @@
 # Design: Dusk
 
-Warm and calm. Your two screens stand in the middle, and below them is one clear thing to do.
-The mockup is `design/styles.html`, style 1. The code is `crates/app/src/theme.rs` (colors, type,
-parts) and `scene.rs` (the drawing).
+Warm and calm. Your two screens stand in a landscape at dusk, and below them is one clear thing to
+do. The user chose it on 2026-12-26; the mockup is `design/dusk-landscape.html`. The code is `crates/app/src/theme.rs` (colors, type,
+parts), `scene.rs` (the landscape and the screens) and `window/home.rs`.
 
 ## The idea
 
@@ -16,7 +16,7 @@ that is off, and the same picture twice means remote control.
 |---|---|---|
 | Ground | `#f8ece6` | `#2a1c2b` |
 | Text | `#33202f` | `#fbeee8` |
-| Quiet text | `#785a6c` | `#c9adbd` |
+| Quiet text | `#715366` | `#c9adbd` |
 | Soft fill: quiet buttons, fields | `#ecd8d0` | `#443145` |
 | Accent: the main action, switches that are on, focus | `#b0375a` | `#ffb199` |
 | Text on the accent | `#ffffff` | `#3a1420` |
@@ -34,7 +34,9 @@ action. If a font is missing, the built-in one takes its place.
 ## Shapes and space
 
 - Buttons are pills, 44 high. Fields for digits have corners of 10. No borders, no shadows.
-- Space comes in 4, 8, 16, 24 and 32. Pages other than Home are one column, 600 wide.
+- Space comes in 4, 8, 16, 24 and 32.
+- Pages other than Home are a sheet at the right, 600 wide, beside a small Home. In a narrow window
+  the sheet covers all.
 - Rows are separated by space and a thin line, not by boxes.
 
 ## Parts
@@ -43,6 +45,10 @@ action. If a font is missing, the built-in one takes its place.
 - **Quiet button:** soft fill. For everything else, also for what deletes; that asks once more.
 - **Switch:** accent when on, soft when off, always beside its name.
 - **Menu at the top:** plain text; the current page is semibold and in the full text color.
+- **The screens:** the laptop stands where it stands in the room. It can be dragged, or moved with
+  the arrow keys. The glowing line between the screens is where the mouse crosses.
+- **What for:** Share mouse, Second monitor or Control, always in this order, with one main button
+  for Start, Pause or Resume.
 - **Motion:** only the wallpaper and the switches move. Nothing does if Windows has animations off.
 
 ## Never

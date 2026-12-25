@@ -87,7 +87,9 @@ While viewing, hold Ctrl+Alt+Shift and press
       machine, until you press it again to hide them
   X   to switch between the full screen and a window
   End or Delete   to press Ctrl+Alt+Del on the other machine, if it can be reached before sign-in
-  Q   to quit
+  Q   to pause, and to go on. Meanwhile this machine has its keyboard and mouse, and
+      the connection and the second monitor stay
+  W   to stop
 
 Known limits
   - Windows ignores the viewer's input while a program with administrator rights is in front,

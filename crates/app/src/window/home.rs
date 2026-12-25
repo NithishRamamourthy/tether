@@ -1,43 +1,60 @@
-//! The first page: the other device in the middle, and all paired ones below.
+//! The first page: the other device in the middle, and what to do with it below. The landscape
+//! around it says how that device is, and stays there while another page is open.
 
-use super::{App, Page, centered, column, note, row};
+use super::{App, Page, centered, note, row};
 use crate::backend::unix_time;
 use crate::backend::why::Why;
-use crate::scene::{self, Desk, Link};
-use crate::settings::Settings;
+use crate::mice::Shared;
+use crate::scene::{self, Desk, Link, Sky};
+use crate::settings::{Purpose, Settings};
 use crate::system;
 use crate::tailscale::Route;
-use crate::theme::{main_button, palette, strong, title};
+use crate::theme::{self, Icon, heading, main_button, palette, strong, title};
 use eframe::egui::{
-    self, Align, Button, CornerRadius, Key, Layout, Margin, Pos2, Rect, RichText, Spinner, Stroke,
-    StrokeKind, TextEdit, Ui, vec2,
+    self, Align, Button, Color32, CornerRadius, Frame, Key, Layout, Margin, Rect, RichText, Sense,
+    Spinner, Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
+use mouse::Side;
 use net::discovery::Kind;
 use net::{Device, DeviceId};
 
-/// The height of a row in the list, with its line.
-const ROW: f32 = 70.0;
-const CONTROLS: f32 = 300.0;
+const CONTROLS: f32 = 250.0;
+/// Below the menu.
+pub(super) const TOP: f32 = 76.0;
+const DOCK_RADIUS: u8 = 28;
 
 /// What the page shows, copied so that nothing stays locked while it is drawn.
-struct Now {
-    settings: Settings,
-    devices: Vec<Device>,
+pub(super) struct Now {
+    pub settings: Settings,
+    pub devices: Vec<Device>,
     online: Vec<DeviceId>,
     /// Online, but only in Tailscale.
     away: Vec<DeviceId>,
-    /// The device, whether as a second monitor, whether connected, and how it is going.
-    viewing: Option<(DeviceId, bool, bool, String)>,
+    viewing: Option<Viewing>,
+    mouse: Option<Shared>,
     wakeable: Vec<DeviceId>,
     waking: Option<DeviceId>,
     route: Option<Route>,
-    viewed_by: Option<Device>,
+    pub viewed_by: Option<Device>,
     twins: Option<(DeviceId, DeviceId)>,
+}
+
+struct Viewing {
+    id: DeviceId,
+    second_monitor: bool,
+    connected: bool,
+    paused: bool,
+    status: String,
 }
 
 impl Now {
     fn is_online(&self, id: DeviceId) -> bool {
-        self.online.contains(&id)
+        self.online.contains(&id) || self.shares_mouse(id)
+    }
+
+    fn shares_mouse(&self, id: DeviceId) -> bool {
+        let mouse = self.mouse.as_ref();
+        mouse.is_some_and(|m| m.connected && m.id == id)
     }
 
     /// Phones and the like only control others, and never show their own screen.
@@ -49,13 +66,66 @@ impl Now {
         !self.is_online(id) && self.viewing.is_none() && self.wakeable.contains(&id)
     }
 
-    fn device(&self, id: DeviceId) -> Option<&Device> {
+    pub fn device(&self, id: DeviceId) -> Option<&Device> {
         self.devices.iter().find(|d| d.id == id)
     }
 
     fn last_seen(&self, id: DeviceId) -> Option<String> {
         let at = self.settings.seen.get(&id.to_string())?;
         Some(ago(unix_time().saturating_sub(*at)))
+    }
+
+    /// The few words that fit below a device's name on Home.
+    fn short(&self, device: &Device) -> String {
+        let id = device.id;
+        if self.viewed_by.as_ref().is_some_and(|d| d.id == id) || self.shares_mouse(id) {
+            "Connected now".into()
+        } else if self.is_online(id) {
+            "Online".into()
+        } else {
+            let seen = self.last_seen(id);
+            seen.map_or("Not seen yet".into(), |seen| format!("Seen {seen}"))
+        }
+    }
+
+    fn icon(&self, id: DeviceId) -> Icon {
+        match self.settings.kinds.get(&id.to_string()) {
+            Some(Kind::Laptop) => Icon::Laptop,
+            Some(Kind::Desktop) => Icon::Desktop,
+            None if self.is_viewable(id) => Icon::Desktop,
+            None => Icon::Phone,
+        }
+    }
+
+    /// What the landscape and the pages are about: the device in use, the one that the user
+    /// chose, or else one that is there.
+    fn chosen(&self, shown: Option<DeviceId>) -> Option<&Device> {
+        let used = self.viewing.as_ref().map(|v| v.id);
+        let used = used.or(self.waking);
+        let used = used.or(self.mouse.as_ref().map(|m| m.id)).or(shown);
+        let mut viewable = self.devices.iter().filter(|d| self.is_viewable(d.id));
+        viewable
+            .clone()
+            .find(|d| Some(d.id) == used)
+            .or_else(|| viewable.clone().find(|d| self.is_online(d.id)))
+            .or_else(|| viewable.next())
+    }
+
+    pub fn sky(&self, device: Option<&Device>) -> Sky {
+        let runs = self
+            .viewing
+            .as_ref()
+            .is_some_and(|v| v.connected && !v.paused)
+            || self
+                .mouse
+                .as_ref()
+                .is_some_and(|m| m.connected && !m.paused);
+        match device {
+            _ if runs => Sky::Day,
+            // Before the first pairing, the picture invites instead of reporting.
+            Some(device) if !self.is_online(device.id) && self.viewing.is_none() => Sky::Night,
+            _ => Sky::Dusk,
+        }
     }
 
     /// The line below a device's name in the list.
@@ -98,37 +168,6 @@ fn ago(seconds: u64) -> String {
     }
 }
 
-/// `None` stands for a device that only controls others, like a phone.
-fn picture(ui: &mut Ui, kind: Option<Kind>) {
-    let (rect, _) = ui.allocate_exact_size(vec2(32.0, 48.0), egui::Sense::hover());
-    let center = rect.center();
-    let color = palette(ui).quiet;
-    let line = Stroke::new(1.5, color);
-    let painter = ui.painter();
-    let screen = |middle: Pos2, size| {
-        let rect = Rect::from_center_size(middle, size);
-        painter.rect_stroke(rect, 2.5, line, StrokeKind::Middle);
-    };
-    let bar = |y: f32, half: f32| {
-        painter.hline(center.x - half..=center.x + half, center.y + y, line);
-    };
-    match kind {
-        Some(Kind::Laptop) => {
-            screen(center - vec2(0.0, 2.0), vec2(18.0, 12.0));
-            bar(7.0, 12.0);
-        }
-        Some(Kind::Desktop) => {
-            screen(center - vec2(0.0, 3.0), vec2(22.0, 14.0));
-            painter.vline(center.x, center.y + 4.0..=center.y + 8.0, line);
-            bar(8.0, 5.0);
-        }
-        None => {
-            screen(center, vec2(12.0, 21.0));
-            bar(7.0, 2.0);
-        }
-    }
-}
-
 /// A button that does not compete with the others.
 fn quiet_button(ui: &mut Ui, text: &str) -> bool {
     ui.spacing_mut().button_padding.x = 10.0;
@@ -138,7 +177,7 @@ fn quiet_button(ui: &mut Ui, text: &str) -> bool {
 }
 
 impl App {
-    fn now(&self) -> Now {
+    pub(super) fn now(&self) -> Now {
         let settings = self.backend.settings();
         let state = self.backend.state();
         let mut online: Vec<_> = state.found.iter().map(|f| f.device.id).collect();
@@ -153,10 +192,14 @@ impl App {
             devices: state.devices.clone(),
             online,
             away,
-            viewing: state
-                .viewing
-                .as_ref()
-                .map(|v| (v.id, v.second_monitor, v.connected, v.status.clone())),
+            viewing: state.viewing.as_ref().map(|v| Viewing {
+                id: v.id,
+                second_monitor: v.second_monitor,
+                connected: v.connected,
+                paused: v.paused,
+                status: v.status.clone(),
+            }),
+            mouse: state.mouse.clone().or(state.mouse_at_agent.clone()),
             wakeable: state.away.wakeable.clone(),
             waking: state.away.waking.map(|(id, _)| id),
             route: state.route(),
@@ -166,74 +209,391 @@ impl App {
         }
     }
 
-    pub(super) fn home(&mut self, ui: &mut Ui) {
-        let now = self.now();
-        // The one in use, or the one that the user chose, or else one that is there.
-        let used = now.viewing.as_ref().map(|(id, ..)| *id);
-        let used = used.or(now.waking).or(self.shown);
-        let mut viewable = now.devices.iter().filter(|d| now.is_viewable(d.id));
-        let device = viewable
-            .clone()
-            .find(|d| Some(d.id) == used)
-            .or_else(|| viewable.clone().find(|d| now.is_online(d.id)))
-            .or_else(|| viewable.next());
+    pub(super) fn chosen<'a>(&self, now: &'a Now) -> Option<&'a Device> {
+        now.chosen(self.shown)
+    }
 
-        let news =
-            f32::from(u8::from(now.viewed_by.is_some())) + f32::from(u8::from(now.twins.is_some()));
-        column(ui, |ui| self.news(ui, &now));
-        // The rows below keep their place, and the picture takes what is left.
-        let rows = now.devices.len().min(3) as f32 + news;
-        let hint = if device.is_some_and(|d| now.can_wake(d.id)) {
-            24.0
-        } else {
-            0.0
+    pub(super) fn home(&mut self, ui: &mut Ui, now: &Now, space: Rect, words: Color32) {
+        let device = self.chosen(now);
+        // The dock stands on the lower edge. How high it is, only the previous frame can tell.
+        let id = ui.id().with("dock");
+        let known: f32 = ui.data(|data| data.get_temp(id)).unwrap_or(150.0);
+        let dock = space.with_min_y(space.bottom() - known);
+        let corners = CornerRadius {
+            nw: DOCK_RADIUS,
+            ne: DOCK_RADIUS,
+            ..CornerRadius::ZERO
         };
-        let is_explained = {
-            let state = self.backend.state();
-            let why = state.why.as_ref();
-            why.is_some_and(|why| Some(why.id) == device.map(|d| d.id))
-        };
-        let hint = if is_explained { hint + 190.0 } else { hint };
-        let height = (ui.available_height() - 262.0 - hint - rows * ROW).clamp(150.0, 330.0);
-        self.desk(ui, &now, device, height);
-        ui.add_space(12.0);
-        match device {
-            Some(device) => self.chosen_device(ui, &now, device),
-            None => self.invitation(ui),
-        }
-        if now.devices.is_empty() {
-            return;
-        }
-        ui.add_space(16.0);
-        column(ui, |ui| {
-            ui.separator();
-            // The one above comes first, so that it can be managed as well.
-            let shown = device.map(|d| d.id);
-            let (first, others): (Vec<_>, Vec<_>) =
-                now.devices.iter().partition(|d| Some(d.id) == shown);
-            for device in first.into_iter().chain(others) {
-                self.device_row(ui, &now, device, Some(device.id) == shown);
-            }
-            row(ui, "Another device", "", |ui| {
-                if ui.button("Pair a device").clicked() {
-                    self.open(Page::Pair);
+        let above = space.with_min_y(space.top() + TOP).with_max_y(dock.top());
+        self.device_above(ui, now, device, above, words, 34.0);
+
+        ui.painter().rect_filled(dock, corners, palette(ui).ground);
+        let inside = dock.shrink2(vec2(24.0, 0.0));
+        let used = ui
+            .scope_builder(UiBuilder::new().max_rect(inside), |ui| {
+                ui.add_space(14.0);
+                self.message(ui);
+                self.news(ui, now);
+                match device {
+                    Some(device) => {
+                        centered(ui, "actions", |ui| {
+                            self.purposes(ui, now);
+                            self.actions(ui, now, device);
+                        });
+                        ui.add_space(4.0);
+                        ui.separator();
+                        self.devices(ui, now, device.id);
+                    }
+                    None => {
+                        let first =
+                            centered(ui, "first", |ui| main_button(ui, "Pair a device").clicked());
+                        if first {
+                            self.open(Page::Pair);
+                        }
+                    }
                 }
-            });
+                ui.add_space(10.0);
+                ui.min_rect().height()
+            })
+            .inner;
+        if (used - known).abs() > 0.5 {
+            ui.data_mut(|data| data.insert_temp(id, used));
+            ui.ctx().request_discard("the dock has another height");
+        }
+    }
+
+    /// The same device beside an open page, with its main button.
+    pub(super) fn aside(&mut self, ui: &mut Ui, now: &Now, space: Rect, words: Color32) {
+        let device = self.chosen(now);
+        let at = |part: f32| space.top() + space.height() * part;
+        let above = space.with_min_y(at(0.24)).with_max_y(at(0.74));
+        self.device_above(ui, now, device, above, words, 26.0);
+        let Some(device) = device else {
+            return;
+        };
+        let below = space.with_min_y(at(0.74) + 24.0);
+        ui.scope_builder(UiBuilder::new().max_rect(below), |ui| {
+            // On the hills, quiet buttons need the color of the ground.
+            let ground = palette(ui).ground;
+            ui.visuals_mut().widgets.inactive.weak_bg_fill = ground;
+            centered(ui, "aside", |ui| self.actions(ui, now, device));
         });
     }
 
-    /// What the user should know or decide, above everything else.
-    fn news(&mut self, ui: &mut Ui, now: &Now) {
-        if let Some(viewer) = &now.viewed_by {
-            let name = now.device(viewer.id).unwrap_or(viewer);
-            let name = now.settings.name(name);
-            let words = format!("Connected to {} now.", self.this());
-            row(ui, &name, &words, |ui| {
-                if ui.button("Disconnect").clicked() {
-                    self.backend.dismiss();
+    /// The name, how it is going, and the two screens.
+    fn device_above(
+        &mut self,
+        ui: &mut Ui,
+        now: &Now,
+        device: Option<&Device>,
+        space: Rect,
+        words: Color32,
+        size: f32,
+    ) {
+        let inside = space.shrink2(vec2(20.0, 0.0));
+        let used = ui
+            .scope_builder(UiBuilder::new().max_rect(inside), |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.spacing_mut().interact_size.y = 32.0;
+                let name = device.map(|d| now.settings.name(d));
+                let name = name.unwrap_or("Bring in your other device".into());
+                ui.vertical_centered(|ui| {
+                    let name = title(name).size(size).color(words);
+                    ui.add(egui::Label::new(name).truncate());
+                });
+                let status = device.map(|device| self.status(now, device));
+                let (status, explain) = status.unwrap_or((
+                    "Open Tether there as well. Then pair the two with a six-digit code.".into(),
+                    false,
+                ));
+                let mut asked = false;
+                let mut why = |ui: &mut Ui| {
+                    ui.spacing_mut().button_padding = vec2(6.0, 4.0);
+                    let why = RichText::new("Why?").color(words).underline();
+                    asked = ui.add(Button::new(why).frame(false)).clicked();
+                };
+                let status = RichText::new(status).color(words);
+                if explain && ui.available_width() > 450.0 {
+                    centered(ui, "status", |ui| {
+                        ui.label(status);
+                        why(ui);
+                    });
+                } else {
+                    ui.vertical_centered(|ui| {
+                        ui.label(status);
+                        if explain {
+                            why(ui);
+                        }
+                    });
+                }
+                if asked && let Some(device) = device {
+                    self.backend.ask_why(device, self.kind_word());
+                    self.open(Page::Why);
+                }
+                ui.min_rect().height()
+            })
+            .inner;
+        let gap = 12.0;
+        let screens = inside
+            .with_min_y(space.top() + used + gap)
+            .with_max_y(space.bottom() - 22.0);
+        if screens.height() < 60.0 {
+            return;
+        }
+        // Larger than this, the two look lost.
+        let screens = screens.with_min_y(screens.top().max(screens.bottom() - 270.0));
+        self.desk(ui, now, device, screens);
+    }
+
+    fn desk(&mut self, ui: &mut Ui, now: &Now, device: Option<&Device>, space: Rect) {
+        let connected = now.viewing.as_ref().filter(|v| v.connected);
+        let paused = connected.is_some_and(|v| v.paused);
+        let mouse = now.mouse.as_ref().filter(|m| m.connected && !m.paused);
+        let name = if self.is_laptop {
+            "This laptop"
+        } else {
+            "This PC"
+        };
+        let desk = Desk {
+            link: match connected {
+                Some(v) if v.paused => Link::None,
+                None => Link::None,
+                Some(v) if v.second_monitor => Link::Extended,
+                Some(_) => Link::Mirrored,
+            },
+            online: device.is_none_or(|d| now.is_online(d.id)) || connected.is_some(),
+            laptop: self.is_laptop,
+            side: device.map_or(Side::Right, |d| now.settings.side(d.id)),
+            mouse: mouse.map(|m| m.there.unwrap_or(false)),
+            words: if paused { "Paused" } else { name },
+            name,
+            animate: system::wants_animations(),
+        };
+        let moved = scene::show(ui, space, palette(ui), &desk);
+        if let (Some(side), Some(device)) = (moved, device) {
+            self.backend.place(device.id, side);
+        }
+    }
+
+    /// How it is going with a device, and whether the user may ask why.
+    fn status(&self, now: &Now, device: &Device) -> (String, bool) {
+        let id = device.id;
+        let over = match now.route {
+            Some(Route::Direct) => ", direct over Tailscale",
+            Some(Route::Relayed) => ", relayed by Tailscale, which adds much delay",
+            None => "",
+        };
+        let with = |words: &str, numbers: &str| match numbers {
+            "" => words.to_string(),
+            _ => format!("{words}, {numbers}{over}"),
+        };
+        let mouse = now.mouse.as_ref().filter(|m| m.id == id);
+        let words = match &now.viewing {
+            Some(v) if v.paused => "Paused. The mouse and keyboard stay here.".into(),
+            Some(v) if v.connected && v.second_monitor => with("One desktop", &v.status),
+            Some(v) if v.connected => with("Connected", &v.status),
+            Some(v) => v.status.clone(),
+            None if now.waking == Some(id) => "Waking. This can take a minute.".into(),
+            None => match mouse {
+                Some(m) if m.paused => "Paused. Each device has its own mouse.".into(),
+                Some(m) if m.connected => match m.there {
+                    None => {
+                        let side = match now.settings.side(id).opposite() {
+                            Side::Left => "left",
+                            Side::Right => "right",
+                            Side::Above => "upper",
+                            Side::Below => "lower",
+                        };
+                        format!("Connected. Push the mouse over the {side} edge to cross.")
+                    }
+                    Some(true) => {
+                        format!("Mouse and keyboard are on {}", now.settings.name(device))
+                    }
+                    Some(false) => format!("Mouse and keyboard are on {}", self.this()),
+                },
+                Some(m) => m.status.into(),
+                // Only discovery tells whether a device is there. Without it, trying is all we
+                // can do.
+                None if now.away.contains(&id) => "Online in Tailscale".into(),
+                None if now.is_online(id) => "Online".into(),
+                None => {
+                    let seen = now.last_seen(id);
+                    let seen = seen.map_or(String::new(), |seen| format!(" Last seen {seen}."));
+                    return (format!("Off, or on another network.{seen}"), true);
+                }
+            },
+        };
+        (words, false)
+    }
+
+    /// What to use the device for. That stays as it is while it is in use.
+    fn purposes(&mut self, ui: &mut Ui, now: &Now) {
+        let current = match &now.viewing {
+            Some(v) if v.second_monitor => Purpose::SecondMonitor,
+            Some(_) => Purpose::Control,
+            None => now.settings.purpose,
+        };
+        let free = now.viewing.is_none() && now.waking.is_none();
+        let colors = palette(ui);
+        let mut chosen = None;
+        Frame::new()
+            .fill(colors.soft)
+            .corner_radius(26)
+            .inner_margin(Margin::same(4))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_enabled_ui(free, |ui| {
+                    for (purpose, icon, name) in [
+                        (Purpose::Mouse, Icon::Mouse, "Share mouse"),
+                        (Purpose::SecondMonitor, Icon::AddScreen, "Second monitor"),
+                        (Purpose::Control, Icon::Control, "Control"),
+                    ] {
+                        let on = purpose == current;
+                        let fill = colors.ground;
+                        if theme::segment(ui, Some(icon), name, on, fill).clicked() && !on {
+                            chosen = Some(purpose);
+                        }
+                    }
+                });
+            });
+        if let Some(purpose) = chosen {
+            // Another purpose ends the shared mouse only once it is started.
+            self.backend.choose(purpose);
+        }
+    }
+
+    /// The main button is whatever helps now.
+    fn actions(&mut self, ui: &mut Ui, now: &Now, device: &Device) {
+        ui.spacing_mut().interact_size.y = 52.0;
+        let round = CornerRadius::same(26);
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.corner_radius = round;
+        widgets.hovered.corner_radius = round;
+        widgets.active.corner_radius = round;
+        let id = device.id;
+        if let Some(viewing) = &now.viewing {
+            if !viewing.connected {
+                if main_button(ui, "Cancel").clicked() {
+                    self.backend.stop_viewing();
+                }
+                return;
+            }
+            let words = if viewing.paused { "Resume" } else { "Pause" };
+            if main_button(ui, words).clicked() {
+                self.backend.pause_viewing(!viewing.paused);
+            }
+            if ui.button("Stop").clicked() {
+                self.backend.stop_viewing();
+            }
+            return;
+        }
+        if now.waking.is_some() {
+            if main_button(ui, "Cancel").clicked() {
+                self.backend.stop_waking();
+            }
+            return;
+        }
+        let purpose = now.settings.purpose;
+        if let Some(mouse) = now.mouse.as_ref().filter(|_| purpose == Purpose::Mouse) {
+            if mouse.connected {
+                let words = if mouse.paused { "Resume" } else { "Pause" };
+                if main_button(ui, words).clicked() {
+                    self.backend.pause_mouse(!mouse.paused);
+                }
+                if ui.button("Stop").clicked() {
+                    self.backend.stop_mouse();
+                }
+            } else if main_button(ui, "Cancel").clicked() {
+                self.backend.stop_mouse();
+            }
+            return;
+        }
+        // The mouse is shared, but the user looks for something else.
+        if now.mouse.is_some() && ui.button("Stop sharing").clicked() {
+            self.backend.stop_mouse();
+        }
+        let wake = now.can_wake(id);
+        if wake && main_button(ui, "Wake").clicked() {
+            self.backend.wake(device);
+        }
+        let start = if wake {
+            ui.button("Start")
+        } else {
+            main_button(ui, "Start")
+        };
+        if start.clicked() {
+            self.backend.state().why = None;
+            match purpose {
+                Purpose::Mouse => self.backend.start_mouse(id),
+                Purpose::SecondMonitor => self.backend.view(id, true),
+                Purpose::Control => self.backend.view(id, false),
+            }
+        }
+    }
+
+    /// All paired devices, in as many rows as they need.
+    fn devices(&mut self, ui: &mut Ui, now: &Now, shown: DeviceId) {
+        const PAIR: &str = "Pair a device";
+        let dismiss = "Disconnect";
+        let gap = 4.0;
+        let room = ui.available_width();
+        let mut rows: Vec<(f32, Vec<Option<&Device>>)> = vec![(0.0, vec![])];
+        let all = now.devices.iter().map(Some).chain([None]);
+        for device in all {
+            let width = match device {
+                Some(device) => {
+                    let name = now.settings.name(device);
+                    let more = if now.viewed_by.as_ref().is_some_and(|d| d.id == device.id) {
+                        120.0
+                    } else {
+                        0.0
+                    };
+                    theme::chip_width(ui, &name, &now.short(device)) + more
+                }
+                None => theme::chip_width(ui, PAIR, ""),
+            };
+            if let Some((used, row)) = rows.last_mut()
+                && (row.is_empty() || *used + gap + width <= room)
+            {
+                *used += gap + width;
+                row.push(device);
+                continue;
+            }
+            rows.push((width, vec![device]));
+        }
+        let busy = now.viewing.is_some() || now.waking.is_some();
+        for (index, (_, row)) in rows.iter().enumerate() {
+            centered(ui, &format!("devices {index}"), |ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for device in row {
+                    let Some(device) = device else {
+                        if theme::chip(ui, Icon::Plus, PAIR, "", false).clicked() {
+                            self.open(Page::Pair);
+                        }
+                        continue;
+                    };
+                    let id = device.id;
+                    let name = now.settings.name(device);
+                    let words = now.short(device);
+                    let chip = theme::chip(ui, now.icon(id), &name, &words, id == shown);
+                    if chip.clicked() {
+                        if !now.is_viewable(id) {
+                            self.open(Page::ThisDevice);
+                        } else if !busy {
+                            self.shown = Some(id);
+                        }
+                    }
+                    let is_viewer = now.viewed_by.as_ref().is_some_and(|d| d.id == id);
+                    if is_viewer && ui.button(dismiss).clicked() {
+                        self.backend.dismiss();
+                    }
                 }
             });
         }
+    }
+
+    /// What the user should decide, above everything else.
+    fn news(&mut self, ui: &mut Ui, now: &Now) {
         if let Some((new, old)) = now.twins
             && let Some(device) = now.device(new)
         {
@@ -249,188 +609,69 @@ impl App {
         }
     }
 
-    fn desk(&self, ui: &mut Ui, now: &Now, device: Option<&Device>, height: f32) {
-        let connected = now
-            .viewing
-            .as_ref()
-            .filter(|(_, _, connected, _)| *connected);
-        let desk = Desk {
-            link: match connected {
-                None => Link::None,
-                Some((_, true, ..)) => Link::Extended,
-                Some((_, false, ..)) => Link::Mirrored,
-            },
-            // Before the first pairing, the picture invites instead of reporting.
-            online: device.is_none_or(|d| now.is_online(d.id)) || connected.is_some(),
-            laptop: self.is_laptop,
-            words: if self.is_laptop {
-                "This laptop"
-            } else {
-                "This PC"
-            },
-            animate: system::wants_animations(),
-        };
-        scene::show(ui, palette(ui), &desk, height);
-    }
-
-    fn invitation(&mut self, ui: &mut Ui) {
-        ui.vertical_centered(|ui| {
-            ui.label(title("Bring in your other device"));
-            note(
-                ui,
-                "Open Tether there as well. Then pair the two with a six-digit code.",
-            );
-        });
-        ui.add_space(12.0);
-        if centered(ui, "first", |ui| main_button(ui, "Pair a device").clicked()) {
-            self.open(Page::Pair);
-        }
-    }
-
-    fn chosen_device(&mut self, ui: &mut Ui, now: &Now, device: &Device) {
-        let this = self.this();
-        let id = device.id;
-        let name = &now.settings.name(device);
-        // Only discovery tells whether a device is there. Without it, trying is all we can do.
-        let here = now.is_online(id);
-        let can_wake = now.can_wake(id);
-        let over = match now.route {
-            Some(Route::Direct) => ", direct over Tailscale",
-            Some(Route::Relayed) => ", relayed by Tailscale, which adds much delay",
-            None => "",
-        };
-        let with = |words: &str, numbers: &str| match numbers {
-            "" => words.to_string(),
-            _ => format!("{words}, {numbers}{over}"),
-        };
-        let (heading, status) = match &now.viewing {
-            Some((_, true, true, numbers)) => {
-                (format!("{name} and {this}"), with("One desktop", numbers))
-            }
-            Some((_, false, true, numbers)) => (name.clone(), with("Connected", numbers)),
-            Some((_, _, false, status)) => (name.clone(), status.clone()),
-            None if now.waking == Some(id) => {
-                (name.clone(), "Waking. This can take a minute.".into())
-            }
-            None if now.away.contains(&id) => (name.clone(), "Online in Tailscale".into()),
-            None if here => (name.clone(), "Online".into()),
-            None => (name.clone(), "Off, or on another network".into()),
-        };
-        ui.vertical_centered(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(egui::Label::new(title(heading)).truncate());
-            let color = palette(ui).quiet;
-            ui.label(RichText::new(status).color(color));
-        });
-        ui.add_space(12.0);
-        let mut view = None;
-        centered(ui, "actions", |ui| match &now.viewing {
-            Some((_, second_monitor, connected, _)) => {
-                let words = match (connected, second_monitor) {
-                    (false, _) => "Cancel",
-                    (true, true) => "Remove second monitor",
-                    (true, false) => "Disconnect",
-                };
-                if main_button(ui, words).clicked() {
-                    self.backend.stop_viewing();
-                }
-            }
-            None if now.waking.is_some() => {
-                if main_button(ui, "Cancel").clicked() {
-                    self.backend.stop_waking();
-                }
-            }
-            None => {
-                // The main button is whatever helps now.
-                if can_wake && main_button(ui, "Wake").clicked() {
-                    self.backend.wake(device);
-                }
-                let extend = format!("Extend to {this}");
-                let extend = if here {
-                    main_button(ui, &extend)
-                } else {
-                    ui.button(extend)
-                };
-                if extend.clicked() {
-                    view = Some(true);
-                }
-                if ui.button(format!("Control {name}")).clicked() {
-                    view = Some(false);
-                }
-                if !here && ui.button("Why?").clicked() {
-                    self.backend.ask_why(device, self.kind_word());
-                }
-            }
-        });
-        if can_wake {
-            ui.add_space(4.0);
-            ui.vertical_centered(|ui| {
-                note(
-                    ui,
-                    "Wake needs a network cable there, and Wake-on-LAN on in its BIOS and Windows.",
-                );
-            });
-        }
-        if let Some(second_monitor) = view {
-            self.backend.state().why = None;
-            self.backend.view(id, second_monitor);
-        }
-        self.reasons(ui, id);
-    }
-
     fn kind_word(&self) -> &'static str {
         if self.is_laptop { "laptop" } else { "PC" }
     }
 
     /// The answer to "Why?".
-    fn reasons(&self, ui: &mut Ui, id: DeviceId) {
+    pub(super) fn why(&mut self, ui: &mut Ui, now: &Now) {
         let mut close = false;
         {
             let state = self.backend.state();
-            let Some(Why { found, .. }) = state.why.as_ref().filter(|why| why.id == id) else {
-                return;
+            let Some(Why { id, found }) = state.why.as_ref() else {
+                drop(state);
+                return self.open(Page::Home);
             };
+            let name = now.device(*id).map(|d| now.settings.name(d));
+            let name = name.unwrap_or("this device".into());
             ui.add_space(12.0);
-            column(ui, |ui| {
-                let Some(found) = found else {
+            ui.label(heading(format!("Why can I not reach {name}?")));
+            ui.add_space(8.0);
+            match found {
+                None => {
                     ui.horizontal(|ui| {
                         ui.add(Spinner::new().size(18.0));
                         note(ui, "Checking the network, Tether and Tailscale");
                     });
-                    return;
-                };
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.scope(|ui| {
-                    ui.spacing_mut().interact_size.y = 20.0;
+                }
+                Some(found) => {
                     for (good, words) in &found.checks {
                         ui.horizontal(|ui| {
                             mark(ui, *good);
+                            ui.add_space(4.0);
                             ui.label(words);
                         });
+                        ui.separator();
                     }
-                });
-                ui.add_space(4.0);
-                ui.add(egui::Label::new(strong(found.advice.as_str())).wrap());
-                ui.add_space(4.0);
-                close = ui.button("Close").clicked();
-            });
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(strong(found.advice.as_str())).wrap());
+                    if now.can_wake(*id) {
+                        note(
+                            ui,
+                            "Wake needs a network cable there, and Wake-on-LAN on in its BIOS and \
+                             Windows.",
+                        );
+                    }
+                }
+            }
+            ui.add_space(16.0);
+            close |= ui.button("Close").clicked();
         }
         if close {
-            self.backend.state().why = None;
+            self.open(Page::Home);
         }
     }
 
-    fn device_row(&mut self, ui: &mut Ui, now: &Now, device: &Device, is_shown: bool) {
+    pub(super) fn device_row(&mut self, ui: &mut Ui, now: &Now, device: &Device) {
         let id = device.id;
         let name = now.settings.name(device);
-        let viewable = now.is_viewable(id);
-        let kind = now.settings.kinds.get(&id.to_string()).copied();
-        let kind = kind.or(viewable.then_some(Kind::Desktop));
-        let in_use = now.viewing.as_ref().is_some_and(|(used, ..)| *used == id);
+        let in_use = now.viewing.as_ref().is_some_and(|v| v.id == id)
+            || now.mouse.as_ref().is_some_and(|m| m.id == id);
         let removing = self.forgetting == Some(id);
         ui.horizontal(|ui| {
             ui.set_min_height(48.0);
-            picture(ui, kind);
+            let (rect, _) = ui.allocate_exact_size(vec2(32.0, 48.0), Sense::hover());
+            theme::draw_icon(ui, rect.center(), now.icon(id), palette(ui).text);
             if let Some((_, text)) = self.renaming.as_mut().filter(|(one, _)| *one == id) {
                 if let Some(save) = name_field(ui, &device.name, text) {
                     if save {
@@ -462,12 +703,6 @@ impl App {
                         self.forgetting = None;
                     }
                     return;
-                }
-                if viewable && !is_shown {
-                    let free = now.viewing.is_none() && now.waking.is_none();
-                    if ui.add_enabled(free, Button::new("Choose")).clicked() {
-                        self.shown = Some(id);
-                    }
                 }
                 ui.add_enabled_ui(!in_use, |ui| {
                     if quiet_button(ui, "Remove") {
@@ -532,6 +767,7 @@ fn mark(ui: &mut Ui, good: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::pos2;
 
     fn device(digit: &str, name: &str) -> Device {
         Device {
@@ -547,7 +783,7 @@ mod tests {
         let mut text = "PC".to_string();
         let frame = |events, text: &mut String| {
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 200.0))),
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 200.0))),
                 events,
                 ..Default::default()
             };
@@ -605,6 +841,7 @@ mod tests {
             online: vec![],
             away: vec![],
             viewing: None,
+            mouse: None,
             wakeable: vec![],
             waking: None,
             route: None,

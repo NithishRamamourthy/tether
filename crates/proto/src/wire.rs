@@ -326,9 +326,9 @@ impl InputEvent {
     pub const PADS: usize = 4;
 
     /// Every event is this long, so a packet's event count follows from its length.
-    const LEN: usize = 5;
+    pub const LEN: usize = 5;
 
-    fn encode(&self) -> [u8; Self::LEN] {
+    pub fn encode(&self) -> [u8; Self::LEN] {
         let pair = |tag: u8, a: [u8; 2], b: [u8; 2]| [tag, a[0], a[1], b[0], b[1]];
         match *self {
             Self::Key {
@@ -364,7 +364,7 @@ impl InputEvent {
         }
     }
 
-    fn parse(bytes: &[u8]) -> Result<Self> {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader(bytes);
         Ok(match r.u8()? {
             1 => Self::Key {

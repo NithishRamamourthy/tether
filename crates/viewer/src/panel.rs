@@ -1,4 +1,4 @@
-//! The panel over the video, with measurements and two buttons.
+//! The panel over the video, with measurements and a few buttons.
 //!
 //! ```text
 //! window thread:  opens and closes it, and finds out what the mouse is over
@@ -26,7 +26,7 @@ const FIRST_INTERVAL: Duration = Duration::from_millis(300);
 
 /// Sizes are in units of 1/96 inch, as Windows counts them, and scaled to the display.
 pub(crate) const WIDTH: f32 = 300.0;
-pub(crate) const HEIGHT: f32 = 298.0;
+pub(crate) const HEIGHT: f32 = 350.0;
 pub(crate) const PADDING: f32 = 16.0;
 const MARGIN: f32 = 16.0;
 
@@ -42,13 +42,24 @@ pub(crate) struct Rect {
 pub enum Button {
     /// Full screen, or a window if it is that already.
     Fullscreen,
-    Disconnect,
+    Stop,
+    /// Give the user this machine back, but stay connected.
+    Pause,
 }
 
-pub(crate) const BUTTONS: [(Button, Rect); 2] = {
+pub(crate) const BUTTONS: [(Button, Rect); 3] = {
     let (top, bottom) = (HEIGHT - PADDING - 44.0, HEIGHT - PADDING);
     let middle = WIDTH / 2.0;
     [
+        (
+            Button::Pause,
+            Rect {
+                left: PADDING,
+                top: top - 52.0,
+                right: WIDTH - PADDING,
+                bottom: bottom - 52.0,
+            },
+        ),
         (
             Button::Fullscreen,
             Rect {
@@ -59,7 +70,7 @@ pub(crate) const BUTTONS: [(Button, Rect); 2] = {
             },
         ),
         (
-            Button::Disconnect,
+            Button::Stop,
             Rect {
                 left: middle + 4.0,
                 top,
@@ -368,7 +379,7 @@ mod tests {
     #[test]
     fn it_fits_into_every_window() {
         let full = place(size(2880, 1800), 192).unwrap();
-        assert_eq!((full.at, full.size), ((32, 32), size(600, 596)));
+        assert_eq!((full.at, full.size), ((32, 32), size(600, 700)));
         for (width, height) in [(1280, 720), (333, 911), (801, 99), (40, 40), (7680, 4320)] {
             for dpi in [0, 96, 120, 288] {
                 let place = place(size(width, height), dpi).unwrap();
@@ -487,7 +498,7 @@ mod tests {
         assert_eq!(calls.load(Relaxed), 2);
         panel.window_changed();
         wait_for(&panel, &mut latest);
-        panel.set(true, true, Some(Button::Disconnect));
+        panel.set(true, true, Some(Button::Stop));
         wait_for(&panel, &mut latest);
 
         panel.set(false, true, None);
@@ -530,7 +541,7 @@ mod tests {
             let (mut before, mut after) = (Vec::new(), Vec::new());
             for frame in 0..FRAMES {
                 if change {
-                    let hovered = (frame % 2 == 0).then_some(Button::Disconnect);
+                    let hovered = (frame % 2 == 0).then_some(Button::Stop);
                     panel.set(open, true, hovered);
                 }
                 gpu.wait_idle().unwrap();

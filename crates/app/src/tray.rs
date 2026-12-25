@@ -49,6 +49,12 @@ pub fn show_running(folder: &Path) -> bool {
     }
 }
 
+/// Whether Tether already runs with this folder.
+pub fn is_running(folder: &Path) -> bool {
+    // SAFETY: strings that outlive the call.
+    unsafe { FindWindowW(CLASS, &HSTRING::from(folder)) }.is_ok()
+}
+
 /// Asks every running window of this user to quit, whatever its folder. Returns whether there was
 /// one.
 pub fn quit_running() -> bool {

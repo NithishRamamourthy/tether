@@ -3,14 +3,16 @@
 use eframe::egui::Color32;
 use net::discovery::Kind;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_CLOAK, DWMWA_TEXT_COLOR, DwmSetWindowAttribute,
+};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SystemParametersInfoW,
+    AllowSetForegroundWindow, EnumThreadWindows, EnumWindows, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
 use windows::core::{BOOL, HSTRING, w};
 
@@ -60,6 +62,40 @@ pub fn color_title_bar(ground: Color32, text: Color32) {
             LPARAM(colors.as_ptr() as isize),
         );
     }
+}
+
+/// Lets another process bring its window to the front. Only the one in front may allow that.
+pub fn let_come_to_front(process: u32) {
+    // SAFETY: a plain call.
+    let _ = unsafe { AllowSetForegroundWindow(process) };
+}
+
+/// The thread that owns the windows.
+#[derive(Clone, Copy)]
+pub struct WindowThread(u32);
+
+impl WindowThread {
+    pub fn current() -> Self {
+        // SAFETY: no conditions.
+        Self(unsafe { GetCurrentThreadId() })
+    }
+
+    /// Keeps the windows of the thread off the screen, whatever else shows them.
+    pub fn cloak(self, on: bool) {
+        let on = BOOL::from(on);
+        // SAFETY: the callback gets the address of a local that outlives the call.
+        let _ =
+            unsafe { EnumThreadWindows(self.0, Some(cloak_one), LPARAM(&raw const on as isize)) };
+    }
+}
+
+unsafe extern "system" fn cloak_one(window: HWND, on: LPARAM) -> BOOL {
+    // SAFETY: `cloak` passes the address of a BOOL, which has the stated size.
+    unsafe {
+        let on = on.0 as *const BOOL;
+        let _ = DwmSetWindowAttribute(window, DWMWA_CLOAK, on.cast(), size_of::<BOOL>() as u32);
+    }
+    BOOL(1)
 }
 
 /// Whether this program has a window that is neither hidden nor minimized.

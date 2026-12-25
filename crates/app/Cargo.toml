@@ -7,11 +7,13 @@ license.workspace = true
 
 [dependencies]
 audio.workspace = true
+clipboard.workspace = true
 eframe.workspace = true
 host.workspace = true
 input.workspace = true
 media.workspace = true
 monitor.workspace = true
+mouse.workspace = true
 net.workspace = true
 panel.workspace = true
 proto.workspace = true
