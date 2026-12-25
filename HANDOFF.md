@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-25 on `main` after T14 to T22 and T24 were merged (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
+Last updated 2026-12-26 on `main` after the panel (`tasks/panel.md`) was added (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -105,6 +105,7 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 | `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
 | `crates/audio` | `programs` (records programs before the volume applies; the output device is only the fallback, because its recording is as quiet as the PC), `capture`, `playback`, `Sound` (decoder and jitter buffer) |
 | `crates/clipboard` | `board` (Windows' clipboard), `link` (requests on the connection), `files` and `names` (what may be read and created), `object` (what Explorer pastes), `pace` (keeps transfers from delaying the video) |
+| `crates/panel` | What a phone's panel shows and does. `MESSAGES.md` has the messages, `source.rs` runs one thread per topic. Runs as `tether panel`, always with the rights of the signed-in user |
 | `crates/app` | The `tether` program: window, `backend`, `service` and `agent` (before sign-in), `install`, `rights` and `vault` (access lists, keys of the agent), `tailscale` |
 | `tools/bench` | Loopback benchmark. `loopback.rs` is the model for the host and viewer threads |
 
@@ -166,6 +167,14 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - A mode change is never saved in Windows. `host/src/matching.rs` starts a guard process first, which restores the layout if the host dies.
 - `scripts/msi.py` builds the .msi with Python's msilib. Windows Installer copies the files; `tether msi add` and `remove` do the firewall and the service. The .msi and Install.cmd refuse to change each other's installation, except that the .msi may take over from Install.cmd.
 - To undo the service by hand, see the end of this file.
+
+**Panel**
+- `app/src/deck.rs` only passes bytes between the phone and `tether panel`. It may run as the system, so it must never understand them.
+- `tether panel` refuses to run as the system or raised to administrator. The service starts it with the user's token.
+- What is allowed is checked in `source.rs` and `actions.rs` at the moment of the action, from `panel.json`, which only the window writes.
+- Claude's sign-in must not be used: Anthropic forbids it. `ai/claude.rs` reads percentages that Claude leaves in two undocumented files.
+- Discord undoes a mute when we disconnect, so its topic goes on while the panel is open.
+- Stand-ins: `crates/net/examples/panel.rs` is a PC with made-up data for the app, `ask.rs` a phone for the PC.
 
 **Tooling**
 - Each new path of a listening program brings up a Windows Firewall prompt, which only the user should answer. The laptop's Wi-Fi is marked public.

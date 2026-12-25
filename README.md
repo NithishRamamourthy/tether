@@ -9,6 +9,7 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Second monitor with one click.** The laptop becomes an extra display of the PC, in its own resolution and refresh rate.
 - **Remote control** with sound, keyboard, mouse and gamepads.
 - **From a phone or TV** too: play with an on-screen gamepad or a real controller, type, and use the whole desktop.
+- **A panel for your desk**: the phone shows how the PC is doing, what is playing and more, and has buttons for the PC.
 - **Copy and paste** text, pictures, files and folders in both directions.
 - **Works away from home** through [Tailscale](https://tailscale.com), and can wake a sleeping PC.
 - **Lock screen and permission prompts** can be reached too, if you turn that on.
@@ -16,17 +17,17 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.1.4. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.2.0. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.1.4-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-0.1.4-x64.msi) |
-| Android phone | [Tether-Android-Phone-0.2.1.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-Android-Phone-0.2.1.apk) |
-| Android TV | [Tether-Android-TV-0.2.1.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-Android-TV-0.2.1.apk) |
+| Windows PC or laptop | [Tether-0.2.0-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-0.2.0-x64.msi) |
+| Android phone | [Tether-Android-Phone-0.3.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-Android-Phone-0.3.0.apk) |
+| Android TV | [Tether-Android-TV-0.3.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-Android-TV-0.3.0.apk) |
 
-There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-0.1.4-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.2.0/Tether-0.2.0-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 > [!TIP]
 > This repository is private, so the links only work while you are signed in to GitHub.
@@ -53,7 +54,7 @@ It needs Android 10 or later. Both downloads are the same app, which shows the i
 Games need [ViGEmBus](https://github.com/nefarius/ViGEmBus) on the PC. Using the desktop does not.
 
 > [!NOTE]
-> The TV version and controllers have only been tried in emulators. Accents and emoji, and waking a PC through another one, need a Windows version later than 0.1.4.
+> The TV version and controllers have only been tried in emulators. Accents and emoji, and waking a PC through another one, need Tether 0.2.0 on the PC.
 
 ## Use
 
@@ -81,7 +82,45 @@ The measurements in the picture are from one laptop viewing itself.
 
 | Home | Typing on the PC | Settings |
 |---|---|---|
-| ![Home page of the phone app with the PC's last picture](docs/images/phone-home.png) | ![The PC's desktop above the phone's keyboard, with Esc, Tab, Ctrl, Alt, Shift and Win](docs/images/phone-typing.png) | ![Settings for the on-screen gamepad and the trackpad](docs/images/phone-settings.png) |
+| ![Home page of the phone app, with Play, Panel and Trackpad](docs/images/phone-home.png) | ![The PC's desktop above the phone's keyboard, with Esc, Tab, Ctrl, Alt, Shift and Win](docs/images/phone-typing.png) | ![Settings for the on-screen gamepad and the trackpad](docs/images/phone-settings.png) |
+
+### The panel
+
+![The phone beside the PC, with the time, the song that plays, and the PC's load drawn as hills](docs/images/panel-desk.png)
+
+Put the phone beside the PC and choose **Panel** in the app. The hills are live graphs of the last minute.
+
+| Page | What it shows and does |
+|---|---|
+| Desk | Clock, weather, the song that plays, load of the processor and graphics card with its temperature, memory, disk and network |
+| Sound | Play, skip and seek, the volume of every program, microphone off |
+| Keys | Your own shortcuts, lock, screen off, and sleep, restart and shut down if you allow them |
+| Games | Installed games from Steam and Epic. Start one on the PC, or start it and play on the phone |
+| Claude | Limits of Claude and Codex, and which sessions work or wait for you |
+| Discord | Who is in your voice channel and who speaks, mute, deafen, leave and join |
+| Day | Weather by the hour, timers and a note |
+
+Hold any part to move, resize or remove it, or to add others. Each phone keeps its own pages.
+
+| Sound | Keys | Games |
+|---|---|---|
+| ![Now playing with a slider for each program](docs/images/panel-sound.png) | ![Shortcuts and power buttons](docs/images/panel-keys.png) | ![Covers of installed games](docs/images/panel-games.png) |
+
+| Claude and Codex | Discord | Arranging a page |
+|---|---|---|
+| ![Limits with reset times, and two sessions](docs/images/panel-claude.png) | ![A voice channel with four people](docs/images/panel-discord.png) | ![Widgets with handles, and more of them to add](docs/images/panel-arranging.png) |
+
+**The PC decides what a phone may do.** The page **Panel** in the Windows app has the switches and your shortcuts. Sleep, restart and shut down, Claude and Codex, and Discord are off until you turn them on. A phone only ever sends the number of a shortcut or game, never a command.
+
+![The page Panel in the Windows app, with switches and a list of shortcuts](docs/images/panel-windows.png)
+
+- **Discord** needs an application of your own, which is free. The page explains the steps. Discord undoes a mute from the phone when the panel closes.
+- **Claude**'s limits come from files that Claude writes on the PC, so they can be hours old. The panel shows their age. Tether never uses your Claude sign-in.
+- **Weather** comes from [Open-Meteo](https://open-meteo.com). Only the city that you type is sent there.
+- **Timers** ring with the app closed. Android asks to allow notifications for the first one. They can be a little late unless you also allow exact alarms.
+- **Temperature** of the graphics card appears only if its driver tells Windows.
+
+The songs, games and names in the pictures are made up.
 
 ### On a TV, or with a controller
 
@@ -130,6 +169,8 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 
 ## Known limits
 
+- The panel has only been tried with an Android emulator and one laptop. Apple Music, Discord, Steam and Epic games, and the power buttons have not been tried for real.
+- The panel does not work while Tether runs as administrator.
 - One viewer at a time, and one display of the other machine.
 - Cut (`Ctrl+X`) only copies, and files cannot be dragged into the viewer.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.
