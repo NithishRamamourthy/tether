@@ -93,21 +93,21 @@ The measurements in the picture are from one laptop viewing itself.
 
 ![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
 
-**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects.
+**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. The app follows the light or dark mode of the phone.
 
-| Home | Typing on the PC | Settings |
-|---|---|---|
-| ![Home page of the phone app, with Play, Panel and Trackpad](docs/images/phone-home.png) | ![The PC's desktop above the phone's keyboard, with Esc, Tab, Ctrl, Alt, Shift and Win](docs/images/phone-typing.png) | ![Settings for the on-screen gamepad and the trackpad](docs/images/phone-settings.png) |
+| Home | While the PC sleeps | Typing on the PC | Settings, in light mode |
+|---|---|---|---|
+| ![Home page of the phone app, with the PC in a landscape, and Play, Panel and Trackpad](docs/images/phone-home.png) | ![The same page at night, with a dark screen and the button Wake](docs/images/phone-asleep.png) | ![The PC's desktop above the phone's keyboard, with Esc, Tab, Ctrl, Alt, Shift and Win](docs/images/phone-typing.png) | ![Settings for the on-screen gamepad and the trackpad](docs/images/phone-settings.png) |
 
 ### The panel
 
-![The phone beside the PC, with the time, the song that plays, and the PC's load drawn as hills](docs/images/panel-desk.png)
+![The page Desk, with the time, the song that plays, and the PC's load drawn as hills](docs/images/panel-desk.png)
 
 Put the phone beside the PC and choose **Panel** in the app. The hills are live graphs of the last minute.
 
 | Page | What it shows and does |
 |---|---|
-| Desk | Clock, weather, the song that plays, load of the processor and graphics card with its temperature, memory, disk and network |
+| Desk | Clock, the song that plays, load of the processor and graphics card with its temperature, memory, disk and network |
 | Sound | Play, skip and seek, the volume of every program, microphone off |
 | Keys | Your own shortcuts, lock, screen off, and sleep, restart and shut down if you allow them |
 | Games | Installed games from Steam and Epic. Start one on the PC, or start it and play on the phone |
@@ -146,7 +146,6 @@ The songs, games and names in the pictures are made up.
 | ![Menu beside the game, to switch between games and the desktop](docs/images/tv-menu.png) | ![On-screen keyboard below the PC's desktop](docs/images/tv-keyboard.png) | ![List of controller buttons and what each does on the desktop](docs/images/tv-controller.png) |
 
 The game and the desktop in these pictures are drawn examples, shown by the app in Android emulators.
-
 
 In the menus, the D-pad moves, A / ✕ chooses, B / ○ goes back. While connected, hold Menu / Options for the menu, where the controller is set to games or the desktop. On the desktop:
 
