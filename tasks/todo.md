@@ -39,7 +39,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
   - Accept: versioned headers, AES-GCM with replay protection, Reed-Solomon recovery; malformed input returns an error, never a panic
   - Verify: unit tests plus a fuzz run on every parser
 - [x] **T7. Discovery and pairing** (M, needs T6)
-  - Still to check by hand: the same between the PC and the laptop, with `devices.exe` from the kit
+  - Still to check by hand: the same between the PC and the laptop, with `tether.exe` from the kit
   - Accept: devices appear on LAN; a one-time PIN pairs them through a password-authenticated exchange; keys stored with Windows DPAPI; guesses are rate limited
   - Verify: tests for wrong PIN, reused PIN, changed identity and unpaired connection
 - [ ] **T8. Video over the network** (M, needs T5, T7)
@@ -61,12 +61,18 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T10. Keyboard and mouse** (M, needs T8)
   - Accept: absolute and relative mouse, scroll, scan codes, Win key and Alt+Tab capture; all keys released on disconnect
   - Verify: injection tests plus a manual check in a text editor and a game
+  - Built. Injection tests pass for keys, buttons, wheels, exact positions and release at the end
+  - Still to do by hand: a text editor and a game, from the other machine
 - [ ] **T11. Local cursor** (S, needs T10)
   - Accept: viewer draws the host's cursor shape without waiting for video; hidden when a game hides it
   - Verify: text, resize, custom and hidden cursors checked
+  - Built. Tests copy the arrow, text, resize, hand, wait and cross pointers, and a custom one, without change
+  - Still to do by hand: the same by eye from the other machine, and a game that hides it. An animated pointer stands still
 - [ ] **T12. Audio** (M, needs T8)
   - Accept: system audio through Opus; small adaptive buffer; follows output device changes
   - Verify: 30-minute drift test stays under 50 ms
+  - Built. Simulated for 30 minutes at 150 ppm either way: at most 13 ms, no gaps. On uneven Wi-Fi: 47 ms, 12 gaps. It also runs through the laptop's real devices
+  - Still to do with both machines: a real half hour, and switching the output device
 - [ ] **T13. Main UI** (M, needs T8)
   - Accept: device list, pairing, connect, quality settings and tray icon; keyboard navigable
   - Verify: pair and connect from a fresh state without the command line

@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-25 on `main` after the PC benchmark (local only, no remote).
+Last updated 2026-12-25 on `main` after T12 (local only, no remote).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -17,16 +17,23 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 
 ## Where things stand
 
-There is **no usable app yet**: only libraries, a benchmark and a pairing tool.
+It works from the command line: `tether host` on one machine, `tether view` on the other. There is no window for it yet (T13). **All tests so far ran with both ends on the laptop.** Nothing has been tried between the two machines, nor any AMD hosting over the network.
 
 | Task | State |
 |---|---|
-| T1 workspace, T2 capture, T3 encode, T4 decode/present, T5 benchmark, T6 packets + error correction, T7 discovery + pairing | Done |
+| T1 to T7, T9 loss recovery | Done |
+| T8 video, T10 input, T11 pointer, T12 sound | Built and tested on the laptop alone; checks with both machines are open |
 | T2b portrait displays | Open: a rotated display returns `Unsupported` |
-| **T8 video over the network** | **Next, not started** |
-| T9 to T24 | Not started |
+| **T13 main UI** | **Next, not started** |
+| T14 to T24 | Not started |
 
-At the last commit, 117 tests passed and clippy and fmt were clean.
+At the last commit all tests passed (`cargo test --workspace`) and clippy and fmt were clean.
+
+### Measured on the laptop, streaming to itself through the real network path
+- 2880x1800 at 90 fps, 58 Mbit/s: 14.0 ms captured to presented (median, GPU finished), 17.1 ms p95.
+- Simulated 2% loss: longest freeze 19 ms, nothing beyond repair. 20 Mbit/s limit: 40 ms.
+- Input: about 1.2 ms from a key press on the viewer to its injection on the host.
+- Sound: about 18 ms buffered on the real device. A simulated half hour with 150 ppm of drift stayed at 13 ms.
 
 ### Measured on the laptop
 Loopback, one GPU doing both sides, HEVC 2880x1800 at 90 fps, clock stopped when the GPU finished:
@@ -41,10 +48,9 @@ Same loopback, 2560x1440 at 280 fps, one run each ([details](docs/benchmarks/REA
 - Decision: HEVC in both directions. AV1 stays available for PC to laptop, but its picture quality has not been compared.
 
 ### Waiting on the user
-1. Pair the two machines with `devices.exe` from the same kit. So far only two instances on the laptop have been paired.
-2. By hand, while `capture_stats` runs: a resolution change, a UAC prompt, Win+L.
-
-The user was last asked whether to start T8. Nothing blocks it.
+1. Copy `dist/tether.zip` to the PC and follow its README.txt: pair, view in both directions, and measure over cable and Wi-Fi.
+2. By hand: typing, Win key, Alt+Tab, a game, pointer shapes, and switching the output device during sound.
+3. By hand, while streaming: a resolution change, a UAC prompt, Win+L.
 
 ## Commands
 
@@ -54,22 +60,28 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo run --release -p bench -- loopback --wait-gpu --fullscreen
-cargo run --release -p net --example devices                 # prints help
-powershell -ExecutionPolicy Bypass -File scripts/package-bench.ps1   # rebuilds dist/tether-bench.zip for the PC
+cargo run --release -p tether -- help
+cargo run --release -p audio --example devices               # sound through the real devices, inaudible
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # rebuilds dist/tether.zip for the PC
 ```
 
 Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_other_and_leave` (net, real multicast), `animates` (bench). Hardware tests open small windows.
+
+To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, and run `tether view 127.0.0.1 --hide-from-capture --mute`. `bench motion` gives it something to show, `--simulate loss=2,mbps=20` makes the network bad, and `cargo run -p input --example echo` checks the input's round trip (use `--windowed`). These take the keyboard and mouse, so not while the user is working.
 
 ## Code map
 
 | Crate | Contents |
 |---|---|
-| `crates/media` | `Gpu`, `capture::Capturer`, `encode::Encoder`, `decode::Decoder`, `present::Presenter`, `clock`. Examples: `capture_stats`, `encode_stats`, `play` |
-| `crates/proto` | `packet::{Sealer, Opener, Secret}`, `fec::{Splitter, Joiner}`. No I/O, no unsafe |
-| `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`. Example: `devices` |
+| `crates/media` | `Gpu`, `capture::Capturer`, `encode::Encoder`, `decode::Decoder`, `present::Presenter`, `opus`, `handoff::Handoff`, `clock`. Examples: `capture_stats`, `encode_stats`, `play` |
+| `crates/proto` | `packet::{Sealer, Opener, Secret}`, `fec::{Splitter, Joiner}`, `wire` (all messages). No I/O, no unsafe |
+| `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
+| `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
+| `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `link.rs` (one connection), `render.rs`, reconnecting in `lib.rs` |
+| `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
+| `crates/audio` | `capture`, `playback`, `Sound` (decoder and jitter buffer) |
+| `crates/app` | The `tether` program |
 | `tools/bench` | Loopback benchmark. `loopback.rs` is the model for the host and viewer threads |
-
-`host`, `viewer`, `input`, `audio` and `app` from the spec do not exist yet. Create each when its task needs it.
 
 ## Facts that are easy to get wrong
 
@@ -85,12 +97,24 @@ Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_ot
 - Quick Sync uses VBR with a large buffer on purpose: CBR disables `low_delay_brc`, and a one-frame buffer makes large keyframes fail.
 - The process must be per-monitor DPI aware.
 
+- FFmpeg can change a running bitrate for Quick Sync only, and that costs a keyframe. For AMD the encoder restarts. So `Steps` makes few, coarse changes.
+
+**Input and sound**
+- Everything we inject carries `input::TAG`, and the viewer ignores it. Otherwise two ends on one machine would loop.
+- The keyboard hook and window procedure run on the window's thread and can be re-entered, so `Controls` uses only `Cell`s.
+- A hidden pointer on the host switches the viewer to raw movements. On a single machine this latches, because the viewer then hides the pointer itself.
+- Num Lock, Pause and right Shift need special scan codes (`keys.rs`).
+- Of an animated pointer only the first picture is sent.
+- Windows ignores injected input while an elevated program is in front, unless the host is elevated.
+
 **Protocol and network**
 - A datagram is at most 1200 bytes, to fit Tailscale's 1280 MTU.
 - Each direction needs its own `Secret` and exactly one `Sealer`, or nonces repeat.
 - `Joiner` returns frames in completion order, not id order, and cannot see a frame of which nothing arrived.
 - Trust is the certificate hash (`DeviceId`), never the name. Pairing is mutual.
-- IPv4 only. UDP port 48710.
+- IPv4 only. Control on UDP port 48710; media on a port the host picks per session. The viewer sends first, so only the host needs a firewall rule.
+- Reading a control message must not be cancelled halfway, so it has its own task.
+- Do not poll a UDP socket with a short timeout: Windows can lose the packet that arrives just then.
 - Keys are encrypted for the signed-in Windows user (DPAPI), so a service cannot read them before sign-in. T15 must solve this.
 - TLS uses `aws-lc-rs` for post-quantum key exchange; media packets and pairing proofs use `ring`.
 
@@ -98,20 +122,6 @@ Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_ot
 - The Rust crates `shiguredo_amf` and `shiguredo_vpl` are Linux-only, so encoding goes through FFmpeg.
 - `egui-directx11` 0.13 targets egui 0.35. Pin egui and eframe to 0.35 for T13 and T14.
 - `windows` is 0.101 and rustls is 0.23. Check signatures in `~/.cargo/registry`.
-
-## Starting T8
-
-Accept (from todo.md): PC to laptop and laptop to PC; paced sending; reconnects after a network drop. Verify with benchmarks on wired LAN and Wi-Fi, both directions.
-
-Proposed design, not yet agreed or built:
-1. Media on its own UDP socket. Agree on the port over `Session::control`.
-2. Derive one 32-byte secret per direction with `connection.export_keying_material`.
-3. The viewer sends the first authenticated packet, so the host learns its real address and firewalls open.
-4. Put size, keyframe flag, codec and timestamps in front of the encoded bytes, before `Splitter`.
-5. Run capture/encode and decode/present on their own threads as in `loopback.rs`; keep Tokio to control traffic.
-6. Estimate the clock offset between machines, or cross-machine latency cannot be measured.
-7. Request a keyframe over control on a gap. Tuning loss recovery and bitrate is T9.
-8. Ship a runnable tool in the PC kit, since the user has to test the other end.
 
 ## Working with this user
 
