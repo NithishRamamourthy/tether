@@ -78,8 +78,12 @@ Sizes: S = 1–2 files, M = 3–5 files.
   - Verify: 30-minute drift test stays under 50 ms
   - Built. Simulated for 30 minutes at 150 ppm either way: at most 13 ms, no gaps. On uneven Wi-Fi: 47 ms, 12 gaps. It also runs through the laptop's real devices
   - Still to do with both machines: a real half hour, and switching the output device
+- [ ] **T12b. Second monitor** (M, needs T8, T11; the user's main use of TailRemote, missing from the first plan)
+  - Accept: `tether view --second-monitor` adds a virtual display on the host in the viewer's resolution and refresh rate, extends the desktop and streams it; the host's own mouse and keyboard work on it, with the pointer drawn by the viewer; the layout returns after a disconnect or a crash. The one-click button comes with T13
+  - Verify: PC to laptop at 2880x1800 and 90 Hz, delay within 2 ms of plain viewing; kill the host and confirm that the layout returns
+  - First: ask before installing the driver on the PC. The laptop has Virtual Display Driver, but its status was "Error" on 2026-12-25
 - [ ] **T13. Main UI** (M, needs T8)
-  - Accept: device list, pairing, connect, quality settings and tray icon; keyboard navigable
+  - Accept: device list, pairing, connect, "Use as second monitor", quality settings and tray icon; keyboard navigable
   - Verify: pair and connect from a fresh state without the command line
 - [ ] **T14. In-stream overlay** (S, needs T13)
   - Accept: shortcut shows latency by stage, fps, loss, bitrate, fullscreen and disconnect; costs under 0.5 ms per frame

@@ -12,7 +12,17 @@ It combines what the three reference projects do:
 |---|---|
 | Sunshine | GPU capture, hardware encoding, audio capture, input injection, gamepad emulation |
 | Moonlight | Hardware decoding, low-latency presentation, frame pacing, loss recovery, stats overlay |
-| TailRemote | Remote access over Tailscale or LAN, lock screen/UAC control, display matching, clipboard, file transfer, Wake-on-LAN |
+| TailRemote | **One-click virtual display: the viewer as a second monitor (main feature)**, remote access over Tailscale or LAN, lock screen/UAC control, display matching, clipboard, file transfer, Wake-on-LAN |
+
+### Second monitor
+
+A main use, added 2026-12-25 because the first version of this spec left it out: the laptop becomes a real second monitor of the PC, with one click and the lowest possible delay.
+
+- The host adds a virtual display in the viewer's own resolution and refresh rate, extends the desktop onto it and streams only that display.
+- The PC's mouse and keyboard stay in use. The viewer draws the PC's pointer and does not capture the keyboard.
+- When the viewer leaves or the host crashes, the virtual display goes away and the layout returns.
+
+Windows needs a display driver for this. Candidate: Virtual Display Driver (MIT, signed releases). It is installed only with the user's consent.
 
 ### Target machines
 
@@ -156,6 +166,7 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 5. After a reboot, the user can connect and sign in from the Windows lock screen.
 6. An unpaired device cannot see the screen, send input or read the clipboard.
 7. A two-hour session has no crash, no growing memory use and no audio drift above 50 ms.
+8. Second monitor: one click adds the laptop as an extra display of the PC at 2880x1800 and 90 Hz, with a delay within 2 ms of plain viewing. Disconnecting restores the layout.
 
 ## Out of scope (deferred)
 
