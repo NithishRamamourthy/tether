@@ -15,6 +15,9 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 const CLASS: PCWSTR = w!("TetherStream");
 
+/// The number that `crates/app/build.rs` gives the icon. Other programs may have none.
+const ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
+
 /// Closes the window from another thread. The numbers below `WM_APP` belong to Windows.
 const WM_FINISH: u32 = WM_APP + 1;
 
@@ -49,6 +52,7 @@ impl Window {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(window_procedure),
                 hInstance: instance,
+                hIcon: LoadIconW(Some(instance), ICON).unwrap_or_default(),
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
                 hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
                 lpszClassName: CLASS,

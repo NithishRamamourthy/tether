@@ -147,7 +147,10 @@ async fn stream(
             move |s| receive::run(s, receiver, say)
         })?,
         spawn("send", &shared, &say, send::run)?,
-        spawn("sound", &shared, &say, sound::run)?,
+        spawn("sound", &shared, &say, {
+            let say = say.clone();
+            move |s| sound::run(s, &say)
+        })?,
         spawn("video", &shared, &say, video::run)?,
         spawn("cursor", &shared, &say, {
             let say = say.clone();

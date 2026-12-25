@@ -6,12 +6,14 @@
 
 mod driver;
 mod layout;
+mod removal;
 mod settings;
 mod switch;
 mod user;
 
 pub use driver::{install, uninstall};
 pub use layout::{current_mode, is_attached, is_installed};
+pub use removal::Removal;
 pub use switch::{Snapshot, attach_alone, modes, switch};
 
 use std::time::Duration;
@@ -95,6 +97,21 @@ pub fn attach(mode: Mode) -> Result<Name> {
         let _ = detach();
     }
     result
+}
+
+/// Adds the display again after Windows dropped it. The driver knows the mode already.
+pub fn attach_again(mode: Mode) -> Result<Name> {
+    if !is_installed() {
+        return Err(MonitorError::NotInstalled);
+    }
+    layout::attach(mode)
+}
+
+/// Takes the display away because a person wants that. This also ends its session, wherever that
+/// runs.
+pub fn remove() -> Result<bool> {
+    removal::announce();
+    detach()
 }
 
 /// Takes the virtual display off the desktop again. Its windows move to the other displays.

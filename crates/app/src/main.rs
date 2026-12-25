@@ -241,6 +241,15 @@ fn anywhere(port: u16) -> SocketAddr {
     SocketAddr::from(([0, 0, 0, 0], port))
 }
 
+/// For testing on a machine where Tether already runs, TETHER_PORT makes the command line use
+/// another port.
+fn port() -> u16 {
+    std::env::var("TETHER_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .unwrap_or(PORT)
+}
+
 /// Binds a node that only makes connections.
 fn client() -> Result<Node> {
     Ok(Node::bind(anywhere(0), &own_name(), store()?)?.0)
@@ -265,7 +274,7 @@ fn display(mut arguments: Arguments) -> Result<()> {
         "remove" => {
             println!(
                 "{}",
-                if monitor::detach()? {
+                if monitor::remove()? {
                     "Removed the virtual display."
                 } else {
                     "There is no virtual display in use."
@@ -307,8 +316,8 @@ fn display(mut arguments: Arguments) -> Result<()> {
 
 async fn serve(options: host::Options) -> Result<()> {
     let name = own_name();
-    let (node, mut events) = Node::bind(anywhere(PORT), &name, store()?)?;
-    let _announced = Discovery::start(node.id(), &name, Some(PORT))?;
+    let (node, mut events) = Node::bind(anywhere(port()), &name, store()?)?;
+    let _announced = Discovery::start(node.id(), &name, Some(port()))?;
     println!("{name} can be viewed by its paired devices. Press Ctrl+C to stop.");
     show_pin(&node)?;
     // Only a person at this machine gets to ask for another PIN. Showing one after a failed
@@ -371,7 +380,7 @@ async fn list() -> Result<()> {
 async fn pair(pin: &net::Pin, address: Option<IpAddr>) -> Result<()> {
     let node = client()?;
     let (addresses, id) = match address {
-        Some(ip) => (vec![(ip, PORT).into()], None),
+        Some(ip) => (vec![(ip, port()).into()], None),
         None => {
             let mut found = search(&node, |_| false).await?;
             match found.len() {
@@ -497,7 +506,7 @@ async fn find(node: &Node, target: Option<&str>) -> Result<(DeviceId, Vec<Socket
     }
     if let Some(ip) = target.and_then(|t| t.parse::<IpAddr>().ok()) {
         // An address does not say which device it is. Each wrong guess is refused at once.
-        let addresses = vec![SocketAddr::from((ip, PORT))];
+        let addresses = vec![SocketAddr::from((ip, port()))];
         for device in paired.iter().rev() {
             if let Ok(session) = node.connect(&addresses, device.id).await {
                 session.connection.close(0u32.into(), b"");
