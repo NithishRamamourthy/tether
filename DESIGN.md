@@ -53,15 +53,24 @@ action. If a font is missing, the built-in one takes its place.
 
 ## Android: phone and TV
 
-Chosen on 2026-12-25: a mix of "Dusk glass" and "Handheld". The mockup is `design/android.html`,
-"Your mix".
+Chosen on 2026-12-26: "Dusk landscape", the same as on Windows. The mockup is
+`design/dusk-landscape-android.html`. The code is `Look.kt` (colors, type, parts) and `Scene.kt`
+(the landscape), both in `android/app/src/main/java/app/tether/`.
 
-- **The console:** the wallpaper is its body. The game sits in the middle, uncovered, in a dark
-  frame. Buttons are raised plum shapes that sink when pressed; joysticks are peach.
-- **Two layouts:** "Around the game" is the usual one. "Over the game" fills the screen with the
-  picture, and the same controls turn to glass.
-- **Always dark**, on both phone and TV. Colors are those of the dark column above.
+- **One landscape** lies behind every page: sky, sun and four hills. It never changes places, it only
+  moves: each page says where its sun and hills are (`Behind(Scene(...))`).
+- **It is the status too.** Night with stars and dark screens is a PC that is off. On the panel, the
+  hills rise with the last minute of graphics card, processor and memory.
+- **Dock and sheet:** what can be done lies on a flat surface at the bottom, or on a sheet with round
+  corners at the top. Sideways and on the TV the sheet is on the right. No borders and no shadows.
+- **Words** lie on the sky or on the sheet, never over the sun. Use `Look.onSky` and `Look.onHill`.
+- **Phones follow light and dark mode. The TV is always dark.** Colors are those of the table above.
 - **Type:** Literata for titles, Figtree for the rest, both shipped with the app (SIL Open Font
   License).
-- **Main button:** raised peach, one per screen. On the TV, the focused control has a white ring.
+- **Main button:** accent fill, one per page. On the TV, the focused control has a ring.
+- **Playing:** "Around the game" is the usual layout, with the landscape around the picture. "Over the
+  game" fills the screen with the picture, and the controls let it through.
+- **Panel:** pages with a clock or the readings of the PC lie in the landscape itself. All others have
+  a sheet, with what is most worth knowing as the headline above it (`headline` in `Panel.kt`).
+  Sideways, a sheet is arranged like upright.
 - The PC's last picture on the home screens stays on the device, and can be turned off.
