@@ -1,6 +1,6 @@
 # Tether
 
-Use one Windows PC from another, or turn your laptop into a second monitor, with as little delay as possible. One app for both machines, written in Rust.
+Use one Windows PC from another, or turn your laptop into a second monitor, with as little delay as possible. One app for both machines, written in Rust, and one for Android phones and TVs.
 
 ![Home page, with buttons to extend the desktop to this laptop and to control the other device, and the list of paired devices](docs/images/home.png)
 
@@ -8,6 +8,7 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 
 - **Second monitor with one click.** The laptop becomes an extra display of the PC, in its own resolution and refresh rate.
 - **Remote control** with sound, keyboard, mouse and gamepads.
+- **From a phone or TV** too: play with an on-screen gamepad or a real controller, type, and use the whole desktop.
 - **Copy and paste** text, pictures, files and folders in both directions.
 - **Works away from home** through [Tailscale](https://tailscale.com), and can wake a sleeping PC.
 - **Lock screen and permission prompts** can be reached too, if you turn that on.
@@ -28,6 +29,19 @@ You need Windows 11 (64-bit) and, on the machine that is viewed, an Intel or AMD
 
 The portable `.zip` does the same without installing.
 
+### Android phone or TV
+
+One file serves both. It needs Android 10 or later.
+
+1. Download `Tether-Android-….apk` from [Releases](../../releases) and open it on the phone or TV. Android asks you to allow installing from that source.
+2. On the PC, turn on **Allow connections** and choose **Show a code**.
+3. In the app, choose **Pair a PC** and type the code.
+
+Games need [ViGEmBus](https://github.com/nefarius/ViGEmBus) on the PC. Using the desktop does not.
+
+> [!NOTE]
+> The TV version and controllers have only been tried in emulators. Accents and emoji, and waking a PC through another one, need a Windows version later than 0.1.4.
+
 ## Use
 
 Choose **Extend to this laptop** for a second monitor, or **Control** to see and use the other machine's screen. While viewing, hold `Ctrl+Alt+Shift` and press:
@@ -45,6 +59,21 @@ Choose **Extend to this laptop** for a second monitor, or **Control** to see and
 | ![Page about this device, with pairing, second monitor and drivers](docs/images/this-device.png) | ![Settings for viewing another device](docs/images/settings.png) | ![Panel with delay, frame rate, bitrate and losses](docs/images/measurements.png) |
 
 The measurements in the picture are from one laptop viewing itself.
+
+### On a TV, or with a controller
+
+In the menus, the D-pad moves, A / ✕ chooses, B / ○ goes back. While connected, hold Menu / Options for the menu, where the controller is set to games or the desktop. On the desktop:
+
+| Control | What it does |
+|---|---|
+| Left stick, right stick | Moves the pointer, scrolls |
+| A / ✕, B / ○ | Click (hold to drag), right click |
+| X / □ | Keyboard |
+| Y / △ | Windows key |
+| LB, RB / L1, R1 | Previous and next window |
+| D-pad, Menu / Options | Arrow keys, Enter |
+
+The page **Controller** in the app changes them. A TV remote works as well: its ring moves the pointer, OK clicks, Back opens the menu.
 
 ### Your devices
 
@@ -86,6 +115,8 @@ cargo test --workspace
 ```
 
 `scripts/package.ps1` builds the portable zip and the `.msi` into `dist`. The `.msi` needs Python 3.12.
+
+The Android app needs more tools; [HANDOFF.md](HANDOFF.md) has the steps.
 
 [SPEC.md](SPEC.md) has the design and its reasons, [HANDOFF.md](HANDOFF.md) the code map and pitfalls, and [tasks/todo.md](tasks/todo.md) what is left to do.
 
