@@ -186,7 +186,7 @@ pub fn uninstall() -> Result<()> {
 }
 
 /// Runs this program once more, with administrator rights, and waits for it.
-fn as_administrator(arguments: &str) -> Result<()> {
+pub(crate) fn as_administrator(arguments: &str) -> Result<()> {
     let program = HSTRING::from(std::env::current_exe()?.as_path());
     let arguments = HSTRING::from(arguments);
     let mut info = SHELLEXECUTEINFOW {

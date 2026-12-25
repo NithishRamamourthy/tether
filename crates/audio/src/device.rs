@@ -72,13 +72,19 @@ impl DefaultDevice {
 }
 
 fn current(enumerator: &IMMDeviceEnumerator) -> Result<(IMMDevice, Vec<u16>)> {
+    // SAFETY: a live object.
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }?;
+    let id = id_of(&device)?;
+    Ok((device, id))
+}
+
+pub fn id_of(device: &IMMDevice) -> Result<Vec<u16>> {
     // SAFETY: a live object. The caller frees the returned, NUL-terminated string.
     unsafe {
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
         let raw = device.GetId()?;
         let id = PCWSTR(raw.0).as_wide().to_vec();
         CoTaskMemFree(Some(raw.0.cast_const().cast()));
-        Ok((device, id))
+        Ok(id)
     }
 }
 

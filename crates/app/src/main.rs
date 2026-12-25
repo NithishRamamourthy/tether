@@ -77,6 +77,12 @@ On the machine you sit at:
       --hide-from-capture --mute   for testing on a single machine
   tether forget               forgets every paired device
 
+When there is no sound:
+  tether sound                tells what this machine plays and whether it can be recorded;
+                              run it on both, on the machine to be seen while music plays
+  tether speaker              tells whether the virtual speaker is there
+  tether speaker install      installs it from Steam's folder
+
 The second monitor, on the machine that got one:
   tether display              tells whether it is there
   tether display remove       removes it; it also goes when the viewer leaves
@@ -149,6 +155,13 @@ fn run() -> Result<()> {
             Ok(())
         }
         "view" => view(arguments),
+        "speaker" => speaker(arguments),
+        "sound" => {
+            arguments.end()?;
+            println!("Listening for five seconds...");
+            println!("{}", audio::check::run());
+            Ok(())
+        }
         "display" => display(arguments),
         "install" => install::install(arguments),
         "uninstall" => install::uninstall(arguments),
@@ -308,6 +321,27 @@ fn display(mut arguments: Arguments) -> Result<()> {
         "guard" => host::second::guard(arguments.next().ok_or("which process?")?.parse()?)?,
         "guard-layout" => {
             host::matching::guard(arguments.next().ok_or("which process?")?.parse()?)?;
+        }
+        other => return Err(format!("{other} is not understood; see tether help").into()),
+    }
+    arguments.end()
+}
+
+/// Manages the virtual speaker on this machine.
+fn speaker(mut arguments: Arguments) -> Result<()> {
+    match arguments.next().unwrap_or_default().as_str() {
+        "" if audio::speaker::is_installed() => println!("The virtual speaker is installed."),
+        "" => println!("{}", host::speaker::advice()),
+        "install" => {
+            host::speaker::install()?;
+            println!("The virtual speaker is installed.");
+        }
+        // The rest is for our own use.
+        "install-now" => audio::speaker::install()?,
+        "guard" => {
+            let process = arguments.next().ok_or("which process?")?.parse()?;
+            let mut id = || arguments.next().unwrap_or_default();
+            host::speaker::guard(process, [id(), id(), id()])?;
         }
         other => return Err(format!("{other} is not understood; see tether help").into()),
     }

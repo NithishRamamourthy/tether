@@ -29,13 +29,17 @@ fn main() -> Result<()> {
     std::thread::scope(|scope| {
         scope.spawn(move || {
             let mut n = 0u64;
-            playback::run(stopping, |out| {
-                for sample in out {
-                    let tone = (n as f32 * 0.0576).sin() * LOUDNESS;
-                    *sample = [tone; 2];
-                    n = (n + 1) % 480_000;
-                }
-            });
+            playback::run(
+                stopping,
+                |out| {
+                    for sample in out {
+                        let tone = (n as f32 * 0.0576).sin() * LOUDNESS;
+                        *sample = [tone; 2];
+                        n = (n + 1) % 480_000;
+                    }
+                },
+                |_| println!("playing fails"),
+            );
         });
         scope.spawn(|| {
             let Ok(mut encoder) = Encoder::new() else {
@@ -62,13 +66,17 @@ fn main() -> Result<()> {
             );
         });
         scope.spawn(|| {
-            playback::run(stopping, |out| {
-                lock(&sound).pull(out);
-                let loudest = out.iter().map(|s| s[0].abs()).fold(0.0, f32::max);
-                let mut peak = peak.lock().unwrap_or_else(PoisonError::into_inner);
-                *peak = peak.max(loudest);
-                out.fill([0.0; 2]);
-            });
+            playback::run(
+                stopping,
+                |out| {
+                    lock(&sound).pull(out);
+                    let loudest = out.iter().map(|s| s[0].abs()).fold(0.0, f32::max);
+                    let mut peak = peak.lock().unwrap_or_else(PoisonError::into_inner);
+                    *peak = peak.max(loudest);
+                    out.fill([0.0; 2]);
+                },
+                |_| println!("playing fails"),
+            );
         });
         for _ in 0..seconds.div_ceil(2) {
             std::thread::sleep(Duration::from_secs(2));

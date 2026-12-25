@@ -37,6 +37,15 @@ using the PC's mouse and keyboard. Ctrl+Alt+Shift+Z on the laptop lets its own m
 control the PC too. The monitor goes away when you disconnect, or about ten seconds after a lost
 connection.
 
+Sound
+-----
+
+While one device controls the other, the other one's sound goes to a virtual speaker and is heard
+only on the device you sit at. The usual speaker returns when you leave. This also works on a PC
+without speakers. The driver, Steam Streaming Speakers, comes with Steam, so Steam must be
+installed on the controlled device. The .msi then installs the speaker; otherwise use "Virtual
+speaker" on the page "This PC". As a second monitor, the PC keeps its own speakers.
+
 Copy and paste
 --------------
 

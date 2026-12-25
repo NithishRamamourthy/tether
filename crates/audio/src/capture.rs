@@ -1,6 +1,7 @@
 //! Records what this machine plays.
 
 use crate::device::{DefaultDevice, Event, SoundThread, our_format};
+use crate::meters::Output;
 use crate::programs;
 use media::clock::{self, Ns};
 use media::opus::SLICE_SAMPLES;
@@ -21,6 +22,11 @@ const GOOD_WHILE: Duration = Duration::from_secs(5);
 const BUFFER: i64 = 1_000_000;
 /// The rest of a slice is worthless after a pause this long.
 const PAUSE: Duration = Duration::from_millis(50);
+/// Checks in a row that found programs playing while the recording was silent. The meters and
+/// the recording are never read at the same moment, so one check proves nothing.
+const DEAF_AFTER: u32 = 4;
+/// Quieter than any sound, but dither can be there without one.
+const SILENCE: f32 = 1e-5;
 /// Some programs play silence without end. Stop sending it after a second.
 const MAX_SILENT_SLICES: u32 = 200;
 
@@ -28,6 +34,19 @@ pub enum Problem {
     /// Programs have nothing to play to. It can still be plugged in.
     NoOutput,
     Failed(Error),
+    /// Programs play, but Windows gives us only silence. `mute` tells whether the device is.
+    Silent {
+        mute: bool,
+    },
+}
+
+/// Why a recording ended without an error.
+#[derive(PartialEq)]
+enum End {
+    Stopped,
+    DeviceChanged,
+    /// Programs play, but the recording is silent.
+    Deaf,
 }
 
 /// Calls `on_slice` for every 5 ms of sound until `stopping` returns true. While nothing plays,
@@ -42,17 +61,36 @@ pub fn run(
     if DefaultDevice::open().is_err_and(|e| e.code() == ERROR_NOT_FOUND.to_hresult()) {
         on_problem(Problem::NoOutput);
     }
+    // Some machines record programs without an error, and yet without any sound.
+    let mut programs_work = true;
+    let mut told = false;
     while !stopping() {
         let started = Instant::now();
-        let programs =
-            programs::open().and_then(|client| record(&client, None, &stopping, &mut on_slice));
+        let mut result = Err(Error::empty());
+        if programs_work {
+            result = programs::open()
+                .and_then(|client| record(&client, None, &stopping, &mut on_slice, || true));
+            if matches!(result, Ok(End::Deaf)) {
+                programs_work = false;
+            }
+        }
         // An error means that the device is gone, or that there is none.
-        let result = programs.or_else(|_| {
-            let device = DefaultDevice::open()?;
-            // SAFETY: a live object.
-            let client = unsafe { device.device.Activate(CLSCTX_ALL, None) }?;
-            record(&client, Some(&device), &stopping, &mut on_slice)
-        });
+        if !matches!(result, Ok(End::Stopped)) {
+            result = DefaultDevice::open().and_then(|device| {
+                // SAFETY: a live object.
+                let client = unsafe { device.device.Activate(CLSCTX_ALL, None) }?;
+                // There is nothing left to try, so it goes on.
+                let deaf = || {
+                    if !told {
+                        told = true;
+                        let mute = Output::read().is_ok_and(|output| output.is_mute());
+                        on_problem(Problem::Silent { mute });
+                    }
+                    false
+                };
+                record(&client, Some(&device), &stopping, &mut on_slice, deaf)
+            });
+        }
         if started.elapsed() > GOOD_WHILE {
             failures = 0;
         }
@@ -67,13 +105,15 @@ pub fn run(
     }
 }
 
-/// Returns when the device, if there is one, is no longer the usual one.
+/// Returns when the device, if there is one, is no longer the usual one, or when the recording
+/// is silent although programs play and `give_up` agrees.
 fn record(
     client: &IAudioClient,
     device: Option<&DefaultDevice>,
     stopping: &impl Fn() -> bool,
     on_slice: &mut impl FnMut(&Slice, Ns),
-) -> Result<()> {
+    mut give_up: impl FnMut() -> bool,
+) -> Result<End> {
     let event = Event::new()?;
     // SAFETY: a live client, a valid format, and an event that outlives the recording.
     let capture = unsafe {
@@ -95,6 +135,8 @@ fn record(
     };
     let mut slicer = Slicer::default();
     let mut checked = Instant::now();
+    let mut deaf = 0;
+    let mut end = End::Stopped;
     while !stopping() {
         event.wait(20);
         // SAFETY: a live client whose format is ours, so the buffer holds `frames` pairs of
@@ -116,12 +158,37 @@ fn record(
         if checked.elapsed() >= DEVICE_CHECK {
             checked = Instant::now();
             if device.is_some_and(DefaultDevice::has_changed) {
+                end = End::DeviceChanged;
                 break;
+            }
+            let heard = std::mem::take(&mut slicer.heard);
+            let missing =
+                !heard && Output::read().is_ok_and(|output| output.others_play(std::process::id()));
+            deaf = if missing { deaf + 1 } else { 0 };
+            if deaf >= DEAF_AFTER {
+                deaf = 0;
+                if give_up() {
+                    end = End::Deaf;
+                    break;
+                }
             }
         }
     }
     // SAFETY: a live client.
-    unsafe { client.Stop() }
+    unsafe { client.Stop() }?;
+    Ok(end)
+}
+
+/// The loudest sample that a recording gets within `time`.
+pub(crate) fn loudest(client: &IAudioClient, time: Duration) -> Result<f32> {
+    let end = Instant::now() + time;
+    let mut peak = 0.0f32;
+    let mut on_slice = |slice: &Slice, _: Ns| {
+        peak = slice.iter().fold(peak, |a, b| a.max(b.abs()));
+    };
+    let stopping = || Instant::now() >= end;
+    record(client, None, &stopping, &mut on_slice, || false)?;
+    Ok(peak)
 }
 
 /// Cuts sound into slices.
@@ -130,6 +197,8 @@ struct Slicer {
     rest: Vec<f32>,
     added: Option<Instant>,
     silent: u32,
+    /// Whether there was any sound since somebody last looked.
+    heard: bool,
 }
 
 impl Slicer {
@@ -146,6 +215,7 @@ impl Slicer {
             } else {
                 0
             };
+            self.heard |= slice.iter().any(|s| s.abs() > SILENCE);
             if self.silent <= MAX_SILENT_SLICES {
                 on_slice(slice, clock::now());
             }
