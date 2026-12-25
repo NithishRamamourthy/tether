@@ -173,4 +173,8 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 3. **Distribution:** private use only. No code is copied from the reference projects.
 4. **Trust:** a device is its TLS key, not its name. Pairing trusts both ways. The PIN is six digits and works once, for two minutes and three attempts.
 5. **Cryptography:** TLS 1.3 with post-quantum key exchange enabled (`aws-lc-rs`) for control, AES-256-GCM (`ring`) for media with a new key every 2^24 packets, SPAKE2 for the PIN.
-6. **Addresses:** IPv4 only for now, which covers LAN and Tailscale. UDP port 48710.
+6. **Addresses:** IPv4 only for now, which covers LAN and Tailscale. Control uses UDP port 48710; each session's media uses a port that the host picks and announces.
+7. **Codec:** HEVC in both directions. AV1 stays an option when the PC is the host.
+8. **Bad networks:** parity grows with random loss, and the bitrate falls when packets start to queue. The bitrate changes in few, coarse steps, because each step costs a keyframe, and on AMD a new encoder. A keyframe is requested only when repair fails.
+9. **Pointer:** the viewer's own pointer takes the host's image, so it never waits for video. If a program on the host hides the pointer, raw movements are sent instead of positions.
+10. **Sound:** Opus at 160 kbit/s in 5 ms slices, each packet with a copy of the slice before it. The host stays audible.
