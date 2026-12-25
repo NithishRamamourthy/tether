@@ -11,6 +11,7 @@ use proto::wire::{CursorState, Report, Start, Status};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
+use windows::Win32::Foundation::RECT;
 
 /// One frame being sent and one waiting. Beyond that the host waits instead of capturing.
 const MAX_PENDING: usize = 1;
@@ -29,6 +30,8 @@ pub struct Shared {
     pub last_frame: AtomicU32,
     pub next_input: AtomicU32,
     pub cursor: Mutex<CursorState>,
+    /// Where the captured display is on the desktop.
+    pub display: Mutex<Option<RECT>>,
     /// The newest report's time, and when it arrived.
     echo: Mutex<(Ns, Ns)>,
 }
@@ -47,6 +50,7 @@ impl Shared {
             last_frame: AtomicU32::new(0),
             next_input: AtomicU32::new(0),
             cursor: Mutex::default(),
+            display: Mutex::default(),
             echo: Mutex::default(),
         }
     }

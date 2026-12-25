@@ -4,11 +4,12 @@ use crate::assembler::Assembler;
 use crate::simulate::{Incoming, Simulation};
 use crate::sync::HostClock;
 use crate::{Arrived, Result, Viewer, lock};
+use input::Outbox;
 use media::clock::{self, Ns};
 use media::{EncodedFrame, FrameTimes, Size};
 use net::media::{MediaReceiver, MediaSender};
 use proto::packet::{Kind, MAX_DATAGRAM};
-use proto::wire::{Report, Status};
+use proto::wire::{InputEvent, Report, Status};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread;
@@ -28,6 +29,9 @@ pub struct Link {
     /// When anything authentic last arrived.
     heard: AtomicU64,
     stop: AtomicBool,
+    input: Mutex<Outbox>,
+    /// The time of the newest status, to ignore ones that were overtaken.
+    status_time: AtomicU64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -46,6 +50,24 @@ impl Link {
             totals: Mutex::default(),
             heard: AtomicU64::new(clock::now()),
             stop: AtomicBool::new(false),
+            input: Mutex::default(),
+            status_time: AtomicU64::new(0),
+        }
+    }
+
+    /// Sends a key press or mouse movement to the host.
+    pub fn input(&self, event: InputEvent) {
+        lock(&self.input).push(event);
+        self.send_input();
+    }
+
+    fn send_input(&self) {
+        let round_trip = lock(&self.clock).round_trip;
+        let mut payload = Vec::new();
+        // Send while holding the lock, so that packets leave in order.
+        let mut input = lock(&self.input);
+        if input.packet(round_trip, Instant::now(), &mut payload) {
+            let _ = self.sender.send(Kind::Input, &payload);
         }
     }
 
@@ -100,6 +122,7 @@ impl Link {
                 assembler.check(Instant::now());
                 assembler.broken()
             };
+            self.send_input();
             // Do not let the host wait to hear about a loss.
             if reported.is_none_or(|(at, b)| b != broken || at.elapsed() >= REPORT_INTERVAL) {
                 self.report();
@@ -133,6 +156,10 @@ impl Link {
                     if let Ok(status) = Status::parse(payload) {
                         lock(&self.clock).update(&status, clock::now());
                         lock(&self.assembler).sent(status.last_frame, Instant::now());
+                        lock(&self.input).confirmed(status.next_input);
+                        if status.time >= self.status_time.swap(status.time, Relaxed) {
+                            viewer.host_cursor_is(Some(status.cursor));
+                        }
                     }
                 }
                 _ => {}
@@ -149,6 +176,11 @@ impl Link {
         let received = clock::now();
         for frame in frames {
             let header = frame.header;
+            let size = Size {
+                width: header.width.into(),
+                height: header.height.into(),
+            };
+            *lock(&viewer.picture) = size;
             let local = |host: Ns| lock(&self.clock).to_local(host).unwrap_or(0);
             let times = FrameTimes {
                 composed: local(header.composed),
@@ -167,10 +199,7 @@ impl Link {
                 frame: EncodedFrame {
                     data: frame.data,
                     keyframe: header.keyframe,
-                    size: Size {
-                        width: header.width.into(),
-                        height: header.height.into(),
-                    },
+                    size,
                     id,
                     times,
                 },

@@ -386,8 +386,8 @@ impl Renderer {
 }
 
 /// Centres `source` in `target` at the largest size that keeps its shape.
-/// Whole-pixel offsets keep a 1:1 picture exact.
-fn fit(source: Size, target: Size) -> (u32, u32, Size) {
+/// Whole-pixel offsets keep a 1:1 picture exact. Returns the left and top edge and the size.
+pub fn fit(source: Size, target: Size) -> (u32, u32, Size) {
     let (sw, sh) = (
         u64::from(source.width.max(1)),
         u64::from(source.height.max(1)),

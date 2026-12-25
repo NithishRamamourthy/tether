@@ -4,8 +4,11 @@
 //! video thread:    capture -> encode -> Handoff
 //! send thread:     Handoff -> packets and parity -> UDP
 //! receive thread:  UDP -> reports -> bitrate, parity, keyframes
+//!                      -> input -> Windows
+//! cursor thread:   where the pointer is, and whether it is visible -> UDP
 //! ```
 
+mod cursor;
 mod error;
 pub mod rate;
 mod receive;
@@ -34,6 +37,8 @@ pub struct Options {
     /// Limits below what the displays and the default would give.
     pub max_fps: Option<u32>,
     pub max_mbps: Option<u32>,
+    /// Ignore the viewer's keyboard and mouse.
+    pub view_only: bool,
 }
 
 /// Ends the threads when `serve` returns or is dropped.
@@ -66,6 +71,7 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
         spawn("receive", &shared, &say, move |s| receive::run(s, receiver))?,
         spawn("send", &shared, &say, send::run)?,
         spawn("video", &shared, &say, video::run)?,
+        spawn("cursor", &shared, &say, cursor::run)?,
     ];
     let started = Control::Started { port };
     let mut result = control::send(&mut session.control.0, &started).await;

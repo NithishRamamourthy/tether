@@ -18,6 +18,7 @@ On the machine to be seen:
   tether host                 waits for viewers, and shows a PIN for pairing
       --display N             display to share, counted from 0
       --fps N  --mbps N       upper limits
+      --view-only             ignores the viewer's keyboard and mouse
 
 On the machine you sit at:
   tether list                 lists devices on this network
@@ -26,6 +27,7 @@ On the machine you sit at:
       --windowed              in a window instead of the full screen
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
+      --view-only             sends no keyboard and mouse input
       --display N  --mbps N
       --seconds N             stops by itself and prints a summary
       --csv FILE              saves the timing of every frame
@@ -33,6 +35,11 @@ On the machine you sit at:
       --simulate loss=2,mbps=20    pretends that the network is this bad
       --hide-from-capture     for testing on a single machine
   tether forget               forgets every paired device
+
+While viewing, hold Ctrl+Alt+Shift and press
+  Z   to give the keyboard and mouse back to this machine, or to take them again
+  X   to switch between the full screen and a window
+  Q   to quit
 
 Keys and paired devices are kept in %LOCALAPPDATA%\\Tether, or in TETHER_FOLDER if set.";
 
@@ -54,6 +61,7 @@ fn run() -> Result<()> {
                 display: arguments.value("--display")?.unwrap_or(0),
                 max_fps: arguments.value("--fps")?,
                 max_mbps: arguments.value("--mbps")?,
+                view_only: arguments.flag("--view-only"),
             };
             arguments.end()?;
             media::process::prepare()?;
@@ -269,6 +277,7 @@ fn view(mut arguments: Arguments) -> Result<()> {
         },
         max_mbps: arguments.value("--mbps")?,
         hide_from_capture: arguments.flag("--hide-from-capture"),
+        view_only: arguments.flag("--view-only"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),
         csv: arguments.value("--csv")?,

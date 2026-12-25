@@ -2,7 +2,7 @@
 
 use crate::clock::{self, Ns};
 use crate::{MediaError, Result};
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
@@ -28,49 +28,89 @@ pub struct Gpu {
     pub vendor: Vendor,
 }
 
-impl Gpu {
-    /// Opens the adapter owning the `index`th attached display, counted across all adapters.
-    pub fn for_display(index: u32) -> Result<Self> {
-        // SAFETY: standard COM creation; every out-parameter is a valid local.
-        unsafe {
-            let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
-            let mut remaining = index;
-            let mut adapter_index = 0;
-            while let Ok(adapter) = factory.EnumAdapters1(adapter_index) {
-                adapter_index += 1;
-                let mut output_index = 0;
-                while let Ok(output) = adapter.EnumOutputs(output_index) {
-                    output_index += 1;
-                    if !output.GetDesc()?.AttachedToDesktop.as_bool() {
-                        continue;
-                    }
-                    if remaining == 0 {
-                        return Self::create(&adapter, output.cast()?);
-                    }
-                    remaining -= 1;
-                }
-            }
-        }
-        Err(MediaError::NoSuchDisplay(index))
+/// Names a display, to look up its current mode. That is cheap and needs no GPU device.
+#[derive(Clone, Copy)]
+pub struct Display([u16; 32]);
+
+impl Display {
+    /// The `index`th attached display, counted across all adapters.
+    pub fn find(index: u32) -> Result<Self> {
+        Self::of(&find_display(index)?.1)
     }
 
-    /// The display's current refresh rate, rounded to whole hertz.
-    pub fn refresh_hz(&self) -> Result<u32> {
+    fn of(output: &IDXGIOutput1) -> Result<Self> {
+        // SAFETY: plain COM call on a live output.
+        Ok(Self(unsafe { output.GetDesc() }?.DeviceName))
+    }
+
+    fn mode(&self) -> Option<DEVMODEW> {
         let mut mode = DEVMODEW {
             dmSize: size_of::<DEVMODEW>() as u16,
             ..Default::default()
         };
-        // SAFETY: a live output, a NUL-terminated name that outlives the call, and a structure
-        // that states its size.
-        let known = unsafe {
-            let name = self.output.GetDesc()?.DeviceName;
-            EnumDisplaySettingsW(PCWSTR(name.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode)
-        };
+        // SAFETY: a NUL-terminated name that outlives the call, and a structure that states its
+        // size.
+        unsafe { EnumDisplaySettingsW(PCWSTR(self.0.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }
+            .as_bool()
+            .then_some(mode)
+    }
+
+    /// The refresh rate, rounded to whole hertz.
+    pub fn refresh_hz(&self) -> u32 {
         // Zero and one stand for the hardware's default.
-        Ok(match mode.dmDisplayFrequency {
-            hz if known.as_bool() && hz > 1 => hz,
+        match self.mode().map(|m| m.dmDisplayFrequency) {
+            Some(hz) if hz > 1 => hz,
             _ => 60,
+        }
+    }
+
+    /// Its place on the desktop, in pixels. `None` if it was removed.
+    pub fn rect(&self) -> Option<RECT> {
+        let mode = self.mode()?;
+        // SAFETY: for a display, unlike a printer, Windows fills in this side of the union.
+        let at = unsafe { mode.Anonymous1.Anonymous2.dmPosition };
+        Some(RECT {
+            left: at.x,
+            top: at.y,
+            right: at.x + mode.dmPelsWidth as i32,
+            bottom: at.y + mode.dmPelsHeight as i32,
         })
+    }
+}
+
+fn find_display(index: u32) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
+    // SAFETY: standard COM creation and enumeration.
+    unsafe {
+        let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
+        let mut remaining = index;
+        let mut adapter_index = 0;
+        while let Ok(adapter) = factory.EnumAdapters1(adapter_index) {
+            adapter_index += 1;
+            let mut output_index = 0;
+            while let Ok(output) = adapter.EnumOutputs(output_index) {
+                output_index += 1;
+                if !output.GetDesc()?.AttachedToDesktop.as_bool() {
+                    continue;
+                }
+                if remaining == 0 {
+                    return Ok((adapter, output.cast()?));
+                }
+                remaining -= 1;
+            }
+        }
+    }
+    Err(MediaError::NoSuchDisplay(index))
+}
+
+impl Gpu {
+    /// Opens the adapter owning the `index`th attached display, counted across all adapters.
+    pub fn for_display(index: u32) -> Result<Self> {
+        let (adapter, output) = find_display(index)?;
+        Self::create(&adapter, output)
+    }
+
+    pub fn display(&self) -> Result<Display> {
+        Display::of(&self.output)
     }
 
     /// Blocks until the GPU has finished everything submitted so far, and returns the time.
@@ -161,7 +201,12 @@ mod tests {
     fn opens_the_primary_display() {
         let gpu = Gpu::for_display(0).unwrap();
         assert!(!gpu.name.is_empty());
-        assert!((24..=1000).contains(&gpu.refresh_hz().unwrap()));
+        let display = gpu.display().unwrap();
+        assert!((24..=1000).contains(&display.refresh_hz()));
+        let rect = display.rect().unwrap();
+        // SAFETY: plain COM call on a live output.
+        let size = unsafe { gpu.output.GetDesc() }.unwrap().DesktopCoordinates;
+        assert!(rect.right - rect.left >= size.right - size.left);
     }
 
     #[test]

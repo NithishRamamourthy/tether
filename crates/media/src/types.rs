@@ -1,7 +1,7 @@
 use crate::clock::Ns;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
     pub width: u32,
     pub height: u32,
