@@ -1,6 +1,7 @@
 //! Handles what the viewer sends.
 
 use crate::Result;
+use crate::desktop::Follower;
 use crate::shared::{Shared, lock};
 use input::{Inbox, Injector};
 use net::media::MediaReceiver;
@@ -18,9 +19,11 @@ pub fn run(shared: &Shared, mut receiver: MediaReceiver) -> Result<()> {
     let mut inbox = Inbox::default();
     // Dropping it, however this function ends, releases what is held.
     let mut injector = Injector::default();
+    let mut desktop = Follower::default();
     while !shared.stopping() {
         let Some(packet) = receiver.receive()? else {
             if shared.silence().is_some_and(|t| t > RELEASE_AFTER) {
+                desktop.follow();
                 injector.release_all();
             }
             continue;
@@ -39,6 +42,7 @@ pub fn run(shared: &Shared, mut receiver: MediaReceiver) -> Result<()> {
                     // Without it the viewer repeats the events later.
                     && let Some(display) = *lock(&shared.display)
                 {
+                    desktop.follow();
                     for &event in inbox.accept(&packet) {
                         if !shared.options.view_only {
                             injector.apply(event, display);
