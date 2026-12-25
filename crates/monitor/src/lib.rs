@@ -8,6 +8,7 @@ mod driver;
 mod layout;
 mod settings;
 mod switch;
+mod user;
 
 pub use driver::{install, uninstall};
 pub use layout::{current_mode, is_attached, is_installed};
@@ -33,6 +34,8 @@ pub enum MonitorError {
     NoSuchMode(Mode),
     #[error("Windows refused {0}")]
     Refused(Mode),
+    #[error("somebody has to sign in first")]
+    NobodySignedIn,
     #[error("it is the only display in use")]
     OnlyDisplay,
     #[error(transparent)]
@@ -79,7 +82,8 @@ pub fn attach(mode: Mode) -> Result<Name> {
         return Err(MonitorError::NotInstalled);
     }
     detach()?;
-    if settings::add(mode)? {
+    // Normal users can change that folder, so nothing with more rights may write there.
+    if user::as_user(|| settings::add(mode))? {
         driver::reload()?;
         // The display is unplugged and plugged in again. Windows may then extend onto it.
         layout::wait_until(Duration::from_secs(10), is_installed)?;

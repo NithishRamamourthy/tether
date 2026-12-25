@@ -10,6 +10,7 @@
 //! ```
 
 mod cursor;
+pub mod desktop;
 mod error;
 pub mod matching;
 pub mod rate;
@@ -153,15 +154,20 @@ async fn stream(
             move |s| cursor::run(s, &say)
         })?,
     ];
-    let allowed = shared.options.clipboard;
+    // With the rights of Windows itself, it would read files that the user may not.
+    let allowed = shared.options.clipboard && !desktop::is_system();
     let clipboard = allowed
         .then(|| clipboard::start(&session.connection, Role::Host, shared.options.view_only));
     let started = Control::Started { port };
     let mut result = control::send(&mut session.control.0, &started).await;
+    // Reading a message must not be cut short, so this one future lives as long as the stream.
+    let requests = listen(&mut session.control.1, !shared.options.view_only);
+    tokio::pin!(requests);
     let mut end = End::Closed;
     while result.is_ok() {
         tokio::select! {
             _ = session.connection.closed() => break,
+            () = &mut requests => break,
             Some(message) = to_say.recv() => {
                 result = control::send(&mut session.control.0, &message).await;
                 if let Control::Failed(_) | Control::Removed = message {
@@ -186,6 +192,15 @@ async fn stream(
     })
     .await;
     Ok(end)
+}
+
+/// Handles what the viewer asks for during the stream. Ends with the connection.
+async fn listen(stream: &mut net::RecvStream, allowed: bool) {
+    while let Ok(message) = control::receive(stream).await {
+        if message == Control::SecureAttention && allowed {
+            desktop::secure_attention();
+        }
+    }
 }
 
 /// Tells the viewer, and with that ends the session, if a thread panics.

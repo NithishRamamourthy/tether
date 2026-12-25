@@ -1,6 +1,7 @@
 //! Handles what the viewer sends.
 
 use crate::Result;
+use crate::desktop::Follower;
 use crate::shared::{Shared, lock};
 use input::{Inbox, Injector, Pads};
 use net::media::MediaReceiver;
@@ -26,9 +27,11 @@ pub fn run(
     let mut pads = Pads::new(move |message| {
         let _ = say.send(message);
     });
+    let mut desktop = Follower::default();
     while !shared.stopping() {
         let Some(packet) = receiver.receive()? else {
             if shared.silence().is_some_and(|t| t > RELEASE_AFTER) {
+                desktop.follow();
                 injector.release_all();
                 pads.let_go(true);
             }
@@ -49,6 +52,7 @@ pub fn run(
                     // Without it the viewer repeats the events later.
                     && let Some(display) = *lock(&shared.display)
                 {
+                    desktop.follow();
                     for &event in inbox.accept(&packet) {
                         match event {
                             _ if shared.options.view_only => {}

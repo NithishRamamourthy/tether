@@ -567,6 +567,8 @@ pub enum Control {
     },
     /// Something that the person at the viewer should know. The session goes on.
     Notice(String),
+    /// Viewer to host: act as if Ctrl+Alt+Del was pressed there.
+    SecureAttention,
 }
 
 impl Control {
@@ -622,6 +624,7 @@ impl Control {
             Self::NoGamepad { installed } => {
                 out.extend([8, Self::NO_GAMEPAD, (*installed).into()]);
             }
+            Self::SecureAttention => out.push(7),
         }
         out
     }
@@ -688,6 +691,7 @@ impl Control {
                     small: r.u8()?,
                 },
             },
+            7 => Self::SecureAttention,
             _ => return Err(ProtoError::Malformed),
         };
         r.end()?;
@@ -914,6 +918,7 @@ mod tests {
             },
             Control::NoGamepad { installed: false },
             Control::NoGamepad { installed: true },
+            Control::SecureAttention,
             Control::Started { port: 5 },
             Control::CursorShape(shape.clone()),
             Control::Failed("no display".into()),

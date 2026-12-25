@@ -1,7 +1,10 @@
 //! The window. It draws what the backend knows, and passes on what the user wants.
 
+mod reach;
+
 use crate::backend::{Backend, Message, Pairing, Target};
 use crate::scene::{self, Desk, Link};
+use crate::service::State;
 use crate::settings::Settings;
 use crate::tailscale::Route;
 use crate::theme::{self, main_button, palette, strong, title};
@@ -737,7 +740,7 @@ impl App {
                 (None, Some(name)) => format!("{name} is connected now."),
                 (None, None) => "Paired devices can view and control it.".into(),
             };
-            let can_pair = settings.share && state.share_problem.is_none();
+            let can_pair = settings.share && state.share_problem.is_none() && !state.reach.busy;
             (
                 explanation,
                 can_pair,
@@ -775,6 +778,7 @@ impl App {
                 }
             }),
         }
+        self.reach_row(ui);
         let words = if monitor.in_use {
             "In use. It goes away when the other device leaves."
         } else {
@@ -811,6 +815,7 @@ impl App {
                 self.backend.open_gamepad_page();
             }
         });
+        self.kept_out_row(ui);
         for device in devices {
             row(ui, &device.name, "Paired", |ui| {
                 if self.forgetting != Some(device.id) {
@@ -835,6 +840,7 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
+        let has_service = self.backend.state().reach.service == State::Running;
         let mut settings: Settings = self.backend.settings();
         let before = settings.clone();
         section(
@@ -967,12 +973,18 @@ impl App {
             "Others can look, but not control.",
             &mut settings.share_view_only,
         );
-        switch(
-            ui,
-            "Shared clipboard",
-            "Works if the other device has it on too.",
-            &mut settings.share_clipboard,
-        );
+        if has_service {
+            // The service's agent has too many rights to read files for others.
+            let words = "Not while this device can be reached before sign-in.";
+            row(ui, "Shared clipboard", words, |ui| note(ui, "Off"));
+        } else {
+            switch(
+                ui,
+                "Shared clipboard",
+                "Works if the other device has it on too.",
+                &mut settings.share_clipboard,
+            );
+        }
 
         section(ui, "Tether", "");
         switch(

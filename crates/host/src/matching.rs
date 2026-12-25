@@ -264,6 +264,8 @@ pub(crate) async fn open(
 fn start_guard() -> Result<Child> {
     let mut guard = Command::new(std::env::current_exe()?)
         .args(["display", "guard-layout", &std::process::id().to_string()])
+        // Our own input may tell us when to end.
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()?;

@@ -3,7 +3,7 @@
 use crate::matching::Matched;
 use monitor::{Mode, Name};
 use std::os::windows::process::CommandExt;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
@@ -36,6 +36,10 @@ pub enum SecondError {
         "the virtual display driver could not be installed; `tether display install-now 1920 1080 60` in an administrator's terminal on the host shows why"
     )]
     Install,
+    #[error(
+        "the host needs a display driver for this; install it there, on Tether's page for that device"
+    )]
+    NoDriver,
     #[error("no display has the size or refresh rate that the viewer asked for")]
     Mode,
     #[error("could not start a helper: {0}")]
@@ -98,6 +102,10 @@ impl SecondMonitor {
         }
         state.display = None;
         if !monitor::is_installed() {
+            // With the rights of Windows itself there would be no question to the person there.
+            if crate::desktop::is_system() {
+                return Err(SecondError::NoDriver);
+            }
             if state.refused {
                 return Err(SecondError::Refused);
             }
@@ -108,6 +116,9 @@ impl SecondMonitor {
         // First the guard, so that the display is never there without one.
         let mut guard = Command::new(std::env::current_exe()?)
             .args(["display", "guard", &std::process::id().to_string()])
+            // Whoever started us may watch our output, to see when we end.
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW.0)
             .spawn()?;
         match monitor::attach(mode) {

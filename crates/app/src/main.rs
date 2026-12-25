@@ -1,14 +1,20 @@
 //! Without arguments, Tether opens its window. With them, it is a command line tool.
 
+mod agent;
 mod backend;
+mod dialog;
 mod icon;
+mod install;
+mod rights;
 mod scene;
+mod service;
 mod settings;
 mod share;
 mod system;
 mod tailscale;
 mod theme;
 mod tray;
+mod vault;
 mod window;
 
 use media::present::PresentMode;
@@ -77,10 +83,17 @@ The second monitor, on the machine that got one:
   tether display install      installs the driver for it, which otherwise happens on first use
   tether display uninstall    removes the driver
 
+Installing this copy for the whole machine:
+  tether install              copies it to Program Files; also updates an older version
+  tether uninstall            removes the installed copy
+  tether service              tells whether devices can connect before anyone signs in
+
 While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
   S   to show measurements and free the mouse for the buttons there, or to hide them
   X   to switch between the full screen and a window
+  Delete or End  to press Ctrl+Alt+Del on the other machine, if it can be reached
+      before sign-in
   Q   to quit
 
 Keys and paired devices are kept in %LOCALAPPDATA%\\Tether, or in TETHER_FOLDER if set.";
@@ -137,6 +150,11 @@ fn run() -> Result<()> {
         }
         "view" => view(arguments),
         "display" => display(arguments),
+        "install" => install::install(arguments),
+        "uninstall" => install::uninstall(arguments),
+        "service" => install::service(arguments),
+        // Only the service starts it.
+        "agent" => agent::run(),
         _ => {
             println!("{HELP}");
             Ok(())

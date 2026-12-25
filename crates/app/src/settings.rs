@@ -7,6 +7,7 @@ use std::path::Path;
 
 const FILE: &str = "settings.txt";
 const ADDRESS: &str = "address.";
+const SHARE: &str = "share";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -172,6 +173,24 @@ impl Settings {
         text
     }
 
+    /// Only what concerns being viewed. All those names start with `share`.
+    pub fn share_text(&self) -> String {
+        self.lines(|line| line.starts_with(SHARE))
+    }
+
+    /// Takes over what concerns being viewed, and keeps the rest.
+    pub fn share_like(&mut self, text: &str) {
+        let own = self.lines(|line| !line.starts_with(SHARE));
+        let theirs = Self::parse(text).share_text();
+        *self = Self::parse(&(own + &theirs));
+    }
+
+    fn lines(&self, wanted: impl Fn(&str) -> bool) -> String {
+        let text = self.to_text();
+        let wanted = text.lines().filter(|line| wanted(line));
+        wanted.flat_map(|line| [line, "\n"]).collect()
+    }
+
     /// The options of `tether view` that these settings stand for.
     pub fn view_options(&self) -> Vec<String> {
         let mut all: Vec<String> = Vec::new();
@@ -242,6 +261,36 @@ mod tests {
         assert_eq!(Settings::parse(&settings.to_text()), settings);
         let default = Settings::default();
         assert_eq!(Settings::parse(&default.to_text()), default);
+    }
+
+    #[test]
+    fn sharing_can_be_taken_over_alone() {
+        let theirs = Settings {
+            share: false,
+            share_display: 2,
+            share_mbps: Some(20),
+            vsync: true,
+            ..Settings::default()
+        };
+        let mut own = Settings {
+            sound: false,
+            share_fps: Some(60),
+            ..Settings::default()
+        };
+        own.addresses.insert("ab".into(), vec![]);
+        // Whatever else is in the text must not count.
+        own.share_like(&(theirs.share_text() + "tray = false\naddress.x = 1.2.3.4:5\nshare_fps"));
+        let expected = Settings {
+            sound: false,
+            addresses: own.addresses.clone(),
+            share: false,
+            share_display: 2,
+            share_mbps: Some(20),
+            ..Settings::default()
+        };
+        assert_eq!(own, expected);
+        assert!(!own.addresses.contains_key("x"));
+        assert!(!theirs.share_text().contains("vsync"));
     }
 
     #[test]
