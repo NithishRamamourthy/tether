@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-26 after the new Windows design, Start with Windows, Pause and the shared mouse. Released as 0.3.0 (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
+Last updated 2026-12-26 after the new Windows design, Start with Windows, Pause and the shared mouse. Released as 0.4.0, where the phone and TV app got the same design (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -90,8 +90,8 @@ cd android && gradle.bat assembleRelease testDebugUnitTest
 the Kotlin side. Plan and state: `tasks/android.md`. The APK is signed with
 `D:\Claude\android-tools\home\debug.keystore`. Updates only install over the app with that same key, so
 keep a copy of it, outside the repo. TV interface: `tasks/tv.md`.
-The look is "Dusk landscape", see the end of `DESIGN.md`; built on 2026-12-26 on the branch
-`dusk-android`, tested in the emulator only. It is to be released together with the new Windows design.
+The look is "Dusk landscape", see the end of `DESIGN.md`; built on 2026-12-26,
+tested in the emulator only.
 From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before building for Windows.
 
 ## Code map
