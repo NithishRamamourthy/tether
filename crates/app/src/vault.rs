@@ -16,10 +16,11 @@ const LOG: &str = "log.txt";
 /// The log starts again at this size, and one older part is kept.
 const MAX_LOG: u64 = 256 << 10;
 /// Everything that Tether puts there, apart from what a crash can leave behind.
-const FILES: [&str; 5] = [
+const FILES: [&str; 6] = [
     "identity.bin",
     "devices.bin",
     "settings.txt",
+    "wake.bin",
     LOG,
     "log.old.txt",
 ];
