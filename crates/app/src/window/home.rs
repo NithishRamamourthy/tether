@@ -296,10 +296,13 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.spacing_mut().interact_size.y = 32.0;
                 let name = device.map(|d| now.settings.name(d));
-                let name = name.unwrap_or("Bring in your other device".into());
                 ui.vertical_centered(|ui| {
-                    let name = title(name).size(size).color(words);
-                    ui.add(egui::Label::new(name).truncate());
+                    let line = |name: String| egui::Label::new(title(name).size(size).color(words));
+                    // Only the name of a device can be too long for any room.
+                    match name {
+                        Some(name) => ui.add(line(name).truncate()),
+                        None => ui.add(line("Bring in your other device".into()).wrap()),
+                    };
                 });
                 let status = device.map(|device| self.status(now, device));
                 let (status, explain) = status.unwrap_or((
