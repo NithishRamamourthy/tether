@@ -99,7 +99,7 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 | `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
 | `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
 | `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, runs a guard process that removes the display if the host dies, and brings the display back when Windows drops it. `removal.rs` tells that apart from a person's removal, so people's removals must go through `monitor::remove` |
-| `crates/stream` | What the Windows and Android viewers share: `link` (one connection), `assembler`, `sync`, `order`, `jitter` and `sound`, `clock`, `handoff`, `typing`. Example `hear`: a stand-in PC that only prints input |
+| `crates/stream` | What the Windows and Android viewers share: `link` (one connection), `assembler`, `sync`, `order`, `jitter` and `sound`, `clock`, `handoff`, `typing`. Example `hear`: a stand-in PC that only prints input, and can show one HEVC picture |
 | `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `render.rs`, reconnecting in `lib.rs` |
 | `crates/android` | The Rust side of the Android app: `app`, `play`, `video` (MediaCodec), `sound` (AAudio), `bridge` (JNI) |
 | `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
