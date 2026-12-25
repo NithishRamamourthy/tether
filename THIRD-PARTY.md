@@ -1,0 +1,15 @@
+# Software by others
+
+Tether's own code is under the [MIT License](LICENSE). It uses the following, each under its own licence.
+
+| Software | Licence | How Tether uses it |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org) 9.1, [build by BtbN](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-12-24-14-01) | LGPL 3.0 | Unchanged, as separate DLLs beside the program, which you can replace. The licence is in `FFmpeg-LICENSE.txt` in each release. Its source is FFmpeg commit `dc3fa0e87b` |
+| [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 26.12.3 | MIT | Unchanged, in the folder `driver`, with its licence. Installed only after asking |
+| [ViGEmBus](https://github.com/nefarius/ViGEmBus) | BSD 3-Clause | Not included. Tether only opens its page |
+| Rust libraries, listed in `Cargo.lock` | Mostly MIT or Apache 2.0; also BSD, ISC, Zlib, BSL 1.0, Unicode 3.0 and WTFPL | Built into the program |
+| Fonts that come with egui | SIL Open Font License 1.1, Ubuntu Font Licence 1.0 and others | Built into the program |
+
+Sunshine, Moonlight and TailRemote inspired Tether. No code was copied from them.
+
+**Before giving releases to other people:** the licences of the Rust libraries ask for their texts to come along, and the releases do not contain them yet. `cargo about` can collect them.
