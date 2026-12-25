@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/media", "crates/proto", "tools/bench"]
+members = ["crates/media", "crates/net", "crates/proto", "tools/bench"]
 
 [workspace.package]
 version = "0.1.0"
@@ -25,6 +25,7 @@ features = [
   "Win32_Graphics_Gdi",
   "Win32_Media",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_System_LibraryLoader",
   "Win32_System_Performance",
   "Win32_System_Threading",

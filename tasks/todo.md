@@ -37,7 +37,8 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [x] **T6. Packets and error correction** (M, needs T1)
   - Accept: versioned headers, AES-GCM with replay protection, Reed-Solomon recovery; malformed input returns an error, never a panic
   - Verify: unit tests plus a fuzz run on every parser
-- [ ] **T7. Discovery and pairing** (M, needs T6)
+- [x] **T7. Discovery and pairing** (M, needs T6)
+  - Still to check by hand: the same between the PC and the laptop, with `devices.exe` from the kit
   - Accept: devices appear on LAN; a one-time PIN pairs them through a password-authenticated exchange; keys stored with Windows DPAPI; guesses are rate limited
   - Verify: tests for wrong PIN, reused PIN, changed identity and unpaired connection
 - [ ] **T8. Video over the network** (M, needs T5, T7)
@@ -74,6 +75,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
 ## Phase 4: Full feature set
 
 - [ ] **T15. Windows service** (M, needs T13)
+  - Decide first: T7 encrypts the identity for the signed-in Windows user, so a service cannot read it before sign-in. Connecting at the lock screen after a reboot needs a store the service owns
   - Accept: starts at boot, launches the agent in the active session, follows user switching; clean uninstall
   - Verify: reboot, then connect without touching the host
 - [ ] **T16. Lock screen and UAC** (M, needs T15)

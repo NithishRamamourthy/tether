@@ -1,0 +1,23 @@
+[package]
+name = "net"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+mdns-sd = "0.23"
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+ring.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+spake2 = "0.4"
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time"] }
+windows.workspace = true
+
+[dev-dependencies]
+proptest = "1"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

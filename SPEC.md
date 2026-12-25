@@ -171,3 +171,6 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 1. **Displays:** the PC monitor is 2K at 280 Hz. No resolution or refresh rate is hard-coded; any mode the encoder and decoder support must work, including odd sizes and portrait. The stream rate is capped by the viewer's display.
 2. **Away-from-home access:** Tailscale, installed separately on both machines.
 3. **Distribution:** private use only. No code is copied from the reference projects.
+4. **Trust:** a device is its TLS key, not its name. Pairing trusts both ways. The PIN is six digits and works once, for two minutes and three attempts.
+5. **Cryptography:** TLS 1.3 with post-quantum key exchange enabled (`aws-lc-rs`) for control, AES-256-GCM (`ring`) for media with a new key every 2^24 packets, SPAKE2 for the PIN.
+6. **Addresses:** IPv4 only for now, which covers LAN and Tailscale. UDP port 48710.
