@@ -13,6 +13,7 @@ mod node;
 mod pairing;
 mod store;
 mod tls;
+mod wake;
 
 pub use error::{Error, Result};
 pub use identity::{Device, DeviceId};
@@ -20,3 +21,4 @@ pub use node::{Event, Node, PORT, Session};
 pub use pairing::Pin;
 pub use quinn::{Connection, ConnectionError};
 pub use store::Store;
+pub use wake::Sleeper;
