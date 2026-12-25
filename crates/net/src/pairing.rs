@@ -309,6 +309,7 @@ pub(crate) async fn join(
 /// The side that shows the PIN.
 pub(crate) async fn host(
     connection: &Connection,
+    (mut send, mut receive): (SendStream, RecvStream),
     own: DeviceId,
     own_name: &str,
     desk: &Desk,
@@ -316,7 +317,6 @@ pub(crate) async fn host(
 ) -> Result<Device> {
     let peer = tls::peer_id(connection)?;
     let own_name = clean_name(own_name);
-    let (mut send, mut receive) = connection.accept_bi().await?;
     let hello = Hello::receive(&mut receive).await?;
     let attempt = desk.attempt(Instant::now())?;
 

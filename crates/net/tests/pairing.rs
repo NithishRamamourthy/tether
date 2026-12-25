@@ -97,6 +97,25 @@ async fn a_dead_address_does_not_stop_a_good_one() {
     laptop.node.pair(&addresses, None, &pin).await.unwrap();
 }
 
+/// A device with several network cards is dialled at all of its addresses at once.
+#[tokio::test]
+async fn connections_that_are_not_used_do_not_count_as_failures() {
+    for _ in 0..10 {
+        let (mut pc, laptop) = (Peer::new("PC"), Peer::new("Laptop"));
+        let pin = pc.node.show_pin().unwrap();
+        let addresses = pc.at().repeat(4);
+        let id = Some(pc.node.id());
+        laptop.node.pair(&addresses, id, &pin).await.unwrap();
+        match pc.event().await {
+            Event::Paired(_) => {}
+            Event::PairingFailed(error) => panic!("{error}"),
+            _ => panic!("neither paired nor failed"),
+        }
+        let more = timeout(Duration::from_millis(100), pc.events.recv()).await;
+        assert!(more.is_err(), "another event after pairing");
+    }
+}
+
 #[tokio::test]
 async fn wrong_pins_fail_and_run_out() {
     let (mut pc, laptop) = (Peer::new("PC"), Peer::new("Laptop"));
