@@ -737,6 +737,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "clipboard"
+version = "0.1.0"
+dependencies = [
+ "net",
+ "ring",
+ "thiserror 2.0.24",
+ "tokio",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1651,6 +1663,7 @@ name = "host"
 version = "0.1.0"
 dependencies = [
  "audio",
+ "clipboard",
  "input",
  "media",
  "monitor",
@@ -3829,6 +3842,7 @@ name = "viewer"
 version = "0.1.0"
 dependencies = [
  "audio",
+ "clipboard",
  "input",
  "media",
  "net",
