@@ -1,6 +1,7 @@
 //! Captures and encodes the desktop.
 
 use crate::Result;
+use crate::desktop::Follower;
 use crate::rate::Steps;
 use crate::shared::{Shared, lock};
 use media::capture::{CaptureEvent, Capturer};
@@ -56,6 +57,9 @@ struct Stream {
 
 /// Runs until the session ends (`Ok`) or something breaks.
 fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
+    // The capture reopens by itself, but only this thread's desktop is open to it.
+    let mut desktop = Follower::default();
+    desktop.follow();
     let gpu = Gpu::of(&shared.source()?)?;
     let mut capturer = Capturer::new(&gpu)?;
     let refresh_hz = capturer.refresh_hz().max(1);
@@ -78,6 +82,7 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
     let mut keyframe_at: Option<Instant> = None;
 
     while !shared.stopping() {
+        desktop.follow();
         if shared.silence().is_none_or(|t| t > SILENCE_LIMIT) {
             thread::sleep(Duration::from_millis(2));
             continue;

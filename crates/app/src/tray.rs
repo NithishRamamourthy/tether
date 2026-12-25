@@ -14,6 +14,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 const CLASS: PCWSTR = w!("TetherTray");
 const ICON_EVENT: u32 = WM_APP + 1;
 const SHOW: u32 = WM_APP + 2;
+const QUIT: u32 = WM_APP + 3;
 const COMMAND_OPEN: usize = 1;
 const COMMAND_QUIT: usize = 2;
 
@@ -45,6 +46,17 @@ pub fn show_running(folder: &Path) -> bool {
         // Only the program that was just started may bring a window to the front, or pass that on.
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         PostMessageW(Some(window), SHOW, WPARAM(0), LPARAM(0)).is_ok()
+    }
+}
+
+/// Asks every running window of this user to quit, whatever its folder. Returns whether there was
+/// one.
+pub fn quit_running() -> bool {
+    // SAFETY: plain calls with a static string.
+    unsafe {
+        FindWindowW(CLASS, None)
+            .and_then(|window| PostMessageW(Some(window), QUIT, WPARAM(0), LPARAM(0)))
+            .is_ok()
     }
 }
 
@@ -153,6 +165,7 @@ unsafe extern "system" fn on_message(
 ) -> LRESULT {
     match message {
         SHOW => act(Action::Open),
+        QUIT => act(Action::Quit),
         ICON_EVENT => match lparam.0 as u32 {
             WM_LBUTTONUP => act(Action::Open),
             WM_RBUTTONUP => {

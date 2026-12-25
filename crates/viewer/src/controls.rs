@@ -620,6 +620,13 @@ impl Controls {
                     self.send(InputEvent::ReleaseAll);
                     window::toggle_fullscreen(self.window);
                 }
+                // Windows may keep Delete for itself. End is what Remote Desktop uses for this.
+                VK_DELETE | VK_END => {
+                    if self.taken.get() {
+                        self.send(InputEvent::ReleaseAll);
+                        self.viewer.attention.notify_one();
+                    }
+                }
                 VK_Q => window::finish(self.window.0 as isize),
                 _ => return self.forward(key, held),
             }

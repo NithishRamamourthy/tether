@@ -2,6 +2,7 @@
 //! results in [`State`], which the window draws.
 
 mod away;
+pub mod reach;
 
 use crate::settings::Settings;
 use crate::share::{self, Notice};
@@ -9,6 +10,7 @@ use crate::{anywhere, own_name};
 use away::Away;
 use net::discovery::{Change, Discovery, Found};
 use net::{Device, DeviceId, Node, PORT, Pin, Store};
+use reach::{Changes, Reach};
 use std::net::{IpAddr, SocketAddr};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -38,6 +40,7 @@ pub struct State {
     pub viewing: Option<Viewing>,
     pub monitor: Monitor,
     pub gamepad_driver: bool,
+    pub reach: Reach,
     pub message: Option<Message>,
     pub away: Away,
     node: Option<Node>,
@@ -117,6 +120,8 @@ struct Shared {
     /// The user is about to need fresh news from Tailscale.
     ask_tailscale: Notify,
     second: host::second::SecondMonitor,
+    changes: Changes,
+    installed_copy: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -138,6 +143,8 @@ impl Backend {
             share_changed: Notify::new(),
             ask_tailscale: Notify::new(),
             second: Default::default(),
+            changes: Changes::default(),
+            installed_copy: reach::is_installed_copy(),
         });
         let runtime = Runtime::new()?;
         runtime.spawn(shared.clone().stay_online());
@@ -155,14 +162,22 @@ impl Backend {
     }
 
     pub fn change_settings(&self, new: Settings) {
+        // Before the lock, so that an older answer of the agent cannot undo this.
+        let _change = self.shared.changes.begin();
         let old = std::mem::replace(&mut *lock(&self.shared.settings), new.clone());
         self.shared.save(&new);
+        if old.share_text() != new.share_text() && self.tell_agent() {
+            return;
+        }
         if old.share != new.share {
             self.shared.share_changed.notify_one();
         }
     }
 
     pub fn show_pin(&self) {
+        if self.show_agent_pin() {
+            return;
+        }
         let mut state = self.state();
         let Some(node) = &state.node else { return };
         match node.show_pin() {
@@ -207,17 +222,9 @@ impl Backend {
     }
 
     pub fn forget(&self, id: DeviceId) {
-        let mut state = self.state();
-        if let Some(node) = &state.node
-            && let Err(error) = node.store().remove(id)
-        {
-            state.fail(error);
+        if !self.forget_at_agent(id) {
+            self.shared.forget(id);
         }
-        state.read_devices();
-        drop(state);
-        let mut settings = lock(&self.shared.settings);
-        settings.addresses.remove(&id.to_string());
-        self.shared.save(&settings);
     }
 
     /// Starts the viewer as a process of its own, so that nothing here can disturb it.
@@ -447,6 +454,20 @@ impl Shared {
         }
     }
 
+    fn forget(&self, id: DeviceId) {
+        self.update(|state| {
+            if let Some(node) = &state.node
+                && let Err(error) = node.store().remove(id)
+            {
+                state.fail(error);
+            }
+            state.read_devices();
+        });
+        let mut settings = lock(&self.settings);
+        settings.addresses.remove(&id.to_string());
+        self.save(&settings);
+    }
+
     /// Keeps the addresses of a paired device for when discovery cannot find it.
     fn remember(&self, id: DeviceId, addresses: Vec<SocketAddr>) {
         let mut settings = lock(&self.settings);
@@ -460,8 +481,17 @@ impl Shared {
     /// Keeps this device on the network, visible to others only if the user allows it.
     async fn stay_online(self: Arc<Self>) {
         loop {
-            let share = lock(&self.settings).share;
-            if let Err(error) = self.clone().online(share, std::future::pending()).await {
+            // The service's agent shares this device then, and has the port.
+            let has_service = self.has_service().await;
+            let share = !has_service && lock(&self.settings).share;
+            let online = if has_service {
+                self.clone()
+                    .online(false, self.clone().follow_agent())
+                    .await
+            } else {
+                self.clone().online(share, self.service_starts()).await
+            };
+            if let Err(error) = online {
                 let text = match &error {
                     net::Error::Io(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                         "Another copy of Tether is already sharing this device.".into()
