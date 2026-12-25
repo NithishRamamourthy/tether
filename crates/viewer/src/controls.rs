@@ -92,11 +92,16 @@ pub fn handle(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
             return None;
         }
         WM_SETCURSOR if low(lparam.0) == HTCLIENT as u16 && controls.taken.get() => {
-            if !controls.relative.get() {
-                return None;
-            }
-            // SAFETY: a plain call.
-            unsafe { SetCursor(None) };
+            let shapes = lock(&controls.viewer.shapes);
+            let image = if controls.relative.get() {
+                None
+            } else {
+                let id = lock(&controls.viewer.host_cursor).map(|c| c.shape);
+                // Until the image has arrived, show the usual arrow.
+                Some(id.and_then(|id| shapes.get(&id))?.handle())
+            };
+            // SAFETY: the image cannot be destroyed while `shapes` is locked.
+            unsafe { SetCursor(image) };
             return Some(LRESULT(1));
         }
         WM_INPUT => {

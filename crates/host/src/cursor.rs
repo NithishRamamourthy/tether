@@ -5,10 +5,12 @@
 
 use crate::Result;
 use crate::shared::{Shared, lock};
+use input::cursor;
 use media::Display;
-use proto::wire::CursorState;
+use proto::wire::{Control, CursorShape, CursorState};
 use std::thread;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, GetCursorInfo, HCURSOR,
@@ -18,11 +20,63 @@ const INTERVAL: Duration = Duration::from_millis(2);
 /// How often to check whether the display has moved or changed its resolution.
 const DISPLAY_INTERVAL: Duration = Duration::from_millis(500);
 
-pub fn run(shared: &Shared) -> Result<()> {
+/// The viewer keeps at least this many shapes.
+const MAX_KNOWN: usize = 64;
+
+/// The shapes that the viewer has.
+#[derive(Default)]
+struct Shapes {
+    known: Vec<CursorShape>,
+    last_id: u32,
+    /// The current one's handle and id. The id is zero if it could not be read.
+    current: Option<(HCURSOR, u32)>,
+    blank: bool,
+}
+
+impl Shapes {
+    /// Returns the id for a pointer image, after sending it if the viewer does not have it.
+    fn id_of(&mut self, handle: HCURSOR, say: &UnboundedSender<Control>) -> u32 {
+        if let Some((current, id)) = self.current
+            && current == handle
+        {
+            return id;
+        }
+        let id = self.look_up(handle, say);
+        self.current = Some((handle, id));
+        id
+    }
+
+    fn look_up(&mut self, handle: HCURSOR, say: &UnboundedSender<Control>) -> u32 {
+        let Some(mut shape) = cursor::read(handle) else {
+            self.blank = false;
+            return 0;
+        };
+        self.blank = cursor::is_blank(&shape);
+        for known in &self.known {
+            shape.id = known.id;
+            if *known == shape {
+                return known.id;
+            }
+        }
+        if self.known.len() >= MAX_KNOWN {
+            self.known.clear();
+        }
+        self.last_id += 1;
+        shape.id = self.last_id;
+        self.known.push(shape.clone());
+        let _ = say.send(Control::CursorShape(shape));
+        self.last_id
+    }
+}
+
+pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
+    let mut shapes = Shapes::default();
     let mut checked: Option<Instant> = None;
     while !shared.stopping() {
         if checked.is_none_or(|at| at.elapsed() >= DISPLAY_INTERVAL) {
             checked = Some(Instant::now());
+            // A program may have changed the image behind the same handle.
+            shapes.current = None;
             // Displays come and go, for example when a driver restarts.
             if let Some(rect) = Display::find(shared.options.display)
                 .ok()
@@ -34,12 +88,13 @@ pub fn run(shared: &Shared) -> Result<()> {
         let display = *lock(&shared.display);
         // Windows denies this while it shows the lock screen or a permission prompt.
         if let Some(display) = display
-            && let Some((visible, _, point)) = pointer()
+            && let Some((visible, handle, point)) = pointer()
         {
             let (x, y) = position(point, display);
+            let shape = shapes.id_of(handle, say);
             let state = CursorState {
-                visible,
-                shape: 0,
+                visible: visible && !shapes.blank,
+                shape,
                 x,
                 y,
             };
@@ -86,6 +141,26 @@ fn position(point: POINT, display: RECT) -> (u16, u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::mpsc::unbounded_channel;
+    use windows::Win32::UI::WindowsAndMessaging::{IDC_ARROW, IDC_IBEAM, LoadCursorW};
+
+    #[test]
+    fn each_shape_is_sent_once() {
+        let (say, mut said) = unbounded_channel();
+        let mut shapes = Shapes::default();
+        // SAFETY: loads pointers that are part of Windows.
+        let [arrow, beam] =
+            [IDC_ARROW, IDC_IBEAM].map(|name| unsafe { LoadCursorW(None, name) }.unwrap());
+        let ids: Vec<u32> = [arrow, beam, beam, arrow, beam]
+            .iter()
+            .map(|&handle| shapes.id_of(handle, &say))
+            .collect();
+        assert_eq!(ids, [1, 2, 2, 1, 2]);
+        for id in 1..=2 {
+            assert!(matches!(said.try_recv(), Ok(Control::CursorShape(s)) if s.id == id));
+        }
+        assert!(said.try_recv().is_err());
+    }
 
     #[test]
     fn positions_are_relative_to_the_display() {
