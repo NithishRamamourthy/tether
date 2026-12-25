@@ -1,6 +1,7 @@
-//! Passes compressed frames from the host thread to the viewer thread.
+//! Passes compressed frames from one thread to the next.
 //!
-//! Every frame references the one before it, so nothing put in here is ever dropped.
+//! Every frame references the one before it, so nothing put in here is dropped unless a keyframe
+//! replaces it.
 //! The queue stays short because the host waits for room *before* it captures. A slow
 //! viewer therefore lowers the capture rate instead of building up old frames.
 
@@ -32,7 +33,7 @@ impl<T> Handoff<T> {
     pub fn new(capacity: usize) -> Self {
         Self {
             state: Mutex::new(State {
-                pending: VecDeque::with_capacity(capacity),
+                pending: VecDeque::new(),
                 closed: false,
             }),
             changed: Condvar::new(),
@@ -67,6 +68,27 @@ impl<T> Handoff<T> {
         state.pending.push_back(item);
         self.changed.notify_all();
         true
+    }
+
+    /// Drops what is waiting and adds this item instead. For an item that needs none of them.
+    pub fn replace(&self, item: T) -> bool {
+        let mut state = self.lock();
+        if state.closed {
+            return false;
+        }
+        state.pending.clear();
+        state.pending.push_back(item);
+        self.changed.notify_all();
+        true
+    }
+
+    /// How many items are waiting.
+    pub fn len(&self) -> usize {
+        self.lock().pending.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     pub fn take_all(&self, timeout: Duration) -> Taken<T> {

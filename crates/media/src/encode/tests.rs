@@ -388,3 +388,62 @@ fn ffmpeg_knows_every_option() {
         }
     }
 }
+
+/// Lowering the bitrate must shrink the very next frames, and the stream must stay decodable.
+#[test]
+fn bitrate_changes_while_running() {
+    let gpu = Gpu::for_display(0).unwrap();
+    let config = EncoderConfig {
+        fps: 60,
+        bitrate_bps: 60_000_000,
+        ..config(Codec::Hevc, 1920, 1080)
+    };
+    let mut encoder = Encoder::new(&gpu, &config).unwrap();
+    if gpu.vendor != Vendor::Intel {
+        assert!(!encoder.set_bitrate(8_000_000));
+        return;
+    }
+    let mut decoder = crate::decode::Decoder::new(&gpu, Codec::Hevc).unwrap();
+    let mut encode = |encoder: &mut Encoder, ids: std::ops::Range<u64>| {
+        let mut noise = ids.start as u32 + 1;
+        let (mut bytes, mut keyframes, count) = (0, 0, ids.end - ids.start);
+        for id in ids {
+            let texture = texture(&gpu, config.size, |_, _| {
+                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                [(noise >> 26) as u8 + 90; 3]
+            });
+            let source = CapturedFrame {
+                texture,
+                size: config.size,
+                id,
+                times: FrameTimes::default(),
+            };
+            let packet = encoder.encode(&source, false).unwrap();
+            assert_eq!(decoder.decode(&packet).unwrap().id, id);
+            bytes += packet.data.len() as u64;
+            keyframes += u32::from(packet.keyframe);
+        }
+        (bytes * 8 * 60 / count, keyframes)
+    };
+    encode(&mut encoder, 0..5);
+    let (high, _) = encode(&mut encoder, 5..20);
+    assert!(encoder.set_bitrate(8_000_000));
+    let (low, keyframes) = encode(&mut encoder, 20..40);
+    assert!(encoder.set_bitrate(60_000_000));
+    let (again, _) = encode(&mut encoder, 40..55);
+    println!("{high} -> {low} ({keyframes} keyframes) -> {again} bit/s");
+    assert!(low < high / 3, "{high} -> {low}");
+    assert!(again > low * 2, "{low} -> {again}");
+    // The driver starts afresh with one keyframe. Callers rely on it not being more.
+    assert!(keyframes <= 1, "{keyframes}");
+}
+
+#[test]
+fn default_bitrate_scales_and_is_bounded() {
+    let mbps = |width, height, fps| default_bitrate_mbps(Size { width, height }, fps);
+    assert_eq!(mbps(1920, 1080, 60), 12);
+    assert_eq!(mbps(2880, 1800, 90), 47);
+    assert_eq!(mbps(2560, 1440, 280), 103);
+    assert_eq!(mbps(640, 480, 30), 10);
+    assert_eq!(mbps(7680, 4320, 240), 150);
+}

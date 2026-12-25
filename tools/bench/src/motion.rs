@@ -297,7 +297,7 @@ mod tests {
     #[test]
     #[ignore = "opens a window"]
     fn animates_at_the_refresh_rate() {
-        crate::loopback::prepare_process().unwrap();
+        media::process::prepare().unwrap();
         let mut mode = DEVMODEW {
             dmSize: size_of::<DEVMODEW>() as u16,
             ..Default::default()

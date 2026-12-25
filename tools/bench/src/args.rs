@@ -1,7 +1,7 @@
 //! Command line parsing.
 
+use media::Codec;
 use media::present::PresentMode;
-use media::{Codec, Size};
 use std::path::PathBuf;
 use std::str::FromStr;
 
@@ -10,6 +10,9 @@ Usage: cargo run --release -p bench -- loopback [options]
 
 Captures, encodes, decodes and presents the desktop on this machine, then
 reports the latency of each stage. Press Esc or close the window to stop early.
+
+`bench motion --seconds N` only shows the animation, to give `tether host`
+something to stream.
 
   --display N               Display to capture (default 0)
   --codec hevc|av1          Video codec (default hevc)
@@ -62,6 +65,7 @@ impl Default for Options {
 pub enum Command {
     Help,
     Loopback(Options),
+    Motion(Options),
 }
 
 pub fn parse(arguments: &[String]) -> Result<Command, String> {
@@ -69,11 +73,12 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
         return Ok(Command::Help);
     }
     let mut arguments = arguments.iter();
-    match arguments.next().map(String::as_str) {
-        Some("loopback") => {}
+    let command = match arguments.next().map(String::as_str) {
+        Some("loopback") => Command::Loopback,
+        Some("motion") => Command::Motion,
         Some(other) => return Err(format!("unknown command `{other}`; expected `loopback`")),
         None => return Err("missing command; expected `loopback`".into()),
-    }
+    };
 
     let mut options = Options::default();
     while let Some(name) = arguments.next() {
@@ -115,7 +120,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, String> {
             other => return Err(format!("unknown option `{other}`")),
         }
     }
-    Ok(Command::Loopback(options))
+    Ok(command(options))
 }
 
 fn number(name: &str, text: &str, min: u32, max: u32) -> Result<u32, String> {
@@ -134,13 +139,6 @@ fn csv_path(text: &str) -> Result<PathBuf, String> {
         ));
     }
     Ok(path)
-}
-
-/// 0.1 bits per pixel, kept within 10 to 150 Mbps. That is 12 Mbps for 1080p60,
-/// 47 for 2880x1800 at 90 fps and 103 for 2560x1440 at 280 fps.
-pub fn default_bitrate_mbps(size: Size, fps: u32) -> u32 {
-    let pixels_per_second = u64::from(size.width) * u64::from(size.height) * u64::from(fps);
-    ((pixels_per_second + 5_000_000) / 10_000_000).clamp(10, 150) as u32
 }
 
 #[cfg(test)]
@@ -209,15 +207,5 @@ mod tests {
             let error = parse_line(line).unwrap_err();
             assert!(error.contains(expected), "{line}: {error}");
         }
-    }
-
-    #[test]
-    fn default_bitrate_scales_and_is_bounded() {
-        let mbps = |width, height, fps| default_bitrate_mbps(Size { width, height }, fps);
-        assert_eq!(mbps(1920, 1080, 60), 12);
-        assert_eq!(mbps(2880, 1800, 90), 47);
-        assert_eq!(mbps(2560, 1440, 280), 103);
-        assert_eq!(mbps(640, 480, 30), 10);
-        assert_eq!(mbps(7680, 4320, 240), 150);
     }
 }

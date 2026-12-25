@@ -6,6 +6,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     #[error("the PIN is wrong, or someone is interfering with the connection")]
     WrongPin,
+    #[error("a PIN is six digits")]
+    NotAPin,
     #[error("the other device is not showing a PIN, or the PIN has expired or been used")]
     NotPairing,
     #[error("the devices are not paired")]

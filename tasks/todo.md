@@ -45,9 +45,13 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T8. Video over the network** (M, needs T5, T7)
   - Accept: PC to laptop and laptop to PC; paced sending; reconnects after a network drop
   - Verify: benchmark over wired LAN and Wi-Fi, both directions
-- [ ] **T9. Loss recovery and bitrate** (M, needs T8)
+  - Built. On the laptop alone, streaming to itself: 90 fps, 14.0 ms captured to presented (p50, GPU finished), and it reconnects by itself after the host is killed and restarted
+  - Still to do with both machines: the runs over wired LAN and Wi-Fi, in both directions
+- [x] **T9. Loss recovery and bitrate** (M, needs T8)
   - Accept: error correction adapts to loss; keyframe requested only when repair fails; bitrate falls before delay builds up
   - Verify: 2% loss test shows no freeze above 100 ms
+  - Simulated for 20 s each: 2% loss, longest freeze 19 ms and nothing beyond repair; 20 Mbit/s limit, 40 ms; 10% loss, 161 ms once; 8 Mbit/s with 1% loss, 191 ms
+  - AMD cannot change its bitrate while running, so the encoder restarts instead. Imitated on the laptop, that froze the picture for up to 145 ms per change
 
 ### Checkpoint 2
 - [ ] Success criteria 1, 2 and 3 measured, including against Sunshine + Moonlight

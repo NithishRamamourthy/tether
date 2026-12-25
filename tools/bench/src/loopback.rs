@@ -5,9 +5,8 @@
 //! motion thread: animates the desktop
 //! main thread:   keeps time and collects the results
 
-use crate::args::{Options, default_bitrate_mbps};
+use crate::args::Options;
 use crate::error::{BenchError, Result};
-use crate::handoff::{Handoff, Taken};
 use crate::motion::{self, Drawn};
 use crate::report::{self, Context, Holds};
 use crate::stats::{self, Outcome, Row};
@@ -15,8 +14,10 @@ use crate::window::{Layout, Window};
 use media::capture::{CaptureEvent, Capturer};
 use media::clock::{self, Ns};
 use media::decode::Decoder;
-use media::encode::{Encoder, EncoderConfig};
+use media::encode::{Encoder, EncoderConfig, default_bitrate_mbps};
+use media::handoff::{Handoff, Taken};
 use media::present::Presenter;
+use media::process;
 use media::{DecodedFrame, EncodedFrame, FrameTimes, Gpu, Size};
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,13 +25,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use windows::Win32::Media::timeBeginPeriod;
-use windows::Win32::System::Threading::{
-    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
-};
-use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
-};
 
 /// One frame waiting and one more, so that a viewer that fell behind can decode both and
 /// show only the newer one. Beyond that the host waits instead of capturing.
@@ -103,7 +97,7 @@ pub fn run(options: Options) -> Result<()> {
     if let Some(path) = &options.csv {
         check_folder(path)?;
     }
-    prepare_process()?;
+    process::prepare()?;
 
     let shared = Arc::new(Shared::new());
     let motion = if options.motion {
@@ -151,22 +145,6 @@ pub fn run(options: Options) -> Result<()> {
     publish(&options, &shared, host, viewer, motion, ended)
 }
 
-/// Process-wide settings that the app will use too.
-pub fn prepare_process() -> Result<()> {
-    // SAFETY: plain calls without pointers. Windows undoes the timer setting at exit.
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
-        timeBeginPeriod(1);
-    }
-    Ok(())
-}
-
-fn raise_priority() -> Result<()> {
-    // SAFETY: the pseudo handle of the current thread is always valid.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)? };
-    Ok(())
-}
-
 fn start<T: Send + 'static>(
     name: &str,
     shared: &Arc<Shared>,
@@ -178,7 +156,7 @@ fn start<T: Send + 'static>(
         .name(name.into())
         .spawn(move || {
             let _stop = StopOnExit(&shared);
-            raise_priority()?;
+            process::raise_priority()?;
             body(&shared, &options)
         })
         .map_err(BenchError::Spawn)

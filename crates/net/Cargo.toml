@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 mdns-sd = "0.23"
+proto.workspace = true
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 ring.workspace = true

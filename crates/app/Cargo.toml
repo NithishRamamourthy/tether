@@ -1,0 +1,16 @@
+[package]
+name = "tether"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+host.workspace = true
+media.workspace = true
+net.workspace = true
+proto.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+viewer.workspace = true
+
+[lints]
+workspace = true
