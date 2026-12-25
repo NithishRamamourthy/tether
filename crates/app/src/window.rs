@@ -3,6 +3,7 @@
 use crate::backend::{Backend, Message, Pairing, Target};
 use crate::scene::{self, Desk, Link};
 use crate::settings::Settings;
+use crate::tailscale::Route;
 use crate::theme::{self, main_button, palette, strong, title};
 use crate::{icon, system, tray};
 use eframe::egui::{
@@ -409,18 +410,37 @@ impl App {
 
     fn home(&mut self, ui: &mut Ui) {
         let settings = self.backend.settings();
-        let (devices, online, viewing) = {
+        let (devices, online, viewing, away, wakeable, waking, route) = {
             let state = self.backend.state();
-            let online: Vec<_> = state.found.iter().map(|f| f.device.id).collect();
+            let mut online: Vec<_> = state.found.iter().map(|f| f.device.id).collect();
+            online.extend(&state.away.awake);
+            let reached = state.devices.iter().filter(|d| !online.contains(&d.id));
+            let away: Vec<_> = reached
+                .filter(|d| state.on_tailscale(d, &settings).is_some())
+                .map(|d| d.id)
+                .collect();
+            online.extend(&away);
             let viewing = state
                 .viewing
                 .as_ref()
                 .map(|v| (v.id, v.second_monitor, v.connected, v.status.clone()));
-            (state.devices.clone(), online, viewing)
+            (
+                state.devices.clone(),
+                online,
+                viewing,
+                away,
+                state.away.wakeable.clone(),
+                state.away.waking.map(|(id, _)| id),
+                state.route(),
+            )
         };
         let is_online = |device: &&Device| online.contains(&device.id);
         // The one in use, or the one that the user chose, or else one that is there.
-        let used = viewing.as_ref().map(|(id, ..)| *id).or(self.shown);
+        let used = viewing
+            .as_ref()
+            .map(|(id, ..)| *id)
+            .or(waking)
+            .or(self.shown);
         let device = devices
             .iter()
             .find(|d| Some(d.id) == used)
@@ -448,7 +468,15 @@ impl App {
         };
         // The rows below keep their place, and the picture takes what is left.
         let others = devices.len().saturating_sub(1).min(2) as f32;
-        let height = (ui.available_height() - 250.0 - others * 58.0).clamp(150.0, 330.0);
+        let can_wake = |device: &Device| {
+            !is_online(&device) && viewing.is_none() && wakeable.contains(&device.id)
+        };
+        let hint = if device.is_some_and(can_wake) {
+            24.0
+        } else {
+            0.0
+        };
+        let height = (ui.available_height() - 250.0 - hint - others * 58.0).clamp(150.0, 330.0);
         scene::show(ui, palette(ui), &desk, height);
         ui.add_space(12.0);
 
@@ -472,9 +500,14 @@ impl App {
         let here = is_online(&device);
         let known = settings.addresses.get(&device.id.to_string());
         let reachable = here || known.is_some_and(|a| !a.is_empty());
+        let over = match route {
+            Some(Route::Direct) => ", direct over Tailscale",
+            Some(Route::Relayed) => ", relayed by Tailscale, which adds much delay",
+            None => "",
+        };
         let with = |words: &str, numbers: &str| match numbers {
             "" => words.to_string(),
-            _ => format!("{words}, {numbers}"),
+            _ => format!("{words}, {numbers}{over}"),
         };
         let (heading, status) = match (&viewing, connected) {
             (_, Some((_, true, _, numbers))) => {
@@ -482,6 +515,10 @@ impl App {
             }
             (_, Some((.., numbers))) => (name.clone(), with("Connected", numbers)),
             (Some((.., status)), None) => (name.clone(), status.clone()),
+            (None, _) if waking == Some(device.id) => {
+                (name.clone(), "Waking. This can take a minute.".into())
+            }
+            (None, _) if away.contains(&device.id) => (name.clone(), "Online in Tailscale".into()),
             (None, _) if here => (name.clone(), "Online".into()),
             (None, _) => (name.clone(), "Off, or on another network".into()),
         };
@@ -504,6 +541,11 @@ impl App {
                     self.backend.stop_viewing();
                 }
             }
+            None if waking.is_some() => {
+                if main_button(ui, "Cancel").clicked() {
+                    self.backend.stop_waking();
+                }
+            }
             None => {
                 ui.add_enabled_ui(reachable, |ui| {
                     if main_button(ui, &format!("Extend to {this}")).clicked() {
@@ -513,8 +555,20 @@ impl App {
                         view = Some(false);
                     }
                 });
+                if can_wake(device) && ui.button("Wake").clicked() {
+                    self.backend.wake(device);
+                }
             }
         });
+        if can_wake(device) {
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| {
+                note(
+                    ui,
+                    "Wake needs a network cable there, and Wake-on-LAN on in its BIOS and Windows.",
+                );
+            });
+        }
         if let Some(second_monitor) = view {
             self.backend.view(device.id, second_monitor);
         }
@@ -549,7 +603,8 @@ impl App {
             "Pair a device",
             "Each of the two then trusts the other.",
         );
-        let (found, busy) = {
+        let settings = self.backend.settings();
+        let (found, strangers, busy) = {
             let state = self.backend.state();
             if let Pairing::Done(name) = &state.pairing {
                 let done = format!("{name} is paired.");
@@ -566,7 +621,11 @@ impl App {
             let paired = |id| state.devices.iter().any(|d| d.id == id);
             let new = state.found.iter().filter(|f| !paired(f.device.id));
             let found: Vec<_> = new.cloned().collect();
-            (found, state.pairing == Pairing::Busy)
+            (
+                found,
+                state.strangers(&settings),
+                state.pairing == Pairing::Busy,
+            )
         };
         ui.label(strong("1. Choose the device"));
         if self.chosen.is_none() && self.address.is_empty() && found.len() == 1 {
@@ -586,7 +645,16 @@ impl App {
                     self.address.clear();
                 }
             }
-            if found.is_empty() {
+            for peer in &strangers {
+                let address = peer.address.to_string();
+                let chosen = self.address.trim() == address;
+                let words = format!("{} in Tailscale", peer.name);
+                if ui.radio(chosen, words).clicked() {
+                    self.address = address;
+                    self.chosen = None;
+                }
+            }
+            if found.is_empty() && strangers.is_empty() {
                 ui.add(Spinner::new().size(18.0));
                 note(ui, "Looking for devices with Tether open on this network");
             }
@@ -851,6 +919,12 @@ impl App {
             "Show measurements",
             "Ctrl+Alt+Shift+S changes it while viewing.",
             &mut settings.measurements,
+        );
+        switch(
+            ui,
+            "Match this screen",
+            "Control only: the other screen takes this one's size and refresh rate until you leave.",
+            &mut settings.match_screen,
         );
 
         section(

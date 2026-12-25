@@ -7,9 +7,11 @@
 mod driver;
 mod layout;
 mod settings;
+mod switch;
 
 pub use driver::{install, uninstall};
-pub use layout::{is_attached, is_installed};
+pub use layout::{current_mode, is_attached, is_installed};
+pub use switch::{Snapshot, attach_alone, modes, switch};
 
 use std::time::Duration;
 
@@ -29,6 +31,8 @@ pub enum MonitorError {
     Layout(i32),
     #[error("the virtual display does not offer {0}")]
     NoSuchMode(Mode),
+    #[error("Windows refused {0}")]
+    Refused(Mode),
     #[error("it is the only display in use")]
     OnlyDisplay,
     #[error(transparent)]

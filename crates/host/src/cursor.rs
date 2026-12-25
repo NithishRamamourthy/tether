@@ -83,7 +83,7 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             if let Some(rect) = shared.source().ok().and_then(|d| d.rect()) {
                 *lock(&shared.display) = Some(rect);
                 missing = 0;
-            } else if shared.second.is_some() {
+            } else if shared.second.or(shared.matched).is_some() {
                 missing += 1;
                 if missing >= MISSING_CHECKS {
                     // Someone here removed it. Asking for it again would undo that.

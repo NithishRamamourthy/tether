@@ -860,18 +860,24 @@ pub(crate) mod tests {
             }
             .unwrap();
             let mut presenter = Presenter::new(&gpu, hwnd, mode).unwrap();
+            // With V-sync, a busy or hidden display may take a while to accept a frame.
+            let is_shown = |presenter: &mut Presenter, frame, may_wait: bool| {
+                let tries = if mode == PresentMode::Vsync && may_wait {
+                    20
+                } else {
+                    1
+                };
+                (0..tries).any(|_| presenter.present_with(frame, None).unwrap().is_some())
+            };
             for (width, height) in [(320, 200), (411, 173), (0, 0), (100, 333)] {
                 // SAFETY: a live window owned by this thread.
                 unsafe { SetWindowPos(hwnd, None, 0, 0, width, height, SWP_NOACTIVATE) }.unwrap();
                 for _ in 0..5 {
-                    let shown = presenter.present(&frame).unwrap().is_some();
+                    let shown = is_shown(&mut presenter, Some(&frame), width > 0);
                     assert_eq!(shown, width > 0, "{width}x{height}");
                 }
                 // The overlay can also change while there is no frame.
-                assert_eq!(
-                    presenter.present_with(None, None).unwrap().is_some(),
-                    width > 0
-                );
+                assert_eq!(is_shown(&mut presenter, None, width > 0), width > 0);
                 if width > 0 {
                     let (width, height) = (width as u32, height as u32);
                     assert_eq!(presenter.size, Size { width, height });

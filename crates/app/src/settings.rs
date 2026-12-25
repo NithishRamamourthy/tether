@@ -23,6 +23,8 @@ pub struct Settings {
     pub reverse_scroll: bool,
     /// Send the Windows key, Alt+Tab and the like to the other device.
     pub windows_keys: bool,
+    /// Let the other screen have this one's resolution while controlling it.
+    pub match_screen: bool,
     /// Let paired devices view this one.
     pub share: bool,
     pub share_display: u32,
@@ -49,6 +51,7 @@ impl Default for Settings {
             swap_buttons: false,
             reverse_scroll: false,
             windows_keys: true,
+            match_screen: false,
             share: true,
             share_display: 0,
             share_fps: None,
@@ -110,6 +113,7 @@ impl Settings {
                 "swap_buttons" => read(value, &mut all.swap_buttons),
                 "reverse_scroll" => read(value, &mut all.reverse_scroll),
                 "windows_keys" => read(value, &mut all.windows_keys),
+                "match_screen" => read(value, &mut all.match_screen),
                 "share" => read(value, &mut all.share),
                 "share_display" => read(value, &mut all.share_display),
                 "share_fps" => read_limit(value, &mut all.share_fps),
@@ -143,6 +147,7 @@ impl Settings {
             ("swap_buttons", on(self.swap_buttons)),
             ("reverse_scroll", on(self.reverse_scroll)),
             ("windows_keys", on(self.windows_keys)),
+            ("match_screen", on(self.match_screen)),
             ("share", on(self.share)),
             ("share_display", self.share_display.to_string()),
             ("share_fps", limit(self.share_fps)),
@@ -172,6 +177,7 @@ impl Settings {
             (self.swap_buttons, "--swap-buttons"),
             (self.reverse_scroll, "--reverse-scroll"),
             (!self.windows_keys, "--keep-windows-keys"),
+            (self.match_screen, "--match"),
         ] {
             if on {
                 all.push(option.into());
@@ -209,6 +215,7 @@ mod tests {
             swap_buttons: true,
             reverse_scroll: true,
             windows_keys: false,
+            match_screen: true,
             share: false,
             share_display: 1,
             share_fps: Some(90),
@@ -243,11 +250,15 @@ mod tests {
             av1: true,
             sound: false,
             gamepads: false,
+            match_screen: true,
             view_mbps: Some(20),
             ..Settings::default()
         };
         let options = settings.view_options().join(" ");
-        assert_eq!(options, "--no-sound --no-gamepad --codec av1 --mbps 20");
+        assert_eq!(
+            options,
+            "--no-sound --no-gamepad --match --codec av1 --mbps 20"
+        );
         let settings = Settings {
             measurements: true,
             swap_buttons: true,
