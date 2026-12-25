@@ -519,6 +519,9 @@ pub struct Start {
     pub audio: bool,
     /// Extend the host's desktop onto a new display of this width and height, and show that.
     pub second_monitor: Option<(u16, u16)>,
+    /// Let the shared display have this width and height, and `max_fps` as its refresh rate, for
+    /// as long as the viewer is there. Never together with `second_monitor`.
+    pub match_display: Option<(u16, u16)>,
 }
 
 /// A cursor image. The pixels are straight-alpha RGBA, top row first.
@@ -562,6 +565,8 @@ pub enum Control {
     NoGamepad {
         installed: bool,
     },
+    /// Something that the person at the viewer should know. The session goes on.
+    Notice(String),
 }
 
 impl Control {
@@ -579,9 +584,11 @@ impl Control {
                 out.extend(start.max_mbps.to_be_bytes());
                 out.push(start.audio.into());
                 // No display is that small, so zero stands for none.
-                let (width, height) = start.second_monitor.unwrap_or_default();
-                out.extend(width.to_be_bytes());
-                out.extend(height.to_be_bytes());
+                for size in [start.second_monitor, start.match_display] {
+                    let (width, height) = size.unwrap_or_default();
+                    out.extend(width.to_be_bytes());
+                    out.extend(height.to_be_bytes());
+                }
             }
             Self::Started { port } => {
                 out.push(2);
@@ -595,8 +602,12 @@ impl Control {
                 }
                 out.extend(&shape.rgba);
             }
-            Self::Failed(reason) => {
-                out.push(4);
+            Self::Failed(reason) | Self::Notice(reason) => {
+                out.push(if matches!(self, Self::Failed(_)) {
+                    4
+                } else {
+                    9
+                });
                 out.extend(
                     reason
                         .chars()
@@ -618,13 +629,20 @@ impl Control {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader(bytes);
         let message = match r.u8()? {
-            1 => Self::Start(Start {
-                codec: VideoCodec::from_byte(r.u8()?)?,
-                max_fps: r.u16()?,
-                max_mbps: r.u16()?,
-                audio: r.bool()?,
-                second_monitor: Some((r.u16()?, r.u16()?)).filter(|&size| size != (0, 0)),
-            }),
+            1 => {
+                let start = Start {
+                    codec: VideoCodec::from_byte(r.u8()?)?,
+                    max_fps: r.u16()?,
+                    max_mbps: r.u16()?,
+                    audio: r.bool()?,
+                    second_monitor: Some((r.u16()?, r.u16()?)).filter(|&size| size != (0, 0)),
+                    match_display: Some((r.u16()?, r.u16()?)).filter(|&size| size != (0, 0)),
+                };
+                if start.second_monitor.is_some() && start.match_display.is_some() {
+                    return Err(ProtoError::Malformed);
+                }
+                Self::Start(start)
+            }
             2 => Self::Started { port: r.u16()? },
             3 => {
                 let id = r.u32()?;
@@ -649,9 +667,14 @@ impl Control {
                     rgba: rgba.to_vec(),
                 })
             }
-            4 => {
+            tag @ (4 | 9) => {
                 let reason = r.bytes(r.0.len().min(Self::MAX_REASON))?;
-                Self::Failed(String::from_utf8_lossy(reason).into_owned())
+                let reason = String::from_utf8_lossy(reason).into_owned();
+                if tag == 4 {
+                    Self::Failed(reason)
+                } else {
+                    Self::Notice(reason)
+                }
             }
             5 => Self::Preparing,
             6 => Self::Removed,
@@ -872,6 +895,7 @@ mod tests {
                 max_mbps: 0,
                 audio: true,
                 second_monitor: None,
+                match_display: Some((2560, 1440)),
             }),
             Control::Start(Start {
                 codec: VideoCodec::Av1,
@@ -879,6 +903,7 @@ mod tests {
                 max_mbps: 20,
                 audio: false,
                 second_monitor: Some((2880, 1800)),
+                match_display: None,
             }),
             Control::Preparing,
             Control::Removed,
@@ -892,9 +917,20 @@ mod tests {
             Control::Started { port: 5 },
             Control::CursorShape(shape.clone()),
             Control::Failed("no display".into()),
+            Control::Notice("no such mode".into()),
         ] {
             assert_eq!(Control::parse(&message.encode()).unwrap(), message);
         }
+        let both = Control::Start(Start {
+            codec: VideoCodec::Hevc,
+            max_fps: 60,
+            max_mbps: 0,
+            audio: false,
+            second_monitor: Some((1920, 1080)),
+            match_display: Some((1920, 1080)),
+        });
+        assert!(Control::parse(&both.encode()).is_err());
+        assert!(Control::parse(&[9; Control::MAX_REASON + 2]).is_err());
         let largest = CursorShape {
             width: 256,
             height: 256,

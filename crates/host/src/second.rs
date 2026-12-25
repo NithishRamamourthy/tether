@@ -1,5 +1,6 @@
 //! The virtual display that lets a viewer serve as another monitor of this machine.
 
+use crate::matching::Matched;
 use monitor::{Mode, Name};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command};
@@ -25,6 +26,8 @@ pub type Result<T> = std::result::Result<T, SecondError>;
 pub enum SecondError {
     #[error(transparent)]
     Monitor(#[from] monitor::MonitorError),
+    #[error(transparent)]
+    Media(#[from] media::MediaError),
     #[error(
         "the virtual display driver was not allowed on the host; to try again, run `tether display install` there"
     )]
@@ -43,19 +46,21 @@ pub enum SecondError {
 
 /// Outlives the sessions, so that the display can stay while a viewer reconnects.
 #[derive(Clone, Debug, Default)]
-pub struct SecondMonitor(Arc<Mutex<State>>);
+pub struct SecondMonitor(pub(crate) Arc<Mutex<State>>);
 
 #[derive(Debug, Default)]
-struct State {
-    display: Option<Attached>,
+pub(crate) struct State {
+    pub display: Option<Attached>,
+    /// The layout changed for a viewer that controls this machine. Never together with `display`.
+    pub matched: Option<Matched>,
     /// The person at this machine said no. Do not let a viewer ask over and over.
     refused: bool,
     /// Counts the sessions, so that a waiting removal notices a new one.
-    uses: u64,
+    pub uses: u64,
 }
 
 #[derive(Debug)]
-struct Attached {
+pub(crate) struct Attached {
     mode: Mode,
     name: Name,
     guard: Child,
@@ -71,11 +76,20 @@ impl Drop for Attached {
     }
 }
 
+impl State {
+    fn clear(&mut self) {
+        self.matched = None;
+        self.display = None;
+    }
+}
+
 impl SecondMonitor {
     /// Adds the display, and installs the driver first if the person here agrees. Slow.
     pub(crate) fn open(&self, mode: Mode) -> Result<Name> {
         let mut state = crate::shared::lock(&self.0);
         state.uses += 1;
+        // Removing the second monitor saves the layout, so the original one must be back first.
+        state.matched = None;
         if let Some(display) = &state.display
             && display.mode == mode
             && monitor::is_attached()
@@ -112,7 +126,7 @@ impl SecondMonitor {
     /// Removes the display now, or soon unless a viewer comes back for it.
     pub(crate) fn release(&self, now: bool) {
         if now {
-            crate::shared::lock(&self.0).display = None;
+            crate::shared::lock(&self.0).clear();
             return;
         }
         let uses = crate::shared::lock(&self.0).uses;
@@ -121,7 +135,7 @@ impl SecondMonitor {
             std::thread::sleep(GRACE);
             let mut state = crate::shared::lock(&state);
             if state.uses == uses {
-                state.display = None;
+                state.clear();
             }
         });
     }
@@ -175,8 +189,8 @@ fn as_administrator(arguments: &str) -> Result<()> {
     }
 }
 
-/// Waits for the host process to end, in whatever way, and then removes the display.
-pub fn guard(process: u32) -> Result<()> {
+/// Waits for a process to end, in whatever way.
+pub(crate) fn wait_for_end(process: u32) -> Result<()> {
     // SAFETY: plain calls; the handle is ours and closed once.
     unsafe {
         if let Ok(host) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) {
@@ -187,6 +201,12 @@ pub fn guard(process: u32) -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Waits for the host process to end, in whatever way, and then removes the display.
+pub fn guard(process: u32) -> Result<()> {
+    wait_for_end(process)?;
     for _ in 0..10 {
         if monitor::detach().is_ok() {
             return Ok(());

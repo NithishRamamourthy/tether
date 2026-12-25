@@ -6,6 +6,7 @@ mod scene;
 mod settings;
 mod share;
 mod system;
+mod tailscale;
 mod theme;
 mod tray;
 mod window;
@@ -48,6 +49,8 @@ On the machine you sit at:
   tether pair PIN [IP]        pairs with the device that shows PIN
   tether view [NAME or IP]    shows the paired device's screen
       --second-monitor        makes this screen an extra monitor of that device
+      --match                 gives that device this screen's resolution meanwhile;
+                              not together with --second-monitor
       --windowed              in a window instead of the full screen
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
@@ -266,6 +269,9 @@ fn display(mut arguments: Arguments) -> Result<()> {
         }
         "uninstall-now" => monitor::uninstall(&monitor::driver_folder())?,
         "guard" => host::second::guard(arguments.next().ok_or("which process?")?.parse()?)?,
+        "guard-layout" => {
+            host::matching::guard(arguments.next().ok_or("which process?")?.parse()?)?;
+        }
         other => return Err(format!("{other} is not understood; see tether help").into()),
     }
     arguments.end()
@@ -381,6 +387,7 @@ fn viewer_options(arguments: &mut Arguments) -> Result<viewer::Options> {
         windows_keys: !arguments.flag("--keep-windows-keys"),
         max_fps: arguments.value("--fps")?,
         second_monitor: arguments.flag("--second-monitor"),
+        match_display: arguments.flag("--match"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),
         csv: arguments.value("--csv")?,
@@ -475,10 +482,21 @@ async fn find(node: &Node, target: Option<&str>) -> Result<(DeviceId, Vec<Socket
             && target.is_none_or(|name| found.device.name.eq_ignore_ascii_case(name))
     };
     let all = search(node, wanted).await?;
-    let found = all.into_iter().find(wanted).ok_or(
-        "the paired device was not found on this network; try its IP address, for example over Tailscale",
-    )?;
-    Ok((found.device.id, found.addresses))
+    if let Some(found) = all.into_iter().find(wanted) {
+        return Ok((found.device.id, found.addresses));
+    }
+    let peers = tokio::task::spawn_blocking(tailscale::peers).await?;
+    for device in &paired {
+        if target.is_none_or(|name| device.name.eq_ignore_ascii_case(name))
+            && let Some(peer) = tailscale::find(&peers, &device.name, &[])
+        {
+            return Ok((device.id, vec![(peer.address, PORT).into()]));
+        }
+    }
+    Err(
+        "the paired device was not found on this network or in Tailscale; try its IP address"
+            .into(),
+    )
 }
 
 /// Looks for devices for a few seconds, or until one is `enough`.

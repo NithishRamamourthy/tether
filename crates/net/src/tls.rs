@@ -18,6 +18,8 @@ use std::time::Duration;
 /// Protocols are kept apart by ALPN, so a pairing connection can never become a session.
 pub const SESSION: &[u8] = b"tether-session/3";
 pub const PAIRING: &[u8] = b"tether-pairing/1";
+/// Two paired devices that tell each other how to wake them.
+pub const GREETING: &[u8] = b"tether-greeting/1";
 
 #[derive(Debug)]
 struct Verifier {
@@ -154,7 +156,7 @@ pub fn server(identity: &Identity) -> Result<quinn::ServerConfig> {
             identity.key.clone_key().into(),
         )
         .map_err(failed)?;
-    tls.alpn_protocols = vec![SESSION.to_vec(), PAIRING.to_vec()];
+    tls.alpn_protocols = vec![SESSION.to_vec(), PAIRING.to_vec(), GREETING.to_vec()];
     let tls = QuicServerConfig::try_from(tls).map_err(failed)?;
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(tls));
     config.transport_config(transport()?);

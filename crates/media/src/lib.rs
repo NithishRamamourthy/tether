@@ -16,6 +16,7 @@ pub mod opus;
 pub mod overlay;
 pub mod present;
 pub mod process;
+mod rotate;
 mod types;
 
 pub use error::{MediaError, Result};
