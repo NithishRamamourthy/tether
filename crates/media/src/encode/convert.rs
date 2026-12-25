@@ -28,7 +28,7 @@ pub(super) struct Converter {
 impl Converter {
     /// `target` is an NV12 render target at least as large as the frames to convert.
     pub fn new(gpu: &Gpu, source_size: Size, target: &ID3D11Texture2D) -> Result<Self> {
-        let bytecode = compile(s!("vertex"), s!("vs_5_0"))?;
+        let bytecode = compile(SHADER, s!("vertex"), s!("vs_5_0"))?;
         let mut vertex = None;
         let mut sampler = None;
         let desc = D3D11_SAMPLER_DESC {
@@ -110,7 +110,7 @@ fn plane(
     format: DXGI_FORMAT,
     subsampling: u32,
 ) -> Result<Plane> {
-    let bytecode = compile(entry, s!("ps_5_0"))?;
+    let bytecode = compile(SHADER, entry, s!("ps_5_0"))?;
     let mut shader = None;
     let mut target = None;
     let mut size = D3D11_TEXTURE2D_DESC::default();
@@ -147,14 +147,14 @@ fn plane(
     })
 }
 
-fn compile(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
+pub(crate) fn compile(source: &str, entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
     let mut code: Option<ID3DBlob> = None;
-    // SAFETY: the source pointer and length describe a static string, and the blob is read only
+    // SAFETY: the source pointer and length describe a live string, and the blob is read only
     // within its stated size while it is alive.
     unsafe {
         D3DCompile(
-            SHADER.as_ptr().cast(),
-            SHADER.len(),
+            source.as_ptr().cast(),
+            source.len(),
             None,
             None,
             None,
@@ -172,6 +172,6 @@ fn compile(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
 }
 
 /// Unwraps a D3D11 out-parameter after its call succeeded.
-fn created<T>(object: Option<T>) -> Result<T> {
+pub(crate) fn created<T>(object: Option<T>) -> Result<T> {
     object.ok_or_else(|| MediaError::Unsupported("D3D11 created no object".into()))
 }

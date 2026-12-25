@@ -38,6 +38,11 @@ impl Display {
         Self(name)
     }
 
+    /// The name that [`Display::named`] takes.
+    pub fn name(&self) -> [u16; 32] {
+        self.0
+    }
+
     /// The `index`th attached display, counted across all adapters.
     pub fn find(index: u32) -> Result<Self> {
         Self::of(&find_display(index)?.1)

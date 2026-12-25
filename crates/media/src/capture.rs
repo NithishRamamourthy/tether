@@ -1,5 +1,6 @@
 //! Desktop Duplication capture.
 
+use crate::rotate::Rotator;
 use crate::{CapturedFrame, FrameTimes, Gpu, MediaError, Result, Size, clock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::LUID;
@@ -25,6 +26,9 @@ pub struct Capturer {
     /// `None` after Windows revoked access, until the display can be reopened.
     duplication: Option<IDXGIOutputDuplication>,
     texture: ID3D11Texture2D,
+    /// `None` unless the display is rotated.
+    rotator: Option<Rotator>,
+    /// Of the upright image.
     size: Size,
     refresh_hz: u32,
     next_id: u64,
@@ -38,6 +42,7 @@ struct DisplayId {
 
 struct Opened {
     duplication: IDXGIOutputDuplication,
+    rotator: Option<Rotator>,
     size: Size,
     refresh_hz: u32,
 }
@@ -62,6 +67,7 @@ impl Capturer {
             gpu: gpu.clone(),
             display,
             duplication: Some(opened.duplication),
+            rotator: opened.rotator,
             size: opened.size,
             refresh_hz: opened.refresh_hz,
             next_id: 0,
@@ -84,7 +90,7 @@ impl Capturer {
     /// `Idle` first.
     ///
     /// While Windows denies access (lock screen, UAC prompt, mode switch) this keeps trying to
-    /// reopen the display and reports `Idle`. A lost GPU or a rotated display is an error.
+    /// reopen the display and reports `Idle`. A lost GPU is an error.
     pub fn next_frame(&mut self, timeout: Duration) -> Result<CaptureEvent> {
         let start = Instant::now();
         loop {
@@ -123,6 +129,7 @@ impl Capturer {
             self.texture = create_texture(&self.gpu.device, opened.size)?;
             self.size = opened.size;
         }
+        self.rotator = opened.rotator;
         self.refresh_hz = opened.refresh_hz;
         self.duplication = Some(opened.duplication);
         Ok(resized.then_some(self.size))
@@ -184,18 +191,28 @@ impl Capturer {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: the texture is live and the out-parameter is a valid local.
         unsafe { source.GetDesc(&mut desc) };
+        let expected = match &self.rotator {
+            Some(rotator) => rotator.turned(self.size),
+            None => self.size,
+        };
         // `CopyResource` fails silently on a mismatch, so check first.
         if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
-            || (desc.Width, desc.Height) != (self.size.width, self.size.height)
+            || (desc.Width, desc.Height) != (expected.width, expected.height)
         {
             return Err(MediaError::Unsupported(format!(
                 "desktop image is {}x{} format {}, expected {}x{} BGRA8",
-                desc.Width, desc.Height, desc.Format.0, self.size.width, self.size.height
+                desc.Width, desc.Height, desc.Format.0, expected.width, expected.height
             )));
         }
-        // SAFETY: both textures belong to this device and have the same size and format.
+        if let Some(rotator) = &self.rotator {
+            rotator.draw(&self.gpu, &source, &self.texture, self.size)?;
+        }
+        // SAFETY: both textures belong to this device and, if one is copied to the other, have
+        // the same size and format.
         unsafe {
-            self.gpu.context.CopyResource(&self.texture, &source);
+            if self.rotator.is_none() {
+                self.gpu.context.CopyResource(&self.texture, &source);
+            }
             // Start the copy now instead of when the driver's command buffer next fills.
             self.gpu.context.Flush();
         }
@@ -241,18 +258,25 @@ fn open(device: &ID3D11Device, output: &IDXGIOutput1) -> Result<Opened> {
     // SAFETY: plain COM call on a live duplication.
     let desc = unsafe { duplication.GetDesc() };
     // Windows hands over the image before rotating it, so it would arrive sideways.
-    if !matches!(
-        desc.Rotation,
-        DXGI_MODE_ROTATION_UNSPECIFIED | DXGI_MODE_ROTATION_IDENTITY
-    ) {
-        return Err(MediaError::Unsupported("rotated display".into()));
-    }
-    Ok(Opened {
-        duplication,
-        size: Size {
+    let rotator = Rotator::new(device, desc.Rotation)?;
+    let size = if rotator.is_some() {
+        // The desktop's own measure leaves no doubt about which side is which.
+        // SAFETY: plain COM call on a live output.
+        let area = unsafe { output.GetDesc()? }.DesktopCoordinates;
+        Size {
+            width: (area.right - area.left).unsigned_abs(),
+            height: (area.bottom - area.top).unsigned_abs(),
+        }
+    } else {
+        Size {
             width: desc.ModeDesc.Width,
             height: desc.ModeDesc.Height,
-        },
+        }
+    };
+    Ok(Opened {
+        duplication,
+        rotator,
+        size,
         refresh_hz: rounded_hz(desc.ModeDesc.RefreshRate),
     })
 }

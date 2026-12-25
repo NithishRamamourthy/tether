@@ -15,6 +15,7 @@ pub mod handoff;
 pub mod opus;
 pub mod present;
 pub mod process;
+mod rotate;
 mod types;
 
 pub use error::{MediaError, Result};
