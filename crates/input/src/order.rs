@@ -3,7 +3,7 @@
 //! Each packet repeats all events that the host has not confirmed. So a lost packet costs only
 //! the time until the next one, and that is often the next mouse movement.
 
-use proto::wire::{InputEvent, InputPacket};
+use proto::wire::{InputEvent, InputPacket, PadChange};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -28,8 +28,12 @@ pub struct Outbox {
 
 impl Outbox {
     pub fn push(&mut self, event: InputEvent) {
-        let movement = matches!(event, InputEvent::MoveTo { .. } | InputEvent::MoveBy { .. });
-        if movement {
+        let movement = is_movement(&event);
+        if let InputEvent::Pad { .. } = event {
+            if movement && self.replace_pad_movement(event) {
+                return;
+            }
+        } else if movement {
             // Only an event that was never sent may still change.
             if self.sent < self.events.len()
                 && let Some(last) = self.events.back_mut()
@@ -44,6 +48,19 @@ impl Outbox {
         }
         self.urgent |= !movement;
         self.events.push_back(event);
+    }
+
+    /// Sticks and triggers are never dropped, because the last position must arrive. Instead, a
+    /// new position takes the place of an unsent one, unless a key or button came in between.
+    fn replace_pad_movement(&mut self, event: InputEvent) -> bool {
+        let unsent = self.events.iter_mut().skip(self.sent).rev();
+        for old in unsent.take_while(|old| is_movement(old)) {
+            if same_pad_part(*old, event) {
+                *old = event;
+                return true;
+            }
+        }
+        false
     }
 
     /// Writes a packet to `out` if one should be sent now.
@@ -79,6 +96,31 @@ impl Outbox {
             self.first += count as u32;
         }
     }
+}
+
+fn is_movement(event: &InputEvent) -> bool {
+    matches!(
+        event,
+        InputEvent::MoveTo { .. }
+            | InputEvent::MoveBy { .. }
+            | InputEvent::Pad {
+                change: PadChange::Triggers { .. } | PadChange::Stick { .. },
+                ..
+            }
+    )
+}
+
+/// Whether both are about the same stick, or the triggers, of the same pad.
+fn same_pad_part(old: InputEvent, new: InputEvent) -> bool {
+    let part = |event| match event {
+        InputEvent::Pad { pad, change } => match change {
+            PadChange::Triggers { .. } => Some((pad, 0)),
+            PadChange::Stick { right, .. } => Some((pad, 1 + u8::from(right))),
+            _ => None,
+        },
+        _ => None,
+    };
+    part(old).is_some() && part(old) == part(new)
 }
 
 fn merge(old: InputEvent, new: InputEvent) -> Option<InputEvent> {
@@ -211,6 +253,58 @@ mod tests {
         assert_eq!(outbox.first, 0);
         outbox.confirmed(200);
         assert_eq!(outbox.first, 200);
+    }
+
+    fn stick(pad: u8, right: bool, x: i16) -> InputEvent {
+        let change = PadChange::Stick { right, x, y: 0 };
+        InputEvent::Pad { pad, change }
+    }
+
+    fn buttons(bits: u16) -> InputEvent {
+        InputEvent::Pad {
+            pad: 0,
+            change: PadChange::Buttons(bits),
+        }
+    }
+
+    #[test]
+    fn an_outage_costs_no_button_and_keeps_the_last_stick_position() {
+        let mut outbox = Outbox::default();
+        let mut now = Instant::now();
+        for n in 0..5000i16 {
+            now += Duration::from_millis(4);
+            outbox.push(stick(0, false, n));
+            outbox.push(stick(1, false, n));
+            outbox.push(stick(0, true, -n));
+            if n % 1000 == 0 {
+                outbox.push(buttons(n as u16));
+            }
+            outbox.packet(RTT, now, &mut Vec::new());
+        }
+        assert!(outbox.events.len() < 300, "{}", outbox.events.len());
+        let mut last = outbox.events.iter().rev().take(3).collect::<Vec<_>>();
+        last.reverse();
+        let expected = [
+            stick(0, false, 4999),
+            stick(1, false, 4999),
+            stick(0, true, -4999),
+        ];
+        assert_eq!(last, expected.iter().collect::<Vec<_>>());
+        let is_button = |e: &&InputEvent| !is_movement(e);
+        assert_eq!(outbox.events.iter().filter(is_button).count(), 5);
+    }
+
+    #[test]
+    fn a_stick_does_not_move_ahead_of_a_button() {
+        let mut outbox = Outbox::default();
+        for event in [stick(0, false, 1), buttons(1), stick(0, false, 2)] {
+            outbox.push(event);
+        }
+        assert_eq!(outbox.events.len(), 3);
+        // What was sent already stays as it is.
+        outbox.packet(RTT, Instant::now(), &mut Vec::new());
+        outbox.push(stick(0, false, 3));
+        assert_eq!(outbox.events.len(), 4);
     }
 
     #[test]
