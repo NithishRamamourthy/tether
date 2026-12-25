@@ -17,7 +17,7 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 
 ## Where things stand
 
-It works from the command line: `tether host` on one machine, `tether view` on the other. There is no window for it yet (T13). **All measurements so far ran with both ends on the laptop.** The user has paired both machines and streamed laptop to PC over Wi-Fi, without measuring. AMD hosting over the network is untried.
+It works from the command line: `tether host` on one machine, `tether view` on the other. There is no window for it yet (T13). Laptop to PC over Wi-Fi works and is measured (see T8 in `tasks/todo.md`): 9.2 ms median, 15.5 ms p95. **PC to laptop, so AMD hosting, is untried**, and so is a wired connection. The other measurements ran with both ends on the laptop.
 
 | Task | State |
 |---|---|
