@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-25 on `main` after T14 to T22 and T24 were merged (local only, no remote).
+Last updated 2026-12-25 on `main` after T14 to T22 and T24 were merged (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is

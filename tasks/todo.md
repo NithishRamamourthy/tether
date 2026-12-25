@@ -144,7 +144,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T24. Installer** (M, needs T23)
   - Accept: one installer for both machines; adds the service and a private-network firewall rule; full uninstall
   - Verify: install, use and uninstall on both machines
-  - Built: `Install.cmd` in the kit. Never run with administrator rights
+  - Built: `Install.cmd` in the kit, and an .msi. The .msi was installed on the laptop on 2026-12-25: files, firewall rule and Start menu entry are right. Open: updating, removing, the PC, and `Install.cmd`
 
 ### Checkpoint 5
 - [ ] All seven success criteria pass
