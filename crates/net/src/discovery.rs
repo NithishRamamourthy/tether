@@ -1,0 +1,188 @@
+//! Finds other devices on the local network with mDNS.
+//!
+//! Anyone on the network can announce anything, so a [`Found`] device is only a hint about where
+//! to connect. Trust comes from pairing and the certificate check.
+
+use crate::identity::clean_name;
+use crate::{Device, DeviceId, Result};
+use mdns_sd::{Receiver, ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
+use std::collections::HashMap;
+use std::net::{Ipv4Addr, SocketAddr};
+
+const SERVICE: &str = "_tether._udp.local.";
+/// Bounds what a flood of fake announcements can fill.
+const MAX_DEVICES: usize = 64;
+/// Virtual machine and container networks add up: this laptop alone announces five.
+const MAX_ADDRESSES: usize = 16;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub device: Device,
+    pub addresses: Vec<SocketAddr>,
+}
+
+#[derive(Debug)]
+pub enum Change {
+    /// A device appeared, or its name or addresses changed.
+    Found(Found),
+    Lost(DeviceId),
+}
+
+/// Announces this device and watches for others until dropped.
+pub struct Discovery {
+    daemon: ServiceDaemon,
+    events: Receiver<ServiceEvent>,
+    own: DeviceId,
+    /// Devices by their mDNS name, which is all we get when one leaves.
+    known: HashMap<String, Found>,
+}
+
+impl Discovery {
+    pub fn start(own: DeviceId, name: &str, port: u16) -> Result<Self> {
+        let daemon = ServiceDaemon::new()?;
+        let text = own.to_string();
+        // The start of the id is unique enough, and unlike the name always valid here.
+        let label = format!("tether-{}", &text[..16]);
+        let host = format!("{label}.local.");
+        let name = clean_name(name);
+        let properties = [("id", text.as_str()), ("name", name.as_str())];
+        let service =
+            ServiceInfo::new(SERVICE, &label, &host, "", port, &properties[..])?.enable_addr_auto();
+        daemon.register(service)?;
+        let events = daemon.browse(SERVICE)?;
+        Ok(Self {
+            daemon,
+            events,
+            own,
+            known: HashMap::new(),
+        })
+    }
+
+    /// Waits for the next change. Returns `None` if discovery has stopped.
+    pub async fn next(&mut self) -> Option<Change> {
+        loop {
+            match self.events.recv_async().await.ok()? {
+                ServiceEvent::ServiceResolved(service) => {
+                    let Some(found) = read(&service).filter(|f| f.device.id != self.own) else {
+                        continue;
+                    };
+                    let known = self.known.get(&service.fullname);
+                    if known == Some(&found) || (known.is_none() && self.known.len() >= MAX_DEVICES)
+                    {
+                        continue;
+                    }
+                    self.known.insert(service.fullname, found.clone());
+                    return Some(Change::Found(found));
+                }
+                ServiceEvent::ServiceRemoved(_, fullname) => {
+                    if let Some(found) = self.known.remove(&fullname) {
+                        return Some(Change::Lost(found.device.id));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Drop for Discovery {
+    fn drop(&mut self) {
+        // Says goodbye, so that others see us leave at once. If it fails, they time us out.
+        let _ = self.daemon.shutdown();
+    }
+}
+
+fn read(service: &ResolvedService) -> Option<Found> {
+    let property = |key| service.get_properties().get_property_val_str(key);
+    found(
+        property("id")?,
+        property("name").unwrap_or_default(),
+        service.get_addresses_v4(),
+        service.port,
+    )
+}
+
+fn found(
+    id: &str,
+    name: &str,
+    addresses: impl IntoIterator<Item = Ipv4Addr>,
+    port: u16,
+) -> Option<Found> {
+    let mut addresses: Vec<SocketAddr> = addresses
+        .into_iter()
+        .filter(|a| {
+            !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || a.is_broadcast())
+        })
+        .map(|a| (a, port).into())
+        .collect();
+    addresses.sort();
+    addresses.truncate(MAX_ADDRESSES);
+    if addresses.is_empty() || port == 0 {
+        return None;
+    }
+    Some(Found {
+        device: Device {
+            id: id.parse().ok()?,
+            name: clean_name(name),
+        },
+        addresses,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    const LAN: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 5);
+
+    fn id(byte: &str) -> DeviceId {
+        byte.repeat(32).parse().unwrap()
+    }
+
+    #[test]
+    fn announcements_are_checked() {
+        let good = id("ab").to_string();
+        let device = found(&good, "PC\n", [LAN, Ipv4Addr::LOCALHOST], 5).unwrap();
+        assert_eq!(device.device.name, "PC");
+        assert_eq!(device.addresses, [(LAN, 5).into()]);
+        assert!(found("nonsense", "PC", [LAN], 5).is_none());
+        assert!(found(&good, "PC", [LAN], 0).is_none());
+        assert!(found(&good, "PC", [Ipv4Addr::LOCALHOST], 5).is_none());
+        let many = (0..100).map(|n| Ipv4Addr::new(10, 0, 0, n));
+        assert_eq!(
+            found(&good, "", many, 5).unwrap().addresses.len(),
+            MAX_ADDRESSES
+        );
+    }
+
+    /// Uses the real network, where Windows may ask about the firewall.
+    #[tokio::test]
+    #[ignore = "sends multicast on the real network"]
+    async fn two_devices_see_each_other_and_leave() {
+        let mut pc = Discovery::start(id("a1"), "PC", 1001).unwrap();
+        let laptop = Discovery::start(id("b2"), "Laptop", 1002).unwrap();
+        let limit = Duration::from_secs(20);
+        let seen = timeout(limit, async {
+            loop {
+                if let Some(Change::Found(found)) = pc.next().await
+                    && found.device.id == id("b2")
+                {
+                    break found;
+                }
+            }
+        })
+        .await
+        .expect("never found");
+        assert_eq!(seen.device.name, "Laptop");
+        assert_eq!(seen.addresses[0].port(), 1002);
+        println!("found at {:?}", seen.addresses);
+        drop(laptop);
+        timeout(limit, async {
+            while !matches!(pc.next().await, Some(Change::Lost(lost)) if lost == id("b2")) {}
+        })
+        .await
+        .expect("never noticed that it left");
+    }
+}

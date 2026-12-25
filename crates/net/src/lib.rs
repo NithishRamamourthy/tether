@@ -1,0 +1,19 @@
+//! Finding, pairing and connecting devices.
+//!
+//! A device is its TLS key: [`DeviceId`] is the hash of a self-signed certificate made on first
+//! run. [`Node::pair`] makes two devices trust each other, proven by a one-time PIN shown on one
+//! and typed on the other. After that [`Node::connect`] accepts only that exact certificate.
+
+pub mod discovery;
+mod error;
+mod identity;
+mod node;
+mod pairing;
+mod store;
+mod tls;
+
+pub use error::{Error, Result};
+pub use identity::{Device, DeviceId};
+pub use node::{Event, Node, PORT, Session};
+pub use pairing::Pin;
+pub use store::Store;

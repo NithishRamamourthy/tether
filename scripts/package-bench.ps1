@@ -1,4 +1,4 @@
-# Builds a portable benchmark folder for a machine without Rust.
+# Builds a portable folder with the benchmarks and the pairing tool for a machine without Rust.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'dist\tether-bench'
@@ -10,9 +10,11 @@ try {
   if ($LASTEXITCODE) { throw 'building bench failed' }
   cargo build --release --target-dir target\portable -p media --example encode_stats
   if ($LASTEXITCODE) { throw 'building encode_stats failed' }
+  cargo build --release --target-dir target\portable -p net --example devices
+  if ($LASTEXITCODE) { throw 'building devices failed' }
 } finally { Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue; Pop-Location }
 New-Item -ItemType Directory -Force $out | Out-Null
-Copy-Item "$root\target\portable\release\bench.exe", "$root\target\portable\release\examples\encode_stats.exe", "$root\scripts\pc-benchmark.cmd" $out -Force
+Copy-Item "$root\target\portable\release\bench.exe", "$root\target\portable\release\examples\encode_stats.exe", "$root\target\portable\release\examples\devices.exe", "$root\scripts\pc-benchmark.cmd" $out -Force
 foreach ($dll in 'avcodec-63', 'avutil-61', 'swresample-7') { Copy-Item "$root\third_party\ffmpeg\bin\$dll.dll" $out -Force }
 Copy-Item "$root\third_party\ffmpeg\LICENSE.txt" "$out\FFmpeg-LICENSE.txt" -Force
 Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
