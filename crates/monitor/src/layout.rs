@@ -9,7 +9,7 @@ use windows::Win32::Foundation::{ERROR_SUCCESS, POINTL};
 use windows::Win32::Graphics::Gdi::*;
 use windows::core::PCWSTR;
 
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(5);
 
 /// The driver's displays, and whether each is part of the desktop.
 fn virtual_displays() -> Vec<(Name, bool)> {
@@ -58,13 +58,13 @@ pub fn wait_until(limit: Duration, done: impl Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
-struct Layout {
-    paths: Vec<DISPLAYCONFIG_PATH_INFO>,
-    modes: Vec<DISPLAYCONFIG_MODE_INFO>,
+pub(crate) struct Layout {
+    pub paths: Vec<DISPLAYCONFIG_PATH_INFO>,
+    pub modes: Vec<DISPLAYCONFIG_MODE_INFO>,
 }
 
 impl Layout {
-    fn read(which: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<Self> {
+    pub fn read(which: QUERY_DISPLAY_CONFIG_FLAGS) -> Result<Self> {
         let error = |code: u32| MonitorError::Layout(code as i32);
         // The number of displays can change between the two calls.
         for _ in 0..5 {
@@ -98,7 +98,7 @@ impl Layout {
         Err(error(0))
     }
 
-    fn apply(&self, flags: SET_DISPLAY_CONFIG_FLAGS) -> Result<()> {
+    pub fn apply(&self, flags: SET_DISPLAY_CONFIG_FLAGS) -> Result<()> {
         let flags = flags | SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES;
         // SAFETY: the mode indexes in the paths come from Windows or point at our own entry.
         match unsafe { SetDisplayConfig(Some(&self.paths), Some(&self.modes), flags) } {
@@ -108,7 +108,16 @@ impl Layout {
     }
 }
 
-fn is_active(path: &DISPLAYCONFIG_PATH_INFO) -> bool {
+/// Goes back to the layout that Windows has saved for the displays that are plugged in.
+pub(crate) fn apply_saved() -> Result<()> {
+    // SAFETY: without arrays, Windows takes everything from its own database.
+    match unsafe { SetDisplayConfig(None, None, SDC_APPLY | SDC_USE_DATABASE_CURRENT) } {
+        0 => Ok(()),
+        code => Err(MonitorError::Layout(code)),
+    }
+}
+
+pub(crate) fn is_active(path: &DISPLAYCONFIG_PATH_INFO) -> bool {
     path.flags & DISPLAYCONFIG_PATH_ACTIVE != 0
 }
 
@@ -196,7 +205,7 @@ pub fn attach(mode: Mode) -> Result<Name> {
     Ok(name)
 }
 
-fn current_mode(name: &Name) -> Option<Mode> {
+pub fn current_mode(name: &Name) -> Option<Mode> {
     let mut mode = DEVMODEW {
         dmSize: size_of::<DEVMODEW>() as u16,
         ..Default::default()
@@ -233,6 +242,30 @@ fn change_mode(name: &Name, mode: Mode) {
     };
 }
 
+/// Turns every other display off, so that the desktop is on the virtual one. Not saved.
+pub(crate) fn leave_only_virtual() -> Result<()> {
+    let displays = virtual_displays();
+    let mut layout = Layout::read(QDC_ONLY_ACTIVE_PATHS)?;
+    for path in &mut layout.paths {
+        if !is_virtual(path, &displays) {
+            path.flags &= !DISPLAYCONFIG_PATH_ACTIVE;
+            continue;
+        }
+        // SAFETY: Windows filled in the index, and the check covers a path without one.
+        let index = unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize;
+        if let Some(mode) = layout.modes.get_mut(index)
+            && mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
+        {
+            // The first display of a desktop is where its coordinates begin.
+            mode.Anonymous.sourceMode.position = POINTL::default();
+        }
+    }
+    if !layout.paths.iter().any(is_active) {
+        return Err(MonitorError::NotStarted);
+    }
+    layout.apply(SET_DISPLAY_CONFIG_FLAGS(0))
+}
+
 pub fn detach() -> Result<bool> {
     if !is_attached() {
         return Ok(false);
@@ -245,7 +278,11 @@ pub fn detach() -> Result<bool> {
         }
     }
     if !layout.paths.iter().any(is_active) {
-        return Err(MonitorError::OnlyDisplay);
+        // It took the place of the others for a viewer. The saved layout is the one with them.
+        apply_saved()?;
+        return wait_until(PATIENCE, || !is_attached())
+            .map(|()| true)
+            .map_err(|_| MonitorError::OnlyDisplay);
     }
     layout.apply(SDC_SAVE_TO_DATABASE)?;
     wait_until(PATIENCE, || !is_attached())?;

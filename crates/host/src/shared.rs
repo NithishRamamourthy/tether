@@ -20,6 +20,8 @@ pub struct Shared {
     pub options: Options,
     /// The virtual display, if that is what the viewer shows.
     pub second: Option<Display>,
+    /// The virtual display that stands in for the real ones, to match the viewer's screen.
+    pub matched: Option<Display>,
     pub start: Start,
     pub sender: MediaSender,
     pub frames: Handoff<EncodedFrame>,
@@ -42,12 +44,14 @@ impl Shared {
     pub fn new(
         options: Options,
         second: Option<Display>,
+        matched: Option<Display>,
         start: Start,
         sender: MediaSender,
     ) -> Self {
         Self {
             options,
             second,
+            matched,
             start,
             sender,
             frames: Handoff::new(MAX_PENDING),
@@ -70,7 +74,7 @@ impl Shared {
 
     /// The display to stream.
     pub fn source(&self) -> media::Result<Display> {
-        match self.second {
+        match self.second.or(self.matched) {
             Some(display) => Ok(display),
             None => Display::find(self.options.display),
         }

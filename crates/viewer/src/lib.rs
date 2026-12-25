@@ -71,6 +71,9 @@ pub struct Options {
     pub view_only: bool,
     /// Extend the host's desktop onto this display, instead of showing what the host shows.
     pub second_monitor: bool,
+    /// Let the host's display have this one's size and refresh rate meanwhile. Has no effect
+    /// together with `second_monitor`.
+    pub match_display: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
     pub wait_gpu: bool,
     /// Stop this long after the first frame.
@@ -94,6 +97,7 @@ impl Default for Options {
             mute: false,
             view_only: false,
             second_monitor: false,
+            match_display: false,
             wait_gpu: false,
             length: None,
             csv: None,
@@ -313,6 +317,15 @@ pub fn run(
     })
 }
 
+/// Marks a line that a program reading our output should show to the user.
+pub const NOTE: &str = "Note: ";
+
+/// One line, whatever the host sends.
+fn note(text: &str) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    format!("{NOTE}{text}")
+}
+
 fn percent_lost(received: u64, expected: u64) -> f64 {
     (1.0 - received as f64 / expected.max(1) as f64).max(0.0) * 100.0
 }
@@ -377,6 +390,8 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         max_mbps: options.max_mbps.unwrap_or(0),
         audio: options.audio,
         second_monitor: options.second_monitor.then_some(viewer.display_size),
+        match_display: (options.match_display && !options.second_monitor)
+            .then_some(viewer.display_size),
     });
     control::send(&mut session.control.0, &start).await?;
     let mut limit = START_LIMIT;
@@ -388,6 +403,11 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         match message.map_err(|_| net::Error::Unreachable)?? {
             Control::Started { port } => break port,
             Control::Failed(reason) => return Err(ViewerError::Host(reason)),
+            Control::Notice(text) => (viewer.say)(&note(&text)),
+            Control::Preparing if options.match_display && !options.second_monitor => {
+                (viewer.say)("Changing the resolution of the other screen.");
+                limit = PREPARE_LIMIT;
+            }
             Control::Preparing => {
                 (viewer.say)(
                     "Adding the second monitor. The first time, Windows asks for permission on \
@@ -476,13 +496,18 @@ async fn watch(
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(ViewerError::Host(reason)),
                 Some(Control::Removed) => {
-                    (viewer.say)("The second monitor was removed on the other machine.");
+                    (viewer.say)(if viewer.options.second_monitor {
+                        "The second monitor was removed on the other machine."
+                    } else {
+                        "The other machine went back to its own screen."
+                    });
                     window::finish(viewer.window);
                     while !viewer.stopping() {
                         sleep(Duration::from_millis(10)).await;
                     }
                     return Ok(());
                 }
+                Some(Control::Notice(text)) => (viewer.say)(&note(&text)),
                 Some(Control::CursorShape(shape)) => viewer.add_shape(&shape),
                 Some(_) => {}
                 None => {

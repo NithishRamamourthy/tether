@@ -11,6 +11,7 @@
 
 mod cursor;
 mod error;
+pub mod matching;
 pub mod rate;
 mod receive;
 pub mod second;
@@ -71,8 +72,13 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
         return Err(net::Error::Protocol.into());
     };
     let second = options.second.clone();
-    let result = match open_second(&mut session, &second, &start).await {
-        Ok(display) => stream(&mut session, options, start, display).await,
+    let displays = async {
+        let display = open_second(&mut session, &second, &start).await?;
+        let matched = matching::open(&mut session, &second, &options, &start).await?;
+        Ok::<_, HostError>((display, matched))
+    };
+    let result = match displays.await {
+        Ok(displays) => stream(&mut session, options, start, displays).await,
         Err(error) => {
             // The viewer shows the reason, and then closes.
             let reason = Control::Failed(error.to_string());
@@ -100,7 +106,9 @@ async fn open_second(
 ) -> Result<Option<Display>> {
     let second = second.clone();
     let Some((width, height)) = start.second_monitor else {
-        let _ = tokio::task::spawn_blocking(move || second.release(true)).await;
+        if start.match_display.is_none() {
+            let _ = tokio::task::spawn_blocking(move || second.release(true)).await;
+        }
         return Ok(None);
     };
     let mode =
@@ -122,11 +130,11 @@ async fn stream(
     session: &mut Session,
     options: Options,
     start: Start,
-    second: Option<Display>,
+    (second, matched): (Option<Display>, Option<Display>),
 ) -> Result<End> {
     let (sender, receiver) = net::media::open(session, Role::Host, None)?;
     let port = sender.port()?;
-    let shared = Arc::new(Shared::new(options, second, start, sender));
+    let shared = Arc::new(Shared::new(options, second, matched, start, sender));
     let stop = StopOnDrop(shared.clone());
     let (say, mut to_say) = unbounded_channel();
 
