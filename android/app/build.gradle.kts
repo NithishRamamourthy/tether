@@ -12,8 +12,8 @@ android {
         applicationId = "app.tether"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.2.1"
+        versionCode = 6
+        versionName = "0.3.0"
     }
     buildTypes {
         release {
@@ -32,4 +32,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")
     testImplementation("junit:junit:4.13.2")
+    // Android has this itself, but leaves it out of the library for tests on this computer.
+    testImplementation("org.json:json:20261213")
 }

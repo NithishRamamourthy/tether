@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
             Screen.Settings -> SettingsPage(brand)
             Screen.Controller -> ControllerPage(brand, pads.names)
             Screen.MoveButtons -> MoveOverlay(stage as PadView)
+            is Screen.Panel -> PanelScreen(screen.pc)
             is Screen.Play -> PlayOverlay(screen.pc, stage as PlayView, pads.any, brand, ::leave)
         }
         Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { BoardView(brand, Modifier) }
@@ -137,16 +138,19 @@ class MainActivity : ComponentActivity() {
 
     private fun leave() {
         val play = stage as? PlayView ?: return
-        play.leave { Model.screen = Screen.Home }
+        play.leave { Model.screen = Model.before }
     }
 
     /** How the window behaves on each screen. */
     private fun window(screen: Screen, upright: Boolean) {
         val playing = screen is Screen.Play
+        val panel = screen is Screen.Panel
         val sideways = screen == Screen.MoveButtons || playing && Model.game
         val phone = !Model.tv && resources.configuration.smallestScreenWidthDp < 600 &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
         requestedOrientation = when {
+            // It may stand beside the PC while the rotation is locked for the hand.
+            panel -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
             sideways -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             // With its rotation locked, a phone would stay sideways after a game.
             phone && !playing -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -158,18 +162,18 @@ class MainActivity : ComponentActivity() {
         // The other behaviour ignores the back gesture while the bars are hidden.
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
         // Upright there is room for them, and typing needs a way out that everyone knows.
-        if (sideways && !Model.typing || playing && !upright && !Model.typing) {
+        if (sideways && !Model.typing || (playing || panel) && !upright && !Model.typing) {
             bars.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             bars.show(WindowInsetsCompat.Type.systemBars())
         }
-        if (playing) {
+        if (playing || panel) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (!quick.isHeld) quick.acquire()
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (quick.isHeld) quick.release()
         }
+        if (playing && !quick.isHeld) quick.acquire()
+        if (!playing && quick.isHeld) quick.release()
         window.attributes = window.attributes.apply {
             // The game mode of TVs, which leaves out what makes pictures late.
             if (Build.VERSION.SDK_INT >= 30) preferMinimalPostProcessing = playing
