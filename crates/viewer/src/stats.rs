@@ -80,7 +80,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             stages: std::array::from_fn(|_| Histogram::new()),
             frames: 0,
@@ -96,6 +96,12 @@ impl Summary {
     pub fn delay(&self) -> (f64, f64) {
         let total = &self.stages[4];
         (total.percentile(50), total.percentile(95))
+    }
+
+    /// Of one of the [`STAGES`], in milliseconds, or `None` if it was never measured.
+    pub fn median(&self, stage: usize) -> Option<f64> {
+        let stage = &self.stages[stage];
+        (stage.count > 0).then(|| stage.percentile(50))
     }
 
     pub fn table(&self) -> String {
@@ -115,6 +121,8 @@ pub struct Stats {
     pub total: Summary,
     /// Since the last [`Self::take_recent`].
     recent: Summary,
+    /// Exists only while someone watches the panel.
+    panel: Option<Summary>,
     last_presented: Option<(u64, FrameTimes)>,
     /// When the host composed the frame right after that one, if it arrived.
     next_composed: Option<Ns>,
@@ -128,6 +136,7 @@ impl Stats {
         Self {
             total: Summary::new(),
             recent: Summary::new(),
+            panel: None,
             last_presented: None,
             next_composed: None,
             rows: keep_rows.then(Vec::new),
@@ -137,7 +146,10 @@ impl Stats {
 
     pub fn add(&mut self, row: Row) {
         let t = row.times;
-        for summary in [&mut self.total, &mut self.recent] {
+        for summary in [&mut self.total, &mut self.recent]
+            .into_iter()
+            .chain(&mut self.panel)
+        {
             summary.frames += 1;
             summary.bytes += row.bytes as u64;
             summary.keyframes += u64::from(row.keyframe);
@@ -182,7 +194,10 @@ impl Stats {
         let starting = times.presented - self.first_presented < START_UP;
         let freeze = if starting { 0 } else { freeze };
         let ms = freeze as f64 / 1e6;
-        for summary in [&mut self.total, &mut self.recent] {
+        for summary in [&mut self.total, &mut self.recent]
+            .into_iter()
+            .chain(&mut self.panel)
+        {
             summary.presented += 1;
             summary.longest_freeze_ms = summary.longest_freeze_ms.max(ms);
             summary.freezes_over_100_ms += u64::from(ms > 100.0);
@@ -191,6 +206,12 @@ impl Stats {
 
     pub fn take_recent(&mut self) -> Summary {
         std::mem::replace(&mut self.recent, Summary::new())
+    }
+
+    /// Returns what the panel's summary has counted, and goes on with `next`. Without one,
+    /// nothing is counted for the panel.
+    pub(crate) fn measure(&mut self, next: Option<Summary>) -> Option<Summary> {
+        std::mem::replace(&mut self.panel, next)
     }
 }
 
@@ -267,6 +288,23 @@ mod tests {
         assert_eq!(stats.take_recent().frames, 100);
         assert_eq!(stats.take_recent().frames, 0);
         assert_eq!(stats.rows.as_ref().unwrap().len(), 100);
+    }
+
+    #[test]
+    fn the_panel_counts_on_its_own_while_open() {
+        let mut stats = Stats::new(false);
+        stats.add(row(1, 1000, 1012));
+        assert!(stats.measure(Some(Summary::new())).is_none());
+        stats.add(row(2, 1011, 1024));
+        stats.take_recent();
+        stats.add(row(3, 1022, 1035));
+        let panel = stats.measure(None).unwrap();
+        assert_eq!((panel.frames, panel.presented), (2, 2));
+        assert_eq!((panel.median(0), panel.median(4)), (Some(7.0), Some(13.0)));
+        assert_eq!(Summary::new().median(4), None);
+        stats.add(row(4, 1033, 1046));
+        assert!(stats.measure(None).is_none());
+        assert_eq!(stats.total.frames, 4);
     }
 
     #[test]
