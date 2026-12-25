@@ -7,6 +7,7 @@
 use super::{firewall, need_administrator, registry, remove_service};
 use crate::service::{self, State};
 use crate::{Arguments, Result};
+use std::time::Duration;
 use windows::Win32::System::ApplicationInstallationAndServicing::MsiEnumRelatedProductsW;
 use windows::Win32::System::EventLog::{
     DeregisterEventSource, EVENTLOG_ERROR_TYPE, RegisterEventSourceW, ReportEventW,
@@ -15,6 +16,8 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 /// The same for all versions, and in `scripts/msi.py`.
 const FAMILY: PCWSTR = w!("{7E0C1B52-3C0B-4B7E-9C55-5D0B8E1F6A42}");
+
+const SPEAKER_LIMIT: Duration = Duration::from_secs(60);
 
 /// Whether the installed copy came from the package. Then only the package may change it.
 pub fn is_installed() -> bool {
@@ -65,12 +68,28 @@ fn add(public: bool) -> Result<()> {
     firewall::allow(&program, public)?;
     // An earlier installation with Install.cmd would stay in the list of apps.
     registry::remove_app()?;
+    add_speaker();
     // An update keeps the service, which the package has stopped.
     if service::state() != State::Absent {
         service::register(&program)?;
         service::start()?;
     }
     Ok(())
+}
+
+/// Installs the virtual speaker if Steam has brought its driver. Without it, everything but the
+/// sound of a machine without speakers works, so nothing here may stop the installation.
+fn add_speaker() {
+    if audio::speaker::driver().is_none() {
+        return;
+    }
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(audio::speaker::install()));
+    match wait.recv_timeout(SPEAKER_LIMIT) {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => note(&format!("the virtual speaker was not installed: {error}")),
+        Err(_) => note("installing the virtual speaker took too long"),
+    }
 }
 
 /// Goes on after an error, so that as much as possible is removed.

@@ -7,6 +7,7 @@ Tether's own code is under the [MIT License](LICENSE). It uses the following, ea
 | [FFmpeg](https://ffmpeg.org) 9.1, [build by BtbN](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-12-24-14-01) | LGPL 3.0 | Unchanged, as separate DLLs beside the program, which you can replace. The licence is in `FFmpeg-LICENSE.txt` in each release. Its source is FFmpeg commit `dc3fa0e87b` |
 | [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 26.12.3 | MIT | Unchanged, in the folder `driver`, with its licence. Installed only after asking |
 | [ViGEmBus](https://github.com/nefarius/ViGEmBus) | BSD 3-Clause | Not included. Tether only opens its page |
+| Steam Streaming Speakers, by Valve | Proprietary | Not included. Tether installs the copy that Steam has put on the machine |
 | Rust libraries, listed in `Cargo.lock` | Mostly MIT or Apache 2.0; also BSD, ISC, Zlib, BSL 1.0, Unicode 3.0 and WTFPL | Built into the program |
 | Fonts that come with egui | SIL Open Font License 1.1, Ubuntu Font Licence 1.0 and others | Built into the program |
 

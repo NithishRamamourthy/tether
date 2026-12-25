@@ -2,6 +2,7 @@
 
 use crate::Result;
 use crate::shared::Shared;
+use crate::speaker;
 use audio::capture::Problem;
 use media::opus::Encoder;
 use proto::packet::Kind;
@@ -20,6 +21,9 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     let mut number = 0u32;
     let mut previous = Vec::new();
     let mut payload = Vec::new();
+    // Not every program moves to the virtual speaker when it is playing already, so the recording
+    // still covers all devices first.
+    speaker::open(shared);
     audio::capture::run(
         || shared.stopping(),
         |slice, time| {
@@ -49,12 +53,18 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
         // Otherwise the viewer hears nothing and cannot know why.
         |problem| {
             let _ = say.send(Control::Notice(match problem {
-                Problem::NoOutput => "The other device has no speakers or headphones, so its \
-                                      programs play no sound."
-                    .into(),
+                Problem::NoOutput => speaker::advice().into(),
                 Problem::Failed(error) => {
                     format!("The other device's sound cannot be recorded: {error}")
                 }
+                Problem::Silent { mute: true } => "The other device is muted, and Windows there \
+                                                   records its sound only while it is not. \
+                                                   Turn up its volume."
+                    .into(),
+                Problem::Silent { mute: false } => "Something plays on the other device, but \
+                                                    Windows there does not let it be recorded. \
+                                                    It may be protected against copying."
+                    .into(),
             }));
         },
     );

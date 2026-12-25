@@ -97,7 +97,9 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 | `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
 | `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
 | `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, runs a guard process that removes the display if the host dies, and brings the display back when Windows drops it. `removal.rs` tells that apart from a person's removal, so people's removals must go through `monitor::remove` |
-| `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `link.rs` (one connection), `render.rs`, reconnecting in `lib.rs` |
+| `crates/stream` | What the Windows and Android viewers share: `link` (one connection), `assembler`, `sync`, `order`, `jitter` and `sound`, `clock`, `handoff`, `typing`. Example `hear`: a stand-in PC that only prints input |
+| `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `render.rs`, reconnecting in `lib.rs` |
+| `crates/android` | The Rust side of the Android app: `app`, `play`, `video` (MediaCodec), `sound` (AAudio), `bridge` (JNI) |
 | `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
 | `crates/audio` | `programs` (records programs before the volume applies; the output device is only the fallback, because its recording is as quiet as the PC), `capture`, `playback`, `Sound` (decoder and jitter buffer) |
 | `crates/clipboard` | `board` (Windows' clipboard), `link` (requests on the connection), `files` and `names` (what may be read and created), `object` (what Explorer pastes), `pace` (keeps transfers from delaying the video) |
@@ -121,6 +123,10 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - FFmpeg can change a running bitrate for Quick Sync only, and that costs a keyframe. For AMD the encoder restarts. So `Steps` makes few, coarse changes.
 
 **Input and sound**
+- While a viewer controls a machine, `host/src/speaker.rs` makes Steam's virtual speaker the usual output there, and a guard process restores the old one if the host dies. With a second monitor this happens only without any other output. A power cut leaves the virtual one as the usual device until the next session ends.
+- Programs that play already may stay on their old device. So the recording covers all programs first, and only the device if that stays silent. Recording just the virtual speaker lost them in a test.
+- The driver is Valve's and must not be in our releases. `audio/src/speaker.rs` installs it from Steam's folder; the .msi does that by itself. Its installation has never run: the laptop had the driver already.
+- Recording the programs can deliver silence without an error. `capture.rs` then compares with the volume mixer (`meters.rs`) and records the device instead. `tether sound` shows both. With 0.1.3, sound works between the PC and the laptop, as the other session heard from the user on 2026-12-25.
 - Everything we inject carries `input::TAG`, and the viewer ignores it. Otherwise two ends on one machine would loop.
 - The keyboard hook and window procedure run on the window's thread and can be re-entered, so `Controls` uses only `Cell`s.
 - A hidden pointer on the host switches the viewer to raw movements. On a single machine this latches, because the viewer then hides the pointer itself.

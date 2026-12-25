@@ -805,6 +805,17 @@ impl App {
                 }
             }
         });
+        let words = if monitor.speaker {
+            "Installed. Carries this device's sound while another one controls it."
+        } else {
+            "Not installed. Its driver comes with Steam."
+        };
+        row(ui, "Virtual speaker", words, |ui| {
+            let missing = !monitor.speaker && !monitor.busy;
+            if ui.add_enabled(missing, Button::new("Install")).clicked() {
+                self.backend.install_speaker();
+            }
+        });
         let words = if gamepad_driver {
             "Installed."
         } else {

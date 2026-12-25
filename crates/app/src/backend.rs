@@ -96,6 +96,8 @@ fn measurements(line: &str) -> Option<String> {
 pub struct Monitor {
     pub installed: bool,
     pub in_use: bool,
+    /// The virtual speaker is installed.
+    pub speaker: bool,
     /// Windows may be asking the user something.
     pub busy: bool,
 }
@@ -312,6 +314,10 @@ impl Backend {
         });
     }
 
+    pub fn install_speaker(&self) {
+        self.monitor_work("Installed the virtual speaker.", host::speaker::install);
+    }
+
     /// The user installs that driver, not Tether.
     pub fn open_gamepad_page(&self) {
         if !crate::system::open_page(input::gamepad::DRIVER_PAGE) {
@@ -437,6 +443,7 @@ impl Monitor {
         Self {
             installed: monitor::is_installed(),
             in_use: monitor::is_attached(),
+            speaker: audio::speaker::is_installed(),
             busy: false,
         }
     }

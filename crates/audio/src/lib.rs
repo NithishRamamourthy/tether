@@ -6,9 +6,12 @@
 //! ```
 
 pub mod capture;
+pub mod check;
 mod device;
+pub mod meters;
 pub mod playback;
 mod programs;
+pub mod speaker;
 
 pub use stream::Sample;
 pub use stream::sound::Sound;
