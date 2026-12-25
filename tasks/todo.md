@@ -47,6 +47,8 @@ Sizes: S = 1–2 files, M = 3–5 files.
   - Verify: benchmark over wired LAN and Wi-Fi, both directions
   - Built. On the laptop alone, streaming to itself: 90 fps, 14.0 ms captured to presented (p50, GPU finished), and it reconnects by itself after the host is killed and restarted
   - 2026-12-25, laptop to PC, laptop on 5 GHz Wi-Fi, 239 s of ordinary use: captured to presented 9.2 ms p50, 15.5 p95, 25.5 p99 (without `--wait-gpu`, so decoding on the GPU is not included); no packets lost, one connection, one freeze above 100 ms (132 ms, while packets came late, cause unknown). Sound waited up to 39 ms, 2 gaps
+  - 2026-12-25, PC to laptop, laptop on Wi-Fi, 301 s of ordinary use: captured to presented 4.8 ms p50, 8.2 p95, 18.0 p99 (without `--wait-gpu`); no packets lost, one connection, but 10 freezes above 100 ms (longest 122 ms), in two clusters about two minutes apart. No sound was received; unclear whether any was playing
+  - Suspected cause of the freezes: Windows scanning for other Wi-Fi networks. Without Tether, 400 s of pings from the laptop to the router showed the same kind of clusters, 50 to 61 ms, three minutes apart. To try: turn off background scans and turn on media streaming mode (`WlanSetInterface`) while a session runs
   - Still to do with both machines: the runs over wired LAN and Wi-Fi, in both directions
 - [x] **T9. Loss recovery and bitrate** (M, needs T8)
   - Accept: error correction adapts to loss; keyframe requested only when repair fails; bitrate falls before delay builds up
