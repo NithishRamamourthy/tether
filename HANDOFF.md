@@ -67,7 +67,7 @@ cargo fmt --all --check
 cargo run --release -p bench -- loopback --wait-gpu --fullscreen
 cargo run --release -p tether -- help
 cargo run --release -p audio --example devices               # sound through the real devices, inaudible
-powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # rebuilds dist/tether.zip for the PC
+powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # rebuilds dist/tether.zip and the .msi (Python 3.12)
 ```
 
 Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_other_and_leave` (net, real multicast), `animates` (bench). Hardware tests open small windows.
@@ -142,6 +142,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - `host::Options` in `app/src/agent.rs` names every field on purpose: each new one needs a decision about running with all rights.
 - With the service on, the window never takes the port. It asks the agent through a pipe.
 - A mode change is never saved in Windows. `host/src/matching.rs` starts a guard process first, which restores the layout if the host dies.
+- `scripts/msi.py` builds the .msi with Python's msilib. Windows Installer copies the files; `tether msi add` and `remove` do the firewall and the service. The .msi and Install.cmd refuse to change each other's installation, except that the .msi may take over from Install.cmd.
 - To undo the service by hand, see the end of this file.
 
 **Tooling**

@@ -244,8 +244,11 @@ pub fn is_owned_by_system(pipe: HANDLE) -> bool {
 }
 
 /// Fills a buffer of the caller, because Windows puts pointers into it that lead to itself. It
-/// must not be moved afterwards.
-fn token_information(what: TOKEN_INFORMATION_CLASS, data: &mut [u64]) -> io::Result<()> {
+/// must not be moved afterwards. Where the answer has a fixed size, Windows insists on it.
+fn token_information<const N: usize, T: Plain>(
+    what: TOKEN_INFORMATION_CLASS,
+    data: &mut [T; N],
+) -> io::Result<()> {
     let mut token = HANDLE::default();
     let mut length = 0;
     // SAFETY: a buffer of the stated size. The token is ours, and closed once.
@@ -264,16 +267,26 @@ fn token_information(what: TOKEN_INFORMATION_CLASS, data: &mut [u64]) -> io::Res
     Ok(())
 }
 
+/// Numbers, for which any bytes are valid.
+trait Plain {}
+impl Plain for u32 {}
+impl Plain for u64 {}
+
+fn elevation() -> io::Result<bool> {
+    let mut data = [0u32];
+    token_information(TokenElevation, &mut data)?;
+    Ok(data[0] != 0)
+}
+
 /// Whether this process has administrator rights in effect.
 pub fn is_elevated() -> bool {
-    let mut data = [0];
-    token_information(TokenElevation, &mut data).is_ok() && data[0] as u32 != 0
+    elevation().unwrap_or(false)
 }
 
 /// The Windows user of this process, as text.
 pub fn own_user() -> io::Result<String> {
     // Room for the structure and the longest SID behind it.
-    let mut data = [0; 16];
+    let mut data = [0u64; 16];
     token_information(TokenUser, &mut data)?;
     // SAFETY: Windows wrote this structure. Its SID lies in the same buffer.
     unsafe { sid_text((*data.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
@@ -318,6 +331,12 @@ mod tests {
             owner: owner.into(),
             entries: Some(entries),
         }
+    }
+
+    /// Without an answer we would never have administrator rights.
+    #[test]
+    fn windows_tells_whether_we_are_elevated() {
+        elevation().unwrap();
     }
 
     #[test]

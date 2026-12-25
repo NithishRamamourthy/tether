@@ -1,5 +1,5 @@
 # Builds a folder with Tether and its benchmarks, for a machine without Rust. It works as it is, and
-# Install.cmd in it installs Tether. The installer's list of files is in crates\app\src\install\files.rs.
+# Install.cmd in it installs Tether. Also builds an .msi, which needs Python 3.12. The installer's list of files is in crates\app\src\install\files.rs.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'dist\tether'
@@ -33,3 +33,5 @@ New-Item -ItemType Directory -Force "$out\driver" | Out-Null
 Copy-Item "$driver\MttVDD.*", "$driver\vdd_settings.xml", "$driver\LICENSE.txt" "$out\driver" -Force
 Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
 Write-Host "Created $out.zip"
+py -3.12 "$root\scripts\msi.py"
+if ($LASTEXITCODE) { throw 'building the .msi failed' }
