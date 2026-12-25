@@ -2,6 +2,9 @@
 
 use crate::Result;
 use windows::Win32::Media::timeBeginPeriod;
+use windows::Win32::System::Power::{
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+};
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
@@ -17,6 +20,14 @@ pub fn prepare() -> Result<()> {
         timeBeginPeriod(1);
     }
     Ok(())
+}
+
+/// Keeps the display and the computer from going to sleep while the current thread lives.
+pub fn stay_awake() {
+    // SAFETY: a plain call. The request ends with the thread.
+    unsafe {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    }
 }
 
 /// Lets the current thread run ahead of ordinary programs.

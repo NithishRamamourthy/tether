@@ -10,9 +10,6 @@ use media::{CapturedFrame, Codec, FrameTimes, Gpu, Size};
 use proto::wire::VideoCodec;
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::System::Power::{
-    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
-};
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(20);
 /// A still picture is sent a few more times, because one frame's share of the bitrate may not
@@ -28,10 +25,7 @@ const MAX_DEBT: Duration = Duration::from_millis(50);
 const RETRIES: u32 = 10;
 
 pub fn run(shared: &Shared) -> Result<()> {
-    // SAFETY: a plain call. The request ends with this thread.
-    unsafe {
-        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-    }
+    media::process::stay_awake();
     let mut state = Stream::default();
     let mut failures = 0;
     while !shared.stopping() {

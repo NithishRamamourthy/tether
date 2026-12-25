@@ -1,13 +1,14 @@
 //! Shows a paired host's screen.
 //!
 //! ```text
-//! window thread:   messages (the caller's thread)
+//! window thread:   messages and input -> host (the caller's thread)
 //! receive thread:  UDP -> frames in order -> Handoff
-//! report thread:   loss and delay -> host
+//! report thread:   loss, delay and input -> host
 //! render thread:   Handoff -> decode -> present
 //! ```
 
 pub mod assembler;
+mod controls;
 mod error;
 mod link;
 mod render;
@@ -20,14 +21,13 @@ pub use error::{Result, ViewerError};
 pub use simulate::Simulation;
 
 use link::Link;
-use media::EncodedFrame;
-use media::Gpu;
 use media::clock::{self, Ns};
 use media::handoff::Handoff;
 use media::present::PresentMode;
+use media::{EncodedFrame, Gpu, Size};
 use net::media::Role;
 use net::{DeviceId, Node, Session, control};
-use proto::wire::{Control, Start, VideoCodec};
+use proto::wire::{Control, CursorState, Start, VideoCodec};
 use stats::{Stats, Summary};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -55,6 +55,8 @@ pub struct Options {
     pub max_mbps: Option<u16>,
     /// For testing with both ends on one machine: the stream must not show itself.
     pub hide_from_capture: bool,
+    /// Do not send keyboard and mouse input.
+    pub view_only: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
     pub wait_gpu: bool,
     /// Stop this long after the first frame.
@@ -72,6 +74,7 @@ impl Default for Options {
             codec: VideoCodec::Hevc,
             max_mbps: None,
             hide_from_capture: false,
+            view_only: false,
             wait_gpu: false,
             length: None,
             csv: None,
@@ -102,6 +105,10 @@ struct Viewer {
     refresh_hz: u16,
     frames: Handoff<Arrived>,
     stats: Mutex<Stats>,
+    /// The size of the host's screen.
+    picture: Mutex<Size>,
+    /// `None` until the host has told.
+    host_cursor: Mutex<Option<CursorState>>,
     link: Mutex<Option<Arc<Link>>>,
     /// Totals of the links that have ended.
     ended: Mutex<Ended>,
@@ -122,6 +129,14 @@ struct Ended {
 impl Viewer {
     fn link(&self) -> Option<Arc<Link>> {
         lock(&self.link).clone()
+    }
+
+    fn host_cursor_is(&self, cursor: Option<CursorState>) {
+        let look = |c: Option<CursorState>| c.map(|c| (c.visible, c.shape));
+        let previous = std::mem::replace(&mut *lock(&self.host_cursor), cursor);
+        if look(previous) != look(cursor) {
+            window::cursor_changed(self.window);
+        }
     }
 
     fn stop(&self) {
@@ -161,9 +176,11 @@ pub fn run(
     let window = Window::new(&gpu, options.fullscreen, options.hide_from_capture)?;
     let viewer = Arc::new(Viewer {
         window: window.raw(),
-        refresh_hz: gpu.refresh_hz()?.min(u32::from(u16::MAX)) as u16,
+        refresh_hz: gpu.display()?.refresh_hz().min(u32::from(u16::MAX)) as u16,
         frames: Handoff::new(usize::MAX),
         stats: Mutex::new(Stats::new(options.csv.is_some())),
+        picture: Mutex::default(),
+        host_cursor: Mutex::default(),
         link: Mutex::default(),
         ended: Mutex::default(),
         error: Mutex::default(),
@@ -185,7 +202,10 @@ pub fn run(
     })?;
     let sessions = runtime.spawn(sessions(viewer.clone(), node.clone(), host, addresses));
 
+    let controls = controls::attach(viewer.clone(), &window);
+    media::process::stay_awake();
     window.run();
+    drop(controls);
     viewer.stop();
     // The swapchain must be gone before the window is.
     let _ = render.join();
@@ -324,6 +344,7 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
     link.stop();
     reader.abort();
     *lock(&viewer.link) = None;
+    viewer.host_cursor_is(None);
     let _ = tokio::task::spawn_blocking(move || {
         let _ = receive.join();
         let _ = report.join();

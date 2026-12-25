@@ -16,5 +16,5 @@ pub mod process;
 mod types;
 
 pub use error::{MediaError, Result};
-pub use gpu::Gpu;
+pub use gpu::{Display, Gpu};
 pub use types::{CapturedFrame, Codec, DecodedFrame, EncodedFrame, FrameTimes, Size};

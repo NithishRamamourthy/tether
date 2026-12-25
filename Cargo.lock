@@ -539,6 +539,7 @@ dependencies = [
 name = "host"
 version = "0.1.0"
 dependencies = [
+ "input",
  "media",
  "net",
  "proto",
@@ -565,6 +566,14 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+]
+
+[[package]]
+name = "input"
+version = "0.1.0"
+dependencies = [
+ "proto",
+ "windows",
 ]
 
 [[package]]
@@ -1464,6 +1473,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "viewer"
 version = "0.1.0"
 dependencies = [
+ "input",
  "media",
  "net",
  "proto",
