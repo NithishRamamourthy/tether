@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-25, at commit 4b23726 on `main` (clean tree, local only, no remote).
+Last updated 2026-12-25 on `main` after the PC benchmark (local only, no remote).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -11,8 +11,8 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 |---|---|---|
 | CPU | Ryzen 7 9800X3D | Core i7-13700H |
 | GPU | Radeon RX 9070 XT | Iris Xe |
-| Display | "2K" (assumed 2560x1440), 280 Hz | 2880x1800, 90 Hz |
-| Encoders | `hevc_amf`, `av1_amf`: **never run** | `hevc_qsv` only (no AV1 encode) |
+| Display | 2560x1440, 280 Hz | 2880x1800, 90 Hz |
+| Encoders | `hevc_amf`, `av1_amf`: both work | `hevc_qsv` only (no AV1 encode) |
 | Access | Only the user can run things there | Direct |
 
 ## Where things stand
@@ -21,8 +21,7 @@ There is **no usable app yet**: only libraries, a benchmark and a pairing tool.
 
 | Task | State |
 |---|---|
-| T1 workspace, T2 capture, T4 decode/present, T6 packets + error correction, T7 discovery + pairing | Done |
-| T3 encode, T5 benchmark | Done on the laptop; waiting for the PC |
+| T1 workspace, T2 capture, T3 encode, T4 decode/present, T5 benchmark, T6 packets + error correction, T7 discovery + pairing | Done |
 | T2b portrait displays | Open: a rotated display returns `Unsupported` |
 | **T8 video over the network** | **Next, not started** |
 | T9 to T24 | Not started |
@@ -35,12 +34,17 @@ Loopback, one GPU doing both sides, HEVC 2880x1800 at 90 fps, clock stopped when
 - 2560x1440 encode reached about 157 to 180 fps, so the laptop cannot fill 280 Hz.
 - Error correction and encryption: 0.04 ms to send a 73 kB frame, 0.26 ms to receive it with 20% loss.
 
-### Waiting on the user
-1. Run `pc-benchmark.cmd` from `dist/tether-bench.zip` on the PC, and copy its `results` folder to `docs/benchmarks/pc`. It is the first test of the AMD encoder and decides HEVC or AV1 for PC to laptop. AMF can reject settings without reporting an error, so read `log.txt` as well.
-2. Pair the two machines with `devices.exe` from the same kit. So far only two instances on the laptop have been paired.
-3. By hand, while `capture_stats` runs: a resolution change, a UAC prompt, Win+L.
+### Measured on the PC
+Same loopback, 2560x1440 at 280 fps, one run each ([details](docs/benchmarks/README.md)):
+- HEVC: 3.6 to 3.7 ms median and 4.2 ms p95, no frame dropped. Encode is 2.3 ms.
+- AV1: 3.9 to 4.2 ms median. One of the two runs reached only 193 fps, cause unknown.
+- Decision: HEVC in both directions. AV1 stays available for PC to laptop, but its picture quality has not been compared.
 
-The user was last asked whether to start T8 and has not answered. T8 need not wait for the PC: start with HEVC and allow AV1 later.
+### Waiting on the user
+1. Pair the two machines with `devices.exe` from the same kit. So far only two instances on the laptop have been paired.
+2. By hand, while `capture_stats` runs: a resolution change, a UAC prompt, Win+L.
+
+The user was last asked whether to start T8. Nothing blocks it.
 
 ## Commands
 

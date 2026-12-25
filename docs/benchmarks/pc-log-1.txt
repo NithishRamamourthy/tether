@@ -1,0 +1,161 @@
+Started Fri 25/12/2026 11:34:23.61 
+==== encode_stats hevc 
+[D3D11VA @ 000001fe8675ff00] AMF via D3D11.
+hevc_amf on AMD Radeon RX 9070 XT: 2560x1440 at 280 fps, 100.0 Mbit/s
+frames      2240 (1 keyframes) in 8.00 s
+throughput  280.0 fps
+late        7 frames started over 1 ms behind schedule
+packets     49.2 KB average, 196.1 KB largest, 110.1 Mbit/s at 280 fps
+encode ms   p50 2.14  p95 2.38  p99 2.60  max 8.51
+written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.h265
+[D3D11VA @ 0000022348bcae00] AMF via D3D11.
+hevc_amf on AMD Radeon RX 9070 XT: 2560x1440 at 280 fps, 100.0 Mbit/s, unpaced
+frames      1120 (1 keyframes) in 2.61 s
+throughput  429.6 fps
+packets     49.0 KB average, 196.1 KB largest, 109.8 Mbit/s at 280 fps
+encode ms   p50 2.14  p95 2.38  p99 2.58  max 5.22
+written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.h265
+==== loopback hevc immediate 
+[D3D11VA @ 000001a397c5c680] AMF via D3D11.
+Loopback latency benchmark
+  GPU       AMD Radeon RX 9070 XT
+  Display   2560x1440 at 280 Hz
+  Stream    HEVC, limit 280 fps, target 103 Mbps
+  Present   immediate, fullscreen
+  Motion    drawn at 279.6 fps
+  Build     release
+  Measured  20.0 s after the warm-up
+
+  Latency in ms             frames      p50      p95      p99      max
+  composed -> captured        5599     0.15     0.35     0.43     0.55
+  captured -> encoded         5599     2.34     2.77     2.89     3.38
+  encoded -> decoded          5599     0.11     0.20     0.23     0.32
+  decoded -> presented        5599     1.16     1.47     1.59     2.24
+  captured -> presented       5599     3.64     4.20     4.48     4.84
+  composed -> presented       5599     3.79     4.41     4.73     5.28
+
+  Frames    5599 captured and encoded (0 keyframes), 5599 decoded, 5599 presented
+  Dropped   0 decoded but replaced by a newer frame, 0 not decoded
+  Held back 0 captures waited for a slow viewer, longest 0.00 ms
+  Resizes   0 in the whole run
+  Achieved  279.9 fps presented, 97.9 Mbps, 43698 bytes per frame
+
+  Target    PASS: captured -> presented p50 3.64 ms (limit 16), p95 4.20 ms (limit 25)
+
+  Loopback has no network, so a real connection adds to these numbers.
+  `presented` means that the GPU finished drawing the frame.
+  Light leaves the screen later still.
+
+  Wrote results\pc-hevc-immediate.csv and results\pc-hevc-immediate.txt
+==== loopback hevc vsync 
+[D3D11VA @ 000002f63dcd81c0] AMF via D3D11.
+Loopback latency benchmark
+  GPU       AMD Radeon RX 9070 XT
+  Display   2560x1440 at 280 Hz
+  Stream    HEVC, limit 280 fps, target 103 Mbps
+  Present   vsync, fullscreen
+  Motion    drawn at 279.6 fps
+  Build     release
+  Measured  20.0 s after the warm-up
+
+  Latency in ms             frames      p50      p95      p99      max
+  composed -> captured        5599     0.13     0.33     0.38     0.46
+  captured -> encoded         5599     2.34     2.73     2.86     3.11
+  encoded -> decoded          5599     0.11     0.19     0.22     0.32
+  decoded -> presented        5599     1.20     1.54     1.68     1.88
+  captured -> presented       5599     3.69     4.23     4.46     4.72
+  composed -> presented       5599     3.84     4.41     4.65     5.08
+
+  Frames    5599 captured and encoded (0 keyframes), 5599 decoded, 5599 presented
+  Dropped   0 decoded but replaced by a newer frame, 0 not decoded
+  Held back 0 captures waited for a slow viewer, longest 0.00 ms
+  Resizes   0 in the whole run
+  Achieved  279.9 fps presented, 97.8 Mbps, 43689 bytes per frame
+
+  Target    PASS: captured -> presented p50 3.69 ms (limit 16), p95 4.23 ms (limit 25)
+
+  Loopback has no network, so a real connection adds to these numbers.
+  `presented` means that the GPU finished drawing the frame.
+  Light leaves the screen later still.
+
+  Wrote results\pc-hevc-vsync.csv and results\pc-hevc-vsync.txt
+==== encode_stats av1 
+[D3D11VA @ 000001a3c36d7b00] AMF via D3D11.
+av1_amf on AMD Radeon RX 9070 XT: 2560x1440 at 280 fps, 100.0 Mbit/s
+frames      2240 (1 keyframes) in 8.00 s
+throughput  280.0 fps
+late        4 frames started over 1 ms behind schedule
+packets     48.1 KB average, 125.9 KB largest, 107.8 Mbit/s at 280 fps
+encode ms   p50 2.30  p95 2.80  p99 2.87  max 6.12
+written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.obu
+[D3D11VA @ 000001ca9b53b7c0] AMF via D3D11.
+av1_amf on AMD Radeon RX 9070 XT: 2560x1440 at 280 fps, 100.0 Mbit/s, unpaced
+frames      1120 (1 keyframes) in 2.85 s
+throughput  392.4 fps
+packets     48.1 KB average, 125.9 KB largest, 107.7 Mbit/s at 280 fps
+encode ms   p50 2.32  p95 2.80  p99 2.92  max 6.03
+written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.obu
+==== loopback av1 immediate 
+[D3D11VA @ 000001b559f99e00] AMF via D3D11.
+Loopback latency benchmark
+  GPU       AMD Radeon RX 9070 XT
+  Display   2560x1440 at 280 Hz
+  Stream    AV1, limit 280 fps, target 103 Mbps
+  Present   immediate, fullscreen
+  Motion    drawn at 198.0 fps
+  Build     release
+  Measured  20.0 s after the warm-up
+
+  Latency in ms             frames      p50      p95      p99      max
+  composed -> captured        3868     0.14     0.18     0.21     0.25
+  captured -> encoded         3868     2.65     3.25     3.40     3.64
+  encoded -> decoded          3868     0.10     0.17     0.19     0.41
+  decoded -> presented        3868     1.49     1.78     1.88     2.55
+  captured -> presented       3868     4.23     4.95     5.17     5.64
+  composed -> presented       3868     4.37     5.10     5.31     5.76
+
+  Frames    3868 captured and encoded (0 keyframes), 3868 decoded, 3868 presented
+  Dropped   0 decoded but replaced by a newer frame, 0 not decoded
+  Held back 0 captures waited for a slow viewer, longest 0.00 ms
+  Resizes   0 in the whole run
+  Achieved  193.4 fps presented, 68.6 Mbps, 44334 bytes per frame
+
+  Target    PASS: captured -> presented p50 4.23 ms (limit 16), p95 4.95 ms (limit 25)
+
+  Loopback has no network, so a real connection adds to these numbers.
+  `presented` means that the GPU finished drawing the frame.
+  Light leaves the screen later still.
+
+  Wrote results\pc-av1-immediate.csv and results\pc-av1-immediate.txt
+==== loopback av1 vsync 
+[D3D11VA @ 00000201b7e9e4c0] AMF via D3D11.
+Loopback latency benchmark
+  GPU       AMD Radeon RX 9070 XT
+  Display   2560x1440 at 280 Hz
+  Stream    AV1, limit 280 fps, target 103 Mbps
+  Present   vsync, fullscreen
+  Motion    drawn at 279.3 fps
+  Build     release
+  Measured  20.0 s after the warm-up
+
+  Latency in ms             frames      p50      p95      p99      max
+  composed -> captured        5599     0.13     0.27     0.38     0.48
+  captured -> encoded         5599     2.44     3.08     3.32     3.58
+  encoded -> decoded          5599     0.10     0.18     0.23     0.35
+  decoded -> presented        5599     1.32     1.88     2.06     2.24
+  captured -> presented       5599     3.92     4.71     5.00     5.34
+  composed -> presented       5599     4.08     4.88     5.17     5.57
+
+  Frames    5599 captured and encoded (0 keyframes), 5599 decoded, 5599 presented
+  Dropped   0 decoded but replaced by a newer frame, 0 not decoded
+  Held back 0 captures waited for a slow viewer, longest 0.00 ms
+  Resizes   0 in the whole run
+  Achieved  279.9 fps presented, 99.9 Mbps, 44619 bytes per frame
+
+  Target    PASS: captured -> presented p50 3.92 ms (limit 16), p95 4.71 ms (limit 25)
+
+  Loopback has no network, so a real connection adds to these numbers.
+  `presented` means that the GPU finished drawing the frame.
+  Light leaves the screen later still.
+
+  Wrote results\pc-av1-vsync.csv and results\pc-av1-vsync.txt
