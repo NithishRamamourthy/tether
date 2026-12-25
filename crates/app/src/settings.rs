@@ -1,0 +1,211 @@
+//! What the window remembers, in a text file with one `name = value` per line.
+
+use std::collections::BTreeMap;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+use std::path::Path;
+
+const FILE: &str = "settings.txt";
+const ADDRESS: &str = "address.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub view_mbps: Option<u16>,
+    pub av1: bool,
+    pub windowed: bool,
+    pub vsync: bool,
+    pub sound: bool,
+    pub view_only: bool,
+    /// Let paired devices view this one.
+    pub share: bool,
+    pub share_display: u32,
+    pub share_fps: Option<u32>,
+    pub share_mbps: Option<u32>,
+    pub share_view_only: bool,
+    pub tray: bool,
+    /// Where each paired device was last found, for networks where discovery cannot reach.
+    pub addresses: BTreeMap<String, Vec<SocketAddr>>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            view_mbps: None,
+            av1: false,
+            windowed: false,
+            vsync: false,
+            sound: true,
+            view_only: false,
+            share: true,
+            share_display: 0,
+            share_fps: None,
+            share_mbps: None,
+            share_view_only: false,
+            tray: true,
+            addresses: BTreeMap::new(),
+        }
+    }
+}
+
+/// Zero stands for no limit.
+fn limit<T: ToString>(value: Option<T>) -> String {
+    value.map_or("0".into(), |v| v.to_string())
+}
+
+fn read<T: std::str::FromStr>(text: &str, into: &mut T) {
+    if let Ok(value) = text.parse() {
+        *into = value;
+    }
+}
+
+fn read_limit<T: std::str::FromStr + Default + PartialEq>(text: &str, into: &mut Option<T>) {
+    if let Ok(value) = text.parse() {
+        *into = Some(value).filter(|v| *v != T::default());
+    }
+}
+
+impl Settings {
+    /// A missing file gives the defaults, and so does each line that makes no sense.
+    pub fn load(folder: &Path) -> std::io::Result<Self> {
+        match std::fs::read_to_string(folder.join(FILE)) {
+            Ok(text) => Ok(Self::parse(&text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn save(&self, folder: &Path) -> std::io::Result<()> {
+        let temporary = folder.join("settings.tmp");
+        std::fs::write(&temporary, self.to_text())?;
+        std::fs::rename(temporary, folder.join(FILE))
+    }
+
+    fn parse(text: &str) -> Self {
+        let mut all = Self::default();
+        for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
+            let (name, value) = (name.trim(), value.trim());
+            match name {
+                "view_mbps" => read_limit(value, &mut all.view_mbps),
+                "av1" => read(value, &mut all.av1),
+                "windowed" => read(value, &mut all.windowed),
+                "vsync" => read(value, &mut all.vsync),
+                "sound" => read(value, &mut all.sound),
+                "view_only" => read(value, &mut all.view_only),
+                "share" => read(value, &mut all.share),
+                "share_display" => read(value, &mut all.share_display),
+                "share_fps" => read_limit(value, &mut all.share_fps),
+                "share_mbps" => read_limit(value, &mut all.share_mbps),
+                "share_view_only" => read(value, &mut all.share_view_only),
+                "tray" => read(value, &mut all.tray),
+                _ => {
+                    if let Some(id) = name.strip_prefix(ADDRESS) {
+                        let addresses = value.split(',').filter_map(|a| a.parse().ok()).collect();
+                        all.addresses.insert(id.into(), addresses);
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    fn to_text(&self) -> String {
+        let mut text = format!(
+            "view_mbps = {}\nav1 = {}\nwindowed = {}\nvsync = {}\nsound = {}\nview_only = {}\n\
+             share = {}\nshare_display = {}\nshare_fps = {}\nshare_mbps = {}\n\
+             share_view_only = {}\ntray = {}\n",
+            limit(self.view_mbps),
+            self.av1,
+            self.windowed,
+            self.vsync,
+            self.sound,
+            self.view_only,
+            self.share,
+            self.share_display,
+            limit(self.share_fps),
+            limit(self.share_mbps),
+            self.share_view_only,
+            self.tray,
+        );
+        for (id, addresses) in &self.addresses {
+            let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
+            text += &format!("{ADDRESS}{id} = {}\n", addresses.join(","));
+        }
+        text
+    }
+
+    /// The options of `tether view` that these settings stand for.
+    pub fn view_options(&self) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for (on, option) in [
+            (self.windowed, "--windowed"),
+            (self.vsync, "--vsync"),
+            (!self.sound, "--no-sound"),
+            (self.view_only, "--view-only"),
+        ] {
+            if on {
+                all.push(option.into());
+            }
+        }
+        if self.av1 {
+            all.extend(["--codec".into(), "av1".into()]);
+        }
+        if let Some(mbps) = self.view_mbps {
+            all.extend(["--mbps".into(), mbps.to_string()]);
+        }
+        all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_saving() {
+        let mut settings = Settings {
+            view_mbps: Some(60),
+            av1: true,
+            windowed: true,
+            vsync: true,
+            sound: false,
+            view_only: true,
+            share: false,
+            share_display: 1,
+            share_fps: Some(90),
+            share_mbps: Some(20),
+            share_view_only: true,
+            tray: false,
+            addresses: BTreeMap::new(),
+        };
+        settings.addresses.insert(
+            "ab".into(),
+            vec![([10, 0, 0, 1], 1).into(), ([10, 0, 0, 2], 2).into()],
+        );
+        assert_eq!(Settings::parse(&settings.to_text()), settings);
+        let default = Settings::default();
+        assert_eq!(Settings::parse(&default.to_text()), default);
+    }
+
+    #[test]
+    fn nonsense_leaves_the_default() {
+        let settings = Settings::parse("sound = maybe\nview_mbps = -1\n\nunknown = 1\nvsync=true");
+        let expected = Settings {
+            vsync: true,
+            ..Settings::default()
+        };
+        assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn settings_become_options() {
+        assert!(Settings::default().view_options().is_empty());
+        let settings = Settings {
+            av1: true,
+            sound: false,
+            view_mbps: Some(20),
+            ..Settings::default()
+        };
+        let options = settings.view_options().join(" ");
+        assert_eq!(options, "--no-sound --codec av1 --mbps 20");
+    }
+}

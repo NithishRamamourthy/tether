@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-25 on `main` after T12 (local only, no remote).
+Last updated 2026-12-25 on `main` after T13 (local only, no remote).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -17,7 +17,7 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 
 ## Where things stand
 
-It works from the command line: `tether host` on one machine, `tether view` on the other. There is no window for it yet (T13). Both directions work over Wi-Fi and are measured (see T8 in `tasks/todo.md`): laptop to PC 9.2 ms median and 15.5 ms p95, PC to laptop 4.8 and 8.2 ms. **Open: short clusters of 115 ms freezes on Wi-Fi**, probably network scans. A wired connection is untried. The other measurements ran with both ends on the laptop.
+`tether.exe` without arguments opens the window; `tether host` and `tether view` do the same from a terminal. The look is "Dusk", which the user chose; see [DESIGN.md](DESIGN.md). Both directions work over Wi-Fi and are measured (see T8 in `tasks/todo.md`): laptop to PC 9.2 ms median and 15.5 ms p95, PC to laptop 4.8 and 8.2 ms. **Open: short clusters of 115 ms freezes on Wi-Fi**, probably network scans. A wired connection is untried. The other measurements ran with both ends on the laptop.
 
 | Task | State |
 |---|---|
@@ -25,7 +25,7 @@ It works from the command line: `tether host` on one machine, `tether view` on t
 | T8 video, T10 input, T11 pointer, T12 sound | Built and tested on the laptop alone; checks with both machines are open |
 | T2b portrait displays | Open: a rotated display returns `Unsupported` |
 | **T12b second monitor** | The user's main use. Built, but never run with the real driver; see `tasks/todo.md` |
-| T13 main UI | Not started |
+| T13 main UI | Built. Pairing, connecting, settings, tray and quitting tested with two copies on the laptop. Open: the tray menu by hand, both machines, and the second monitor from the window. Moonlight and Sunshine settings that Tether lacks come later, each only once it does something |
 | T14 to T24 | Not started |
 
 At the last commit all tests passed (`cargo test --workspace`) and clippy and fmt were clean.

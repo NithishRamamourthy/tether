@@ -28,7 +28,7 @@ pub enum Change {
     Lost(DeviceId),
 }
 
-/// Announces this device and watches for others until dropped.
+/// Can announce this device, and watches for others until dropped.
 pub struct Discovery {
     daemon: ServiceDaemon,
     events: Receiver<ServiceEvent>,
@@ -38,17 +38,12 @@ pub struct Discovery {
 }
 
 impl Discovery {
-    pub fn start(own: DeviceId, name: &str, port: u16) -> Result<Self> {
+    /// Without a port this device only watches, and nobody sees it.
+    pub fn start(own: DeviceId, name: &str, port: Option<u16>) -> Result<Self> {
         let daemon = ServiceDaemon::new()?;
-        let text = own.to_string();
-        // The start of the id is unique enough, and unlike the name always valid here.
-        let label = format!("tether-{}", &text[..16]);
-        let host = format!("{label}.local.");
-        let name = clean_name(name);
-        let properties = [("id", text.as_str()), ("name", name.as_str())];
-        let service =
-            ServiceInfo::new(SERVICE, &label, &host, "", port, &properties[..])?.enable_addr_auto();
-        daemon.register(service)?;
+        if let Some(port) = port {
+            announce(&daemon, own, name, port)?;
+        }
         let events = daemon.browse(SERVICE)?;
         Ok(Self {
             daemon,
@@ -90,6 +85,19 @@ impl Drop for Discovery {
         // Says goodbye, so that others see us leave at once. If it fails, they time us out.
         let _ = self.daemon.shutdown();
     }
+}
+
+fn announce(daemon: &ServiceDaemon, own: DeviceId, name: &str, port: u16) -> Result<()> {
+    let text = own.to_string();
+    // The start of the id is unique enough, and unlike the name always valid here.
+    let label = format!("tether-{}", &text[..16]);
+    let host = format!("{label}.local.");
+    let name = clean_name(name);
+    let properties = [("id", text.as_str()), ("name", name.as_str())];
+    let service =
+        ServiceInfo::new(SERVICE, &label, &host, "", port, &properties[..])?.enable_addr_auto();
+    daemon.register(service)?;
+    Ok(())
 }
 
 fn read(service: &ResolvedService) -> Option<Found> {
@@ -161,8 +169,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "sends multicast on the real network"]
     async fn two_devices_see_each_other_and_leave() {
-        let mut pc = Discovery::start(id("a1"), "PC", 1001).unwrap();
-        let laptop = Discovery::start(id("b2"), "Laptop", 1002).unwrap();
+        let mut pc = Discovery::start(id("a1"), "PC", Some(1001)).unwrap();
+        let laptop = Discovery::start(id("b2"), "Laptop", Some(1002)).unwrap();
         let limit = Duration::from_secs(20);
         let seen = timeout(limit, async {
             loop {

@@ -14,6 +14,8 @@ pub enum Error {
     NotPaired,
     #[error("the other device did not answer")]
     Unreachable,
+    #[error("a different device answered at that address")]
+    WrongDevice,
     #[error("the other device sent something unexpected")]
     Protocol,
     #[error("the saved identity or device list is damaged: {0}")]
@@ -29,6 +31,9 @@ pub enum Error {
     #[error("connection: {0}")]
     Connection(ConnectionError),
 }
+
+/// The TLS alert for a certificate that the `Verifier` does not accept.
+const ACCESS_DENIED: u8 = 49;
 
 /// Why we closed a connection, as told to the other side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +63,12 @@ impl From<ConnectionError> for Error {
                 _ => Self::Connection(error),
             },
             ConnectionError::TimedOut => Self::Unreachable,
+            // Our own check of the other side's certificate refused it.
+            ConnectionError::TransportError(e)
+                if e.code == quinn::TransportErrorCode::crypto(ACCESS_DENIED) =>
+            {
+                Self::WrongDevice
+            }
             _ => Self::Connection(error),
         }
     }
