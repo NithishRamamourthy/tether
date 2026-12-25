@@ -27,7 +27,7 @@ struct Look {
 const LIGHT: Look = Look {
     ground: 0xf8ece6,
     text: 0x33202f,
-    quiet: 0x785a6c,
+    quiet: 0x715366,
     soft: 0xecd8d0,
     accent: 0xb0375a,
     on_accent: 0xffffff,
@@ -217,7 +217,8 @@ impl Artist {
             let (words, fill, ink) = match button {
                 Button::Fullscreen if content.fullscreen => ("Window", look.soft, look.text),
                 Button::Fullscreen => ("Full screen", look.soft, look.text),
-                Button::Disconnect => ("Disconnect", look.accent, look.on_accent),
+                Button::Pause => ("Pause", look.accent, look.on_accent),
+                Button::Stop => ("Stop", look.soft, look.text),
             };
             let lift = if content.hovered == Some(button) {
                 0.1
@@ -436,10 +437,10 @@ mod tests {
     fn the_buttons_change_when_the_mouse_is_theirs() {
         let plain = draw(96, true, None);
         assert_ne!(plain, draw(96, false, None));
-        assert_ne!(plain, draw(96, true, Some(Button::Disconnect)));
+        assert_ne!(plain, draw(96, true, Some(Button::Stop)));
         assert_ne!(
             draw(96, true, Some(Button::Fullscreen)),
-            draw(96, true, Some(Button::Disconnect))
+            draw(96, true, Some(Button::Stop))
         );
     }
 

@@ -101,6 +101,9 @@ pub struct Options {
     pub length: Option<Duration>,
     pub csv: Option<PathBuf>,
     pub simulation: Option<Simulation>,
+    /// Notify them to pause the viewer from outside, and to go on.
+    pub pause: Arc<Notify>,
+    pub resume: Arc<Notify>,
     /// Notify it to end the viewer from outside.
     pub quit: Arc<Notify>,
 }
@@ -130,10 +133,16 @@ impl Default for Options {
             length: None,
             csv: None,
             simulation: None,
+            pause: Arc::default(),
+            resume: Arc::default(),
             quit: Arc::default(),
         }
     }
 }
+
+/// What `say` receives when the user pauses and goes on.
+pub const PAUSED: &str = "Paused";
+pub const RESUMED: &str = "Resumed";
 
 /// How a run went, over all connections.
 pub struct Report {
@@ -173,6 +182,8 @@ struct Viewer {
     /// Totals of the links that have ended.
     ended: Mutex<Ended>,
     error: Mutex<Option<ViewerError>>,
+    /// The window is out of the way, and nothing is sent either way.
+    paused: AtomicBool,
     stopping: AtomicBool,
     stop: Notify,
     /// The user wants Ctrl+Alt+Del to be pressed on the host.
@@ -214,6 +225,22 @@ impl Viewer {
         }
         drop(shapes);
         window::cursor_changed(self.window);
+    }
+
+    fn paused(&self) -> bool {
+        self.paused.load(Relaxed)
+    }
+
+    /// Returns whether that is a change.
+    fn pause(&self, paused: bool) -> bool {
+        if self.paused.swap(paused, Relaxed) == paused {
+            return false;
+        }
+        if let Some(link) = self.link() {
+            link.pause(paused);
+        }
+        (self.say)(if paused { PAUSED } else { RESUMED });
+        true
     }
 
     fn stop(&self) {
@@ -321,6 +348,7 @@ pub fn run(
         pads: Default::default(),
         ended: Mutex::default(),
         error: Mutex::default(),
+        paused: AtomicBool::new(false),
         stopping: AtomicBool::new(false),
         stop: Notify::new(),
         attention: Notify::new(),
@@ -346,7 +374,7 @@ pub fn run(
                     || viewer.stopping(),
                     |out| {
                         lock(sound).pull(out);
-                        if viewer.options.mute {
+                        if viewer.options.mute || viewer.paused() {
                             out.fill([0.0; 2]);
                         }
                     },
@@ -376,7 +404,14 @@ pub fn run(
     let quit = runtime.spawn({
         let viewer = viewer.clone();
         async move {
-            viewer.options.quit.notified().await;
+            let options = &viewer.options;
+            loop {
+                tokio::select! {
+                    () = options.pause.notified() => window::pause(viewer.window, true),
+                    () = options.resume.notified() => window::pause(viewer.window, false),
+                    () = options.quit.notified() => break,
+                }
+            }
             window::finish(viewer.window);
         }
     });
@@ -530,6 +565,9 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
     }
     let link = Arc::new(Link::new(sender));
     *lock(&viewer.link) = Some(link.clone());
+    if viewer.paused() {
+        link.pause(true);
+    }
 
     let receive = std::thread::Builder::new().name("receive".into()).spawn({
         let (viewer, link) = (viewer.clone(), link.clone());
@@ -653,7 +691,9 @@ async fn watch(
                         window::finish(viewer.window);
                     }
                 }
-                if now - reported.0 >= REPORT_INTERVAL.as_nanos() as u64 {
+                if viewer.paused() {
+                    reported = (now, link.totals());
+                } else if now - reported.0 >= REPORT_INTERVAL.as_nanos() as u64 {
                     let totals = link.totals();
                     let line = describe(viewer, link, reported, (now, totals));
                     (viewer.say)(&line);

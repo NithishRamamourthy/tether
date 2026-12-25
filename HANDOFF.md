@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-26 on `main` after the panel (`tasks/panel.md`) was added (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
+Last updated 2026-12-26 after the new Windows design, Start with Windows, Pause and the shared mouse. Released as 0.3.0 (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -26,6 +26,8 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 | **T12b second monitor** | The user's main use. Built, but never run with the real driver; see `tasks/todo.md` |
 | T13 main UI | Built. Pairing, connecting, settings, tray and quitting tested with two copies on the laptop. Open: the tray menu by hand, both machines, and the second monitor from the window. Moonlight and Sunshine settings that Tether lacks come later, each only once it does something |
 | T2b, T14 to T21, T24 | Built by five agents on 2026-12-25, reviewed and merged. Automatic tests only: **no real service, installer run, mode change, sleeping machine, Tailscale, gamepad or second machine yet**. `tasks/todo.md` lists what is open for each |
+| New Home, Start with Windows, Pause | Built and tried with two copies on the laptop |
+| Shared mouse and keyboard | Built. Tried on the laptop with `crates/mouse/examples/stand_in.rs` and with two copies: crossing both ways, keys, Q, Z, silence, starting by itself. **Open: two real machines, the service's agent, games, displays of different scales** |
 | T22 security review | Code read and packages audited. The running service is still to be checked |
 | T23 soak and tuning | Not started; needs both machines |
 
@@ -101,6 +103,7 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 | `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
 | `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
 | `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, runs a guard process that removes the display if the host dies, and brings the display back when Windows drops it. `removal.rs` tells that apart from a person's removal, so people's removals must go through `monitor::remove` |
+| `crates/mouse` | One mouse and keyboard for two PCs, on its own connection (`tether-mouse/1`): `hands` (hooks, runs on its own thread), `desk` (who has the mouse, and what the other hands do here), `layout` (edges), `wire`. `app/src/mice.rs` starts, accepts and reconnects; the window and the agent each have one |
 | `crates/stream` | What the Windows and Android viewers share: `link` (one connection), `assembler`, `sync`, `order`, `jitter` and `sound`, `clock`, `handoff`, `typing`. Example `hear`: a stand-in PC that only prints input, and can show one HEVC picture |
 | `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `render.rs`, reconnecting in `lib.rs` |
 | `crates/android` | The Rust side of the Android app: `app`, `play`, `video` (MediaCodec), `sound` (AAudio), `bridge` (JNI) |
@@ -138,6 +141,14 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Num Lock, Pause and right Shift need special scan codes (`keys.rs`).
 - Of an animated pointer only the first picture is sent.
 - Windows ignores injected input while an elevated program is in front, unless the host is elevated.
+
+**Shared mouse**
+- Exactly one PC has the mouse after it has crossed once. The other swallows its own input and sends it. Only the one that has it checks the edge.
+- Windows does not call the keyboard hook of a program that is in front and registered for raw input. winit registers, so `hands.rs` takes that back. Without this, keys are lost only while Tether's own window is in front.
+- Silence for 2 seconds gives both their own mouse back. Close code 0 means that a person stopped it, so nobody reconnects.
+- Viewing ends the shared mouse, and it starts again afterwards by itself.
+- Pausing a stream only makes the viewer silent. The host then stops video, sound and held keys by itself, so older hosts work too.
+- The agent never shares the clipboard, here as well.
 
 **Second monitor**
 - The driver (Virtual Display Driver 26.12.3) is in `third_party/vdd`, fetched by `scripts/package.ps1`, and must lie in `driver/` beside `tether.exe`. Hashes are in `monitor/src/driver.rs`.

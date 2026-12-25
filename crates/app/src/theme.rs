@@ -1,8 +1,8 @@
 //! The look of the window, as `DESIGN.md` describes it.
 
 use eframe::egui::{
-    self, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Response,
-    RichText, Sense, Stroke, TextStyle, Theme, Ui, vec2,
+    self, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect,
+    Response, RichText, Sense, Shape, Stroke, StrokeKind, TextStyle, Theme, Ui, pos2, vec2,
 };
 use std::sync::Arc;
 
@@ -24,7 +24,23 @@ pub struct Palette {
     pub sun: Color32,
     /// From the farthest to the nearest.
     pub hills: [Color32; 4],
+    /// The landscape behind everything, by day or evening.
+    pub back: Back,
 }
+
+pub struct Back {
+    pub sky: Color32,
+    pub hills: [Color32; 4],
+    /// What is written on the sky.
+    pub words: Color32,
+}
+
+/// The same landscape while the other device is off.
+pub const NIGHT: Back = Back {
+    sky: rgb(0x241a38),
+    hills: [rgb(0x2f2046), rgb(0x271a3b), rgb(0x1d132e), rgb(0x140d21)],
+    words: rgb(0xfbeee8),
+};
 
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -33,7 +49,7 @@ const fn rgb(hex: u32) -> Color32 {
 pub const LIGHT: Palette = Palette {
     ground: rgb(0xf8ece6),
     text: rgb(0x33202f),
-    quiet: rgb(0x785a6c),
+    quiet: rgb(0x715366),
     soft: rgb(0xecd8d0),
     accent: rgb(0xb0375a),
     on_accent: rgb(0xffffff),
@@ -46,6 +62,11 @@ pub const LIGHT: Palette = Palette {
     sky: [rgb(0xffd9b8), rgb(0xf59b8b)],
     sun: rgb(0xfff3df),
     hills: [rgb(0xd9738a), rgb(0xa94c78), rgb(0x6d2f63), rgb(0x3f1d47)],
+    back: Back {
+        sky: rgb(0xfbcdb6),
+        hills: [rgb(0xee9d96), rgb(0xcd6c86), rgb(0x94467a), rgb(0x5a2a5c)],
+        words: rgb(0x33202f),
+    },
 };
 
 pub const DARK: Palette = Palette {
@@ -64,6 +85,11 @@ pub const DARK: Palette = Palette {
     sky: [rgb(0x3b2150), rgb(0xc25a75)],
     sun: rgb(0xffd9a8),
     hills: [rgb(0x8d3a6c), rgb(0x5f2759), rgb(0x3d1a45), rgb(0x210f2b)],
+    back: Back {
+        sky: rgb(0x54305c),
+        hills: [rgb(0x7d3a67), rgb(0x5b2857), rgb(0x3e1c46), rgb(0x260f31)],
+        words: rgb(0xfbeee8),
+    },
 };
 
 pub fn palette(ui: &Ui) -> &'static Palette {
@@ -153,6 +179,11 @@ pub fn title(text: impl Into<String>) -> RichText {
     RichText::new(text).font(FontId::new(34.0, FontFamily::Name(TITLE.into())))
 }
 
+/// Above a group on a page.
+pub fn heading(text: impl Into<String>) -> RichText {
+    title(text).size(23.0)
+}
+
 pub fn digit() -> FontId {
     FontId::proportional(24.0)
 }
@@ -174,17 +205,171 @@ pub fn main_button(ui: &mut Ui, text: &str) -> Response {
     .inner
 }
 
-/// A word in the menu at the top.
-pub fn menu_item(ui: &mut Ui, text: &str, here: bool) -> Response {
-    let palette = palette(ui);
-    let words = if here {
-        strong(text).color(palette.text)
-    } else {
-        RichText::new(text).color(palette.quiet)
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    Mouse,
+    AddScreen,
+    Control,
+    Desktop,
+    Laptop,
+    Phone,
+    Plus,
+}
+
+/// Drawn, because no font of Windows has all of them.
+pub fn draw_icon(ui: &Ui, center: Pos2, icon: Icon, color: Color32) {
+    let line = Stroke::new(1.5, color);
+    let painter = ui.painter();
+    let screen = |x: f32, y: f32, width: f32, height: f32| {
+        let rect = Rect::from_center_size(center + vec2(x, y), vec2(width, height));
+        painter.rect_stroke(rect, 2.5, line, StrokeKind::Middle);
     };
-    let response = ui.add(Button::new(words).frame_when_inactive(false));
+    let lines = |points: &[(f32, f32)]| {
+        let points = points.iter().map(|&(x, y)| center + vec2(x, y)).collect();
+        painter.add(Shape::line(points, line));
+    };
+    match icon {
+        Icon::Mouse => {
+            let rect = Rect::from_center_size(center, vec2(10.0, 17.0));
+            painter.rect_stroke(rect, 5.0, line, StrokeKind::Middle);
+            lines(&[(0.0, -5.0), (0.0, -2.0)]);
+        }
+        Icon::AddScreen => {
+            screen(-3.0, -2.0, 14.0, 10.0);
+            lines(&[(-6.0, 7.0), (0.0, 7.0)]);
+            lines(&[(8.0, -4.0), (8.0, 4.0)]);
+            lines(&[(5.0, 0.0), (11.0, 0.0)]);
+        }
+        Icon::Control => {
+            screen(0.0, 0.0, 20.0, 14.0);
+            lines(&[(-3.0, 3.0), (3.0, -3.0)]);
+            lines(&[(-1.0, -3.0), (3.0, -3.0), (3.0, 1.0)]);
+        }
+        Icon::Laptop => {
+            screen(0.0, -2.0, 16.0, 11.0);
+            lines(&[(-11.0, 6.5), (11.0, 6.5)]);
+        }
+        Icon::Desktop => {
+            screen(0.0, -3.0, 20.0, 13.0);
+            lines(&[(0.0, 4.0), (0.0, 7.5)]);
+            lines(&[(-5.0, 7.5), (5.0, 7.5)]);
+        }
+        Icon::Phone => {
+            screen(0.0, 0.0, 11.0, 19.0);
+            lines(&[(-1.5, 6.5), (1.5, 6.5)]);
+        }
+        Icon::Plus => {
+            lines(&[(0.0, -7.0), (0.0, 7.0)]);
+            lines(&[(-7.0, 0.0), (7.0, 0.0)]);
+        }
+    }
+}
+
+fn galley(ui: &Ui, text: RichText, width: f32) -> Arc<egui::Galley> {
+    let text = egui::WidgetText::from(text);
+    text.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        width,
+        TextStyle::Body,
+    )
+}
+
+/// A ground that shows whether something is chosen, under the pointer or has the keyboard.
+fn choice_ground(ui: &Ui, response: &Response, on: Option<Color32>, radius: f32) {
+    let palette = palette(ui);
+    let painter = ui.painter();
+    let fill = match on {
+        Some(fill) => Some(fill),
+        None if response.hovered() && ui.is_enabled() => {
+            Some(palette.soft.lerp_to_gamma(palette.text, 0.1))
+        }
+        None => None,
+    };
+    if let Some(fill) = fill {
+        painter.rect_filled(response.rect, radius, fill);
+    }
+    if response.has_focus() {
+        let edge = Stroke::new(2.0, palette.accent);
+        painter.rect_stroke(response.rect, radius, edge, StrokeKind::Inside);
+    }
+}
+
+/// One of a few things to choose from, side by side. `icon` is optional.
+pub fn segment(ui: &mut Ui, icon: Option<Icon>, text: &str, on: bool, fill: Color32) -> Response {
+    let colors = palette(ui);
+    let color = if on { colors.text } else { colors.quiet };
+    let color = if ui.is_enabled() || on {
+        color
+    } else {
+        color.gamma_multiply(0.5)
+    };
+    // Always as wide as if chosen, so that nothing moves.
+    let bold = galley(ui, strong(text), f32::INFINITY);
+    let words = if on {
+        bold.clone()
+    } else {
+        galley(ui, RichText::new(text), f32::INFINITY)
+    };
+    let before = if icon.is_some() { 48.0 } else { 20.0 };
+    let size = vec2(before + bold.size().x + 20.0, 44.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    choice_ground(ui, &response, on.then_some(fill), 22.0);
+    if let Some(icon) = icon {
+        draw_icon(ui, rect.left_center() + vec2(28.0, 0.0), icon, color);
+    }
+    let middle = (rect.left() + before + rect.right() - 20.0) / 2.0;
+    let corner = pos2(middle, rect.center().y) - words.size() / 2.0;
+    ui.painter()
+        .galley_with_override_text_color(corner, words, color);
+    let enabled = ui.is_enabled();
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, here, text)
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, enabled, on, text)
+    });
+    response
+}
+
+const CHIP_TEXT: f32 = 170.0;
+const CHIP_REST: f32 = 60.0;
+
+fn chip_words(ui: &Ui, name: &str, words: &str) -> [Arc<egui::Galley>; 2] {
+    let quiet = RichText::new(words).size(13.0);
+    [
+        galley(ui, RichText::new(name), CHIP_TEXT),
+        galley(ui, quiet, CHIP_TEXT),
+    ]
+}
+
+pub fn chip_width(ui: &Ui, name: &str, words: &str) -> f32 {
+    let [name, words] = chip_words(ui, name, words);
+    name.size().x.max(words.size().x) + CHIP_REST
+}
+
+/// A device, or something like it, in a row of several.
+pub fn chip(ui: &mut Ui, icon: Icon, name: &str, words: &str, on: bool) -> Response {
+    let colors = palette(ui);
+    let [top, below] = chip_words(ui, name, words);
+    let size = vec2(chip_width(ui, name, words), 52.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    choice_ground(ui, &response, on.then_some(colors.soft), 16.0);
+    draw_icon(ui, rect.left_center() + vec2(25.0, 0.0), icon, colors.text);
+    let left = rect.left() + 46.0;
+    let height = top.size().y
+        + if words.is_empty() {
+            0.0
+        } else {
+            below.size().y
+        };
+    let y = rect.center().y - height / 2.0;
+    let second = pos2(left, y + top.size().y);
+    let painter = ui.painter();
+    painter.galley_with_override_text_color(pos2(left, y), top, colors.text);
+    if !words.is_empty() {
+        painter.galley_with_override_text_color(second, below, colors.quiet);
+    }
+    let label = format!("{name}, {words}");
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, &label)
     });
     response
 }
@@ -237,6 +422,9 @@ mod tests {
                 (p.text, p.soft),
                 (p.on_accent, p.accent),
                 (p.on_blank, p.blank),
+                (p.quiet, p.soft),
+                (p.back.words, p.back.sky),
+                (NIGHT.words, NIGHT.sky),
             ] {
                 let ratio = contrast(text, ground);
                 assert!(ratio >= 4.5, "{text:?} on {ground:?}: {ratio}");

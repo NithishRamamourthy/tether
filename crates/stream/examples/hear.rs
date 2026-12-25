@@ -31,6 +31,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     while let Some(event) = events.recv().await {
         match event {
             Event::Panel(panel) => panel.refuse(),
+            Event::Mouse(mouse) => mouse.refuse(),
             Event::Connected(session) => {
                 println!("connected");
                 if let Err(error) = hear(session, picture.clone()).await {
