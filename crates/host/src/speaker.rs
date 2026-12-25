@@ -1,0 +1,148 @@
+//! Lets programs play to the virtual speaker while somebody listens from afar.
+//!
+//! ```text
+//! host:           notes the usual devices -> starts a guard -> switches -> restores -> stops it
+//! guard process:  waits for the host to end, in whatever way -> restores
+//! ```
+
+use crate::second::{Result, SecondError, as_administrator, wait_for_end};
+use crate::shared::{Shared, lock};
+use audio::speaker::{self, Usual};
+use std::os::windows::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+/// A viewer that lost its connection usually returns within this time. Not every game follows
+/// when the device changes, so change it seldom.
+const GRACE: Duration = Duration::from_secs(10);
+
+/// Windows has one usual device, however many sessions there are.
+static STATE: Mutex<State> = Mutex::new(State {
+    switched: None,
+    uses: 0,
+});
+
+struct State {
+    switched: Option<Switched>,
+    /// Counts the sessions, so that a waiting restoration notices a new one.
+    uses: u64,
+}
+
+struct Switched {
+    original: Usual,
+    guard: Child,
+}
+
+impl Drop for Switched {
+    fn drop(&mut self) {
+        // If this fails, the guard gets to try once this process ends.
+        if speaker::restore(&self.original).is_ok() {
+            let _ = self.guard.kill();
+            let _ = self.guard.wait();
+        }
+    }
+}
+
+/// Switches to the virtual speaker if that is right for this session.
+pub(crate) fn open(shared: &Shared) {
+    // A viewer on this machine would play to the virtual speaker too, and record itself.
+    if shared.same_machine {
+        return;
+    }
+    let mut state = lock(&STATE);
+    state.uses += 1;
+    // Whoever has a second monitor sits here, and wants to hear this machine's own speakers.
+    if shared.start.second_monitor.is_some() && speaker::has_output() {
+        state.switched = None;
+        // Restoring may just have happened, so look again.
+        if speaker::has_output() {
+            return;
+        }
+    }
+    if state.switched.is_none() {
+        state.switched = switch().ok();
+    } else if speaker::switch().is_err() {
+        state.switched = None;
+    }
+}
+
+fn switch() -> Result<Switched> {
+    if !speaker::is_installed() {
+        return Err(SecondError::NoDriver);
+    }
+    let original = speaker::note()?;
+    // First the guard, so that the device is never changed without one.
+    let guard = Command::new(std::env::current_exe()?)
+        .args(["speaker", "guard", &std::process::id().to_string()])
+        .args(&original)
+        // Whoever started us may watch our output, to see when we end.
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()?;
+    // From here on, dropping it undoes whatever has happened.
+    let switched = Switched { original, guard };
+    speaker::switch()?;
+    Ok(switched)
+}
+
+/// Brings the usual device back now, or soon unless a viewer returns.
+pub(crate) fn release(now: bool) {
+    let mut state = lock(&STATE);
+    if now {
+        state.switched = None;
+    } else if state.switched.is_some() {
+        let uses = state.uses;
+        std::thread::spawn(move || {
+            std::thread::sleep(GRACE);
+            let mut state = lock(&STATE);
+            if state.uses == uses {
+                state.switched = None;
+            }
+        });
+    }
+}
+
+/// Waits for the host process to end, in whatever way, and then brings the usual devices back.
+pub fn guard(process: u32, original: Usual) -> Result<()> {
+    wait_for_end(process)?;
+    for _ in 0..5 {
+        if speaker::restore(&original).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Ok(speaker::restore(&original)?)
+}
+
+/// Installs the virtual speaker after Windows has asked the person at this machine.
+pub fn install() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    if speaker::is_installed() {
+        return Ok(());
+    }
+    if speaker::driver().is_none() {
+        return Err(advice().into());
+    }
+    as_administrator("speaker install-now").map_err(|error| match error {
+        SecondError::Refused => "Windows was not allowed to install the virtual speaker.".into(),
+        SecondError::Install => {
+            "The virtual speaker could not be installed; `tether speaker install-now` in an \
+             administrator's terminal shows why."
+                .into()
+        }
+        other => Box::from(other),
+    })
+}
+
+/// What to do for sound on a machine that has nothing to play to.
+pub fn advice() -> &'static str {
+    if speaker::driver().is_some() {
+        "The controlled device has no virtual speaker. Install it there, on Tether's page for \
+         that device."
+    } else {
+        "The controlled device has no virtual speaker. Its driver comes with Steam: install Steam \
+         there, then the speaker on Tether's page for that device."
+    }
+}

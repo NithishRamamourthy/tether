@@ -13,6 +13,7 @@ pub mod meters;
 pub mod playback;
 mod programs;
 mod sound;
+pub mod speaker;
 
 pub use sound::Sound;
 

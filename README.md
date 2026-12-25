@@ -14,7 +14,7 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.1.2. Video, control and pairing have run between two machines in earlier builds. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.1.3. Video, control and pairing have run between two machines in earlier builds. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Install
 
