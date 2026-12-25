@@ -11,9 +11,13 @@ media.workspace = true
 monitor.workspace = true
 net.workspace = true
 proto.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread"] }
 viewer.workspace = true
 windows.workspace = true
+
+[dev-dependencies]
+proptest = "1"
 
 [lints]
 workspace = true

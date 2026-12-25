@@ -1,5 +1,7 @@
 //! The window. It draws what the backend knows, and passes on what the user wants.
 
+mod reach;
+
 use crate::backend::{Backend, Message, Pairing, Target};
 use crate::scene::{self, Desk, Link};
 use crate::settings::Settings;
@@ -669,7 +671,7 @@ impl App {
                 (None, Some(name)) => format!("{name} is connected now."),
                 (None, None) => "Paired devices can view and control it.".into(),
             };
-            let can_pair = settings.share && state.share_problem.is_none();
+            let can_pair = settings.share && state.share_problem.is_none() && !state.reach.busy;
             (
                 explanation,
                 can_pair,
@@ -706,6 +708,7 @@ impl App {
                 }
             }),
         }
+        self.reach_row(ui);
         let words = if monitor.in_use {
             "In use. It goes away when the other device leaves."
         } else {
@@ -732,6 +735,7 @@ impl App {
                 }
             }
         });
+        self.kept_out_row(ui);
         for device in devices {
             row(ui, &device.name, "Paired", |ui| {
                 if self.forgetting != Some(device.id) {
