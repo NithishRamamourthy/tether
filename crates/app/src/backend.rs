@@ -34,6 +34,7 @@ pub struct State {
     pub pairing: Pairing,
     pub viewing: Option<Viewing>,
     pub monitor: Monitor,
+    pub gamepad_driver: bool,
     pub message: Option<Message>,
     node: Option<Node>,
 }
@@ -296,6 +297,14 @@ impl Backend {
         });
     }
 
+    /// The user installs that driver, not Tether.
+    pub fn open_gamepad_page(&self) {
+        if !crate::system::open_page(input::gamepad::DRIVER_PAGE) {
+            let page = input::gamepad::DRIVER_PAGE;
+            self.state().fail(format!("Could not open {page}."));
+        }
+    }
+
     pub fn uninstall_driver(&self) {
         self.monitor_work("Removed the display driver.", || {
             Ok(host::second::uninstall()?)
@@ -533,7 +542,8 @@ impl Shared {
 
     async fn watch_monitor(self: Arc<Self>) {
         loop {
-            let Ok(now) = tokio::task::spawn_blocking(Monitor::look).await else {
+            let look = || (Monitor::look(), input::gamepad::is_driver_installed());
+            let Ok((now, gamepad_driver)) = tokio::task::spawn_blocking(look).await else {
                 return;
             };
             let changed = {
@@ -542,7 +552,8 @@ impl Shared {
                 if changed {
                     state.monitor = now;
                 }
-                changed
+                let before = std::mem::replace(&mut state.gamepad_driver, gamepad_driver);
+                changed || before != gamepad_driver
             };
             if changed {
                 self.context.request_repaint();
@@ -561,7 +572,10 @@ impl Shared {
                 return;
             }
             self.update(|state| {
-                if let Some(viewing) = &mut state.viewing {
+                // It is no news about the connection, and should stay until it has been read.
+                if let Some(note) = line.strip_prefix(viewer::NOTE) {
+                    state.tell(note);
+                } else if let Some(viewing) = &mut state.viewing {
                     viewing.hear(line);
                 }
             });

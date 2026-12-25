@@ -16,6 +16,7 @@ pub struct Settings {
     pub vsync: bool,
     pub sound: bool,
     pub view_only: bool,
+    pub gamepads: bool,
     /// Let paired devices view this one.
     pub share: bool,
     pub share_display: u32,
@@ -36,6 +37,7 @@ impl Default for Settings {
             vsync: false,
             sound: true,
             view_only: false,
+            gamepads: true,
             share: true,
             share_display: 0,
             share_fps: None,
@@ -91,6 +93,7 @@ impl Settings {
                 "vsync" => read(value, &mut all.vsync),
                 "sound" => read(value, &mut all.sound),
                 "view_only" => read(value, &mut all.view_only),
+                "gamepads" => read(value, &mut all.gamepads),
                 "share" => read(value, &mut all.share),
                 "share_display" => read(value, &mut all.share_display),
                 "share_fps" => read_limit(value, &mut all.share_fps),
@@ -111,7 +114,7 @@ impl Settings {
     fn to_text(&self) -> String {
         let mut text = format!(
             "view_mbps = {}\nav1 = {}\nwindowed = {}\nvsync = {}\nsound = {}\nview_only = {}\n\
-             share = {}\nshare_display = {}\nshare_fps = {}\nshare_mbps = {}\n\
+             gamepads = {}\nshare = {}\nshare_display = {}\nshare_fps = {}\nshare_mbps = {}\n\
              share_view_only = {}\ntray = {}\n",
             limit(self.view_mbps),
             self.av1,
@@ -119,6 +122,7 @@ impl Settings {
             self.vsync,
             self.sound,
             self.view_only,
+            self.gamepads,
             self.share,
             self.share_display,
             limit(self.share_fps),
@@ -141,6 +145,7 @@ impl Settings {
             (self.vsync, "--vsync"),
             (!self.sound, "--no-sound"),
             (self.view_only, "--view-only"),
+            (!self.gamepads, "--no-gamepad"),
         ] {
             if on {
                 all.push(option.into());
@@ -169,6 +174,7 @@ mod tests {
             vsync: true,
             sound: false,
             view_only: true,
+            gamepads: false,
             share: false,
             share_display: 1,
             share_fps: Some(90),
@@ -202,10 +208,11 @@ mod tests {
         let settings = Settings {
             av1: true,
             sound: false,
+            gamepads: false,
             view_mbps: Some(20),
             ..Settings::default()
         };
         let options = settings.view_options().join(" ");
-        assert_eq!(options, "--no-sound --codec av1 --mbps 20");
+        assert_eq!(options, "--no-sound --no-gamepad --codec av1 --mbps 20");
     }
 }
