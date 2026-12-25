@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Protocols are kept apart by ALPN, so a pairing connection can never become a session.
-pub const SESSION: &[u8] = b"tether-session/2";
+pub const SESSION: &[u8] = b"tether-session/3";
 pub const PAIRING: &[u8] = b"tether-pairing/1";
 
 #[derive(Debug)]
