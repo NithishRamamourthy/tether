@@ -193,27 +193,7 @@ fn main() -> windows::core::Result<()> {
         return Ok(());
     }
 
-    let is_key = |vk: VIRTUAL_KEY, down| move |e| e == Echo::Key(vk.0.into(), down);
-    let mut times = Vec::new();
-    for _ in 0..100 {
-        for (flags, down) in [(KEYBD_EVENT_FLAGS(0), true), (KEYEVENTF_KEYUP, false)] {
-            match send(key(VK_F13, 0x64, flags), is_key(VK_F13, down)) {
-                Ok(time) => times.push(time),
-                Err(seen) => {
-                    println!("After {} keys, one gave {seen:?}.", times.len());
-                    describe_foreground(viewer);
-                    return Ok(());
-                }
-            }
-        }
-    }
-    summary("200 keys", times);
-    for (name, vk) in [("Windows key", VK_LWIN), ("Alt", VK_LMENU), ("Tab", VK_TAB)] {
-        let down = send(key(vk, 0, KEYBD_EVENT_FLAGS(0)), is_key(vk, true));
-        let up = send(key(vk, 0, KEYEVENTF_KEYUP), is_key(vk, false));
-        println!("{name}: {down:?} {up:?}");
-    }
-
+    // The mouse comes first: Windows would give its movements the mark of the last injected key.
     let mut times = Vec::new();
     for n in 0..100 {
         let at = 20000 + n * 200;
@@ -264,6 +244,33 @@ fn main() -> windows::core::Result<()> {
     let there = Echo::Mouse(WM_MOUSEMOVE, pointer.x + 40, pointer.y + 25);
     let moved = send(movement(40, 25, MOUSE_EVENT_FLAGS(0)), |e| e == there);
     println!("Hidden pointer: held at {pointer:?}; moved by (40, 25): {moved:?}");
+
+    let is_key = |vk: VIRTUAL_KEY, down| move |e| e == Echo::Key(vk.0.into(), down);
+    let mut failures = 0;
+    let mut times = Vec::new();
+    for _ in 0..100 {
+        for (flags, down) in [(KEYBD_EVENT_FLAGS(0), true), (KEYEVENTF_KEYUP, false)] {
+            match send(key(VK_F13, 0x64, flags), is_key(VK_F13, down)) {
+                Ok(time) => times.push(time),
+                Err(seen) => {
+                    println!("After {} keys, one gave {seen:?}.", times.len());
+                    describe_foreground(viewer);
+                    failures += 1;
+                    if failures > 5 {
+                        println!("Leaked: {:x?}", LEAKS.lock());
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    summary("200 keys", times);
+    for (name, vk) in [("Windows key", VK_LWIN), ("Alt", VK_LMENU), ("Tab", VK_TAB)] {
+        let down = send(key(vk, 0, KEYBD_EVENT_FLAGS(0)), is_key(vk, true));
+        let up = send(key(vk, 0, KEYEVENTF_KEYUP), is_key(vk, false));
+        println!("{name}: {down:?} {up:?}");
+    }
+
     println!("Keys that reached this machine: {:x?}", LEAKS.lock());
     Ok(())
 }

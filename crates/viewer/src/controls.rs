@@ -19,6 +19,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+const FOCUS_TIMER: usize = 1;
+/// In milliseconds.
+const FOCUS_INTERVAL: u32 = 100;
+
 thread_local! {
     /// The window procedure and the hook get no pointer of ours, but both run on this thread.
     static CONTROLS: RefCell<Option<Rc<Controls>>> = const { RefCell::new(None) };
@@ -32,6 +36,7 @@ fn controls() -> Option<Rc<Controls>> {
 struct Controls {
     viewer: Arc<Viewer>,
     window: HWND,
+    focused: Cell<bool>,
     /// Set while the window has the focus.
     hook: Cell<Option<HHOOK>>,
     /// Whether input goes to the host. The user can turn it off.
@@ -60,6 +65,7 @@ pub fn attach(viewer: Arc<Viewer>, window: &Window) -> Attached {
         taken: Cell::new(!viewer.options.view_only),
         viewer,
         window: window.handle(),
+        focused: Cell::default(),
         hook: Cell::default(),
         relative: Cell::default(),
         modifiers: Cell::default(),
@@ -67,10 +73,9 @@ pub fn attach(viewer: Arc<Viewer>, window: &Window) -> Attached {
         last_position: Cell::default(),
     });
     CONTROLS.set(Some(controls.clone()));
-    // SAFETY: a plain call. The window got the focus before anyone listened.
-    if unsafe { GetForegroundWindow() } == controls.window {
-        controls.focus(true);
-    }
+    // SAFETY: a timer for a window of this thread. It ends with the window.
+    unsafe { SetTimer(Some(controls.window), FOCUS_TIMER, FOCUS_INTERVAL, None) };
+    controls.check_focus();
     Attached
 }
 
@@ -85,8 +90,11 @@ pub fn cursor_changed() {
 pub fn handle(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let controls = controls()?;
     match message {
-        WM_SETFOCUS => controls.focus(true),
-        WM_KILLFOCUS => controls.focus(false),
+        WM_ACTIVATE | WM_SETFOCUS | WM_KILLFOCUS => {
+            controls.check_focus();
+            return None;
+        }
+        WM_TIMER if wparam.0 == FOCUS_TIMER => controls.check_focus(),
         WM_SIZE | WM_MOVE => {
             controls.hold_pointer();
             return None;
@@ -139,8 +147,20 @@ impl Controls {
         }
     }
 
+    /// Messages alone are not enough: a window that opens behind others is told that it has the
+    /// focus, and hears nothing more when it later comes to the front.
+    fn check_focus(&self) {
+        // SAFETY: plain calls.
+        let in_front =
+            unsafe { GetForegroundWindow() == self.window && !IsIconic(self.window).as_bool() };
+        if in_front != self.focused.get() {
+            self.focus(in_front);
+        }
+    }
+
     /// The hook exists only while the window is in front, since it slows down all typing.
     fn focus(&self, focused: bool) {
+        self.focused.set(focused);
         if let Some(hook) = self.hook.take() {
             // SAFETY: our own hook, removed once.
             let _ = unsafe { UnhookWindowsHookEx(hook) };
@@ -167,8 +187,7 @@ impl Controls {
     /// Chooses the pointer's mode.
     fn update_mode(&self) {
         let cursor = *lock(&self.viewer.host_cursor);
-        let relative =
-            self.taken.get() && self.hook.get().is_some() && cursor.is_some_and(|c| !c.visible);
+        let relative = self.taken.get() && self.focused.get() && cursor.is_some_and(|c| !c.visible);
         if self.relative.replace(relative) != relative {
             let device = RAWINPUTDEVICE {
                 // Generic desktop controls, mouse.
@@ -193,7 +212,7 @@ impl Controls {
             } else {
                 // SAFETY: a plain call.
                 let _ = unsafe { ClipCursor(None) };
-                if self.hook.get().is_some()
+                if self.focused.get()
                     && let Some(cursor) = cursor
                 {
                     // Continue where the host's pointer is.

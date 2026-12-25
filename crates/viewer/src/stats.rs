@@ -116,6 +116,8 @@ pub struct Stats {
     /// Since the last [`Self::take_recent`].
     recent: Summary,
     last_presented: Option<(u64, FrameTimes)>,
+    /// When the host composed the frame right after that one, if it arrived.
+    next_composed: Option<Ns>,
     rows: Option<Vec<Row>>,
     /// When the first frame was shown; zero before that.
     pub first_presented: Ns,
@@ -127,6 +129,7 @@ impl Stats {
             total: Summary::new(),
             recent: Summary::new(),
             last_presented: None,
+            next_composed: None,
             rows: keep_rows.then(Vec::new),
             first_presented: 0,
         }
@@ -149,6 +152,9 @@ impl Stats {
                 stage.add(from, to);
             }
         }
+        if self.last_presented.is_some_and(|(id, _)| row.id == id + 1) {
+            self.next_composed = Some(t.composed);
+        }
         if t.presented != 0 {
             if self.first_presented == 0 {
                 self.first_presented = t.presented;
@@ -161,16 +167,14 @@ impl Stats {
     }
 
     fn shown(&mut self, id: u64, times: FrameTimes) {
+        let next = self.next_composed.take();
         let freeze = match self.last_presented.replace((id, times)) {
-            Some((last_id, last)) => {
+            Some((_, last)) => {
                 let shown = times.presented.saturating_sub(last.presented);
-                if id == last_id + 1 {
-                    // Nothing is missing, so the host's screen stood still for part of it.
-                    shown.saturating_sub(times.composed.saturating_sub(last.composed))
-                } else {
-                    // Frames in between were lost or skipped. When they were due is unknown.
-                    shown
-                }
+                // Until the next frame, the host's screen stood still. If that one was lost,
+                // it is unknown when it was due.
+                let still = next.map_or(0, |next| next.saturating_sub(last.composed));
+                shown.saturating_sub(still)
             }
             None => 0,
         };
@@ -247,6 +251,10 @@ mod tests {
         stats.add(row(13, 3160, 3173));
         assert_eq!(stats.total.longest_freeze_ms, 120.0);
         assert_eq!(stats.total.freezes_over_100_ms, 1);
+        // After a still second, two frames arrive together, and only the newer one is shown.
+        stats.add(row(14, 4160, 0));
+        stats.add(row(15, 4171, 4183));
+        assert_eq!(stats.total.longest_freeze_ms, 120.0);
     }
 
     #[test]
