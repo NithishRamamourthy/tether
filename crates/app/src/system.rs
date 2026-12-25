@@ -5,11 +5,12 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SystemParametersInfoW,
+    EnumThreadWindows, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL,
+    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, HSTRING, w};
 
 /// Whether this machine has a battery.
 pub fn is_laptop() -> bool {
@@ -60,4 +61,13 @@ unsafe extern "system" fn color_one(window: HWND, colors: LPARAM) -> BOOL {
         }
     }
     BOOL(1)
+}
+
+/// Opens a web page in the browser. Only for addresses that are part of Tether.
+pub fn open_page(address: &'static str) -> bool {
+    let address = HSTRING::from(address);
+    // SAFETY: strings that outlive the call.
+    let result = unsafe { ShellExecuteW(None, w!("open"), &address, None, None, SW_SHOWNORMAL) };
+    // Windows defines everything above 32 as success.
+    result.0 as usize > 32
 }
