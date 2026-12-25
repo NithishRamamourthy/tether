@@ -81,7 +81,9 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T12b. Second monitor** (M, needs T8, T11; the user's main use of TailRemote, missing from the first plan)
   - Accept: `tether view --second-monitor` adds a virtual display on the host in the viewer's resolution and refresh rate, extends the desktop and streams it; the host's own mouse and keyboard work on it, with the pointer drawn by the viewer; the layout returns after a disconnect or a crash. The one-click button comes with T13
   - Verify: PC to laptop at 2880x1800 and 90 Hz, delay within 2 ms of plain viewing; kill the host and confirm that the layout returns
-  - First: ask before installing the driver on the PC. The laptop has Virtual Display Driver, but its status was "Error" on 2026-12-25
+  - Built on 2026-12-25, but **never run with the driver**: the Windows prompt on the laptop timed out. The user agreed to test there first. Next: `tether display install`, then `tether view --second-monitor`, check mode, position, pointer, removal, a killed host and a lost connection
+  - Also done: `tether display remove` and `uninstall`, asked for by the user. Ordinary viewing checked again afterwards on the laptop alone: 90 fps, no regression
+  - After a restart the display should stay off the desktop, because only the layout without it is saved. Check this too
 - [ ] **T13. Main UI** (M, needs T8)
   - Accept: device list, pairing, connect, "Use as second monitor", quality settings and tray icon; keyboard navigable
   - Verify: pair and connect from a fresh state without the command line
