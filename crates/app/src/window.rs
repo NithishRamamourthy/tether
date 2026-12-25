@@ -1,12 +1,11 @@
 //! The window. It draws what the backend knows, and passes on what the user wants.
 
+mod home;
 mod reach;
 
 use crate::backend::{Backend, Message, Pairing, Target};
-use crate::scene::{self, Desk, Link};
 use crate::service::State;
 use crate::settings::Settings;
-use crate::tailscale::Route;
 use crate::theme::{self, main_button, palette, strong, title};
 use crate::{icon, system, tray};
 use eframe::egui::{
@@ -14,7 +13,7 @@ use eframe::egui::{
     RichText, ScrollArea, Spinner, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, ViewportBuilder,
     ViewportCommand, ViewportId, vec2,
 };
-use net::{Device, DeviceId, Pin};
+use net::{DeviceId, Pin};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,6 +95,8 @@ struct App {
     mistake: Option<&'static str>,
     /// The device that the user wants to forget, until they confirm.
     forgetting: Option<DeviceId>,
+    /// The device that gets another name, and what the user has typed.
+    renaming: Option<(DeviceId, String)>,
     /// The displays of this machine, for the settings.
     displays: Vec<String>,
     is_laptop: bool,
@@ -128,6 +129,7 @@ impl App {
             pin: String::new(),
             mistake: None,
             forgetting: None,
+            renaming: None,
             displays: displays(),
             is_laptop: system::is_laptop(),
             dark_title_bar: None,
@@ -137,6 +139,7 @@ impl App {
     fn open(&mut self, page: Page) {
         self.page = page;
         self.forgetting = None;
+        self.renaming = None;
         if page == Page::Pair {
             self.chosen = None;
             self.pin.clear();
@@ -411,195 +414,6 @@ impl App {
         }
     }
 
-    fn home(&mut self, ui: &mut Ui) {
-        let settings = self.backend.settings();
-        let (devices, online, viewing, away, wakeable, waking, route) = {
-            let state = self.backend.state();
-            let mut online: Vec<_> = state.found.iter().map(|f| f.device.id).collect();
-            online.extend(&state.away.awake);
-            let reached = state.devices.iter().filter(|d| !online.contains(&d.id));
-            let away: Vec<_> = reached
-                .filter(|d| state.on_tailscale(d, &settings).is_some())
-                .map(|d| d.id)
-                .collect();
-            online.extend(&away);
-            let viewing = state
-                .viewing
-                .as_ref()
-                .map(|v| (v.id, v.second_monitor, v.connected, v.status.clone()));
-            (
-                state.devices.clone(),
-                online,
-                viewing,
-                away,
-                state.away.wakeable.clone(),
-                state.away.waking.map(|(id, _)| id),
-                state.route(),
-            )
-        };
-        let is_online = |device: &&Device| online.contains(&device.id);
-        // The one in use, or the one that the user chose, or else one that is there.
-        let used = viewing
-            .as_ref()
-            .map(|(id, ..)| *id)
-            .or(waking)
-            .or(self.shown);
-        let device = devices
-            .iter()
-            .find(|d| Some(d.id) == used)
-            .or_else(|| devices.iter().find(is_online))
-            .or_else(|| devices.first());
-
-        let connected = viewing.as_ref().filter(|(_, _, connected, _)| *connected);
-        let link = match connected {
-            None => Link::None,
-            Some((_, true, ..)) => Link::Extended,
-            Some((_, false, ..)) => Link::Mirrored,
-        };
-        let this = self.this();
-        let desk = Desk {
-            link,
-            // Before the first pairing, the picture invites instead of reporting.
-            online: device.is_none_or(|d| is_online(&d)) || connected.is_some(),
-            laptop: self.is_laptop,
-            words: if self.is_laptop {
-                "This laptop"
-            } else {
-                "This PC"
-            },
-            animate: system::wants_animations(),
-        };
-        // The rows below keep their place, and the picture takes what is left.
-        let others = devices.len().saturating_sub(1).min(2) as f32;
-        let can_wake = |device: &Device| {
-            !is_online(&device) && viewing.is_none() && wakeable.contains(&device.id)
-        };
-        let hint = if device.is_some_and(can_wake) {
-            24.0
-        } else {
-            0.0
-        };
-        let height = (ui.available_height() - 250.0 - hint - others * 58.0).clamp(150.0, 330.0);
-        scene::show(ui, palette(ui), &desk, height);
-        ui.add_space(12.0);
-
-        let Some(device) = device else {
-            ui.vertical_centered(|ui| {
-                ui.label(title("Bring in your other device"));
-                note(
-                    ui,
-                    "Open Tether there as well. Then pair the two with a six-digit code.",
-                );
-            });
-            ui.add_space(12.0);
-            let pair = centered(ui, "first", |ui| main_button(ui, "Pair a device").clicked());
-            if pair {
-                self.open(Page::Pair);
-            }
-            return;
-        };
-        let name = &device.name;
-        // Only discovery tells whether a device is there. Without it, trying is all we can do.
-        let here = is_online(&device);
-        let known = settings.addresses.get(&device.id.to_string());
-        let reachable = here || known.is_some_and(|a| !a.is_empty());
-        let over = match route {
-            Some(Route::Direct) => ", direct over Tailscale",
-            Some(Route::Relayed) => ", relayed by Tailscale, which adds much delay",
-            None => "",
-        };
-        let with = |words: &str, numbers: &str| match numbers {
-            "" => words.to_string(),
-            _ => format!("{words}, {numbers}{over}"),
-        };
-        let (heading, status) = match (&viewing, connected) {
-            (_, Some((_, true, _, numbers))) => {
-                (format!("{name} and {this}"), with("One desktop", numbers))
-            }
-            (_, Some((.., numbers))) => (name.clone(), with("Connected", numbers)),
-            (Some((.., status)), None) => (name.clone(), status.clone()),
-            (None, _) if waking == Some(device.id) => {
-                (name.clone(), "Waking. This can take a minute.".into())
-            }
-            (None, _) if away.contains(&device.id) => (name.clone(), "Online in Tailscale".into()),
-            (None, _) if here => (name.clone(), "Online".into()),
-            (None, _) => (name.clone(), "Off, or on another network".into()),
-        };
-        ui.vertical_centered(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.add(egui::Label::new(title(heading)).truncate());
-            let color = palette(ui).quiet;
-            ui.label(RichText::new(status).color(color));
-        });
-        ui.add_space(12.0);
-        let mut view = None;
-        centered(ui, "actions", |ui| match &viewing {
-            Some((_, second_monitor, ..)) => {
-                let words = match (connected, second_monitor) {
-                    (None, _) => "Cancel",
-                    (_, true) => "Remove second monitor",
-                    (_, false) => "Disconnect",
-                };
-                if main_button(ui, words).clicked() {
-                    self.backend.stop_viewing();
-                }
-            }
-            None if waking.is_some() => {
-                if main_button(ui, "Cancel").clicked() {
-                    self.backend.stop_waking();
-                }
-            }
-            None => {
-                ui.add_enabled_ui(reachable, |ui| {
-                    if main_button(ui, &format!("Extend to {this}")).clicked() {
-                        view = Some(true);
-                    }
-                    if ui.button(format!("Control {name}")).clicked() {
-                        view = Some(false);
-                    }
-                });
-                if can_wake(device) && ui.button("Wake").clicked() {
-                    self.backend.wake(device);
-                }
-            }
-        });
-        if can_wake(device) {
-            ui.add_space(4.0);
-            ui.vertical_centered(|ui| {
-                note(
-                    ui,
-                    "Wake needs a network cable there, and Wake-on-LAN on in its BIOS and Windows.",
-                );
-            });
-        }
-        if let Some(second_monitor) = view {
-            self.backend.view(device.id, second_monitor);
-        }
-
-        ui.add_space(16.0);
-        column(ui, |ui| {
-            ui.separator();
-            for other in devices.iter().filter(|d| d.id != device.id) {
-                let words = if is_online(&other) {
-                    "Online"
-                } else {
-                    "Not seen"
-                };
-                row(ui, &other.name, words, |ui| {
-                    let free = viewing.is_none();
-                    if ui.add_enabled(free, Button::new("Choose")).clicked() {
-                        self.shown = Some(other.id);
-                    }
-                });
-            }
-            row(ui, "Another device", "", |ui| {
-                if ui.button("Pair a device").clicked() {
-                    self.open(Page::Pair);
-                }
-            });
-        });
-    }
-
     fn pair(&mut self, ui: &mut Ui) {
         section(
             ui,
@@ -737,7 +551,9 @@ impl App {
             let explanation = match (&state.share_problem, &state.viewed_by) {
                 _ if !settings.share => format!("Nobody can view {}.", self.this()),
                 (Some(problem), _) => problem.clone(),
-                (None, Some(name)) => format!("{name} is connected now."),
+                (None, Some(device)) => {
+                    format!("{} is connected now.", settings.name(device))
+                }
                 (None, None) => "Paired devices can view and control it.".into(),
             };
             let can_pair = settings.share && state.share_problem.is_none() && !state.reach.busy;
@@ -828,9 +644,9 @@ impl App {
         });
         self.kept_out_row(ui);
         for device in devices {
-            row(ui, &device.name, "Paired", |ui| {
+            row(ui, &settings.name(&device), "Paired", |ui| {
                 if self.forgetting != Some(device.id) {
-                    if ui.button("Forget").clicked() {
+                    if ui.button("Remove").clicked() {
                         self.forgetting = Some(device.id);
                     }
                     return;
@@ -838,7 +654,7 @@ impl App {
                 if ui.button("Keep").clicked() {
                     self.forgetting = None;
                 }
-                let really = RichText::new("Forget it").color(palette(ui).problem);
+                let really = RichText::new("Remove it").color(palette(ui).problem);
                 if ui.button(really).clicked() {
                     self.backend.forget(device.id);
                     self.forgetting = None;

@@ -15,9 +15,33 @@ const MAX_DEVICES: usize = 64;
 /// Virtual machine and container networks add up: this laptop alone announces five.
 const MAX_ADDRESSES: usize = 16;
 
+/// What a device looks like, for a picture beside its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Laptop,
+    Desktop,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Laptop => "laptop",
+            Self::Desktop => "desktop",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Laptop, Self::Desktop]
+            .into_iter()
+            .find(|kind| kind.word() == word)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub device: Device,
+    /// Older versions do not tell.
+    pub kind: Option<Kind>,
     pub addresses: Vec<SocketAddr>,
 }
 
@@ -40,9 +64,19 @@ pub struct Discovery {
 impl Discovery {
     /// Without a port this device only watches, and nobody sees it.
     pub fn start(own: DeviceId, name: &str, port: Option<u16>) -> Result<Self> {
+        Self::start_as(own, name, port, None)
+    }
+
+    /// Like `start`, and tells others what this device is.
+    pub fn start_as(
+        own: DeviceId,
+        name: &str,
+        port: Option<u16>,
+        kind: Option<Kind>,
+    ) -> Result<Self> {
         let daemon = ServiceDaemon::new()?;
         if let Some(port) = port {
-            announce(&daemon, own, name, port)?;
+            announce(&daemon, own, name, port, kind)?;
         }
         let events = daemon.browse(SERVICE)?;
         Ok(Self {
@@ -87,13 +121,24 @@ impl Drop for Discovery {
     }
 }
 
-fn announce(daemon: &ServiceDaemon, own: DeviceId, name: &str, port: u16) -> Result<()> {
+fn announce(
+    daemon: &ServiceDaemon,
+    own: DeviceId,
+    name: &str,
+    port: u16,
+    kind: Option<Kind>,
+) -> Result<()> {
     let text = own.to_string();
     // The start of the id is unique enough, and unlike the name always valid here.
     let label = format!("tether-{}", &text[..16]);
     let host = format!("{label}.local.");
     let name = clean_name(name);
-    let properties = [("id", text.as_str()), ("name", name.as_str())];
+    let kind = kind.map_or("", Kind::word);
+    let properties = [
+        ("id", text.as_str()),
+        ("name", name.as_str()),
+        ("kind", kind),
+    ];
     let service =
         ServiceInfo::new(SERVICE, &label, &host, "", port, &properties[..])?.enable_addr_auto();
     daemon.register(service)?;
@@ -102,12 +147,16 @@ fn announce(daemon: &ServiceDaemon, own: DeviceId, name: &str, port: u16) -> Res
 
 fn read(service: &ResolvedService) -> Option<Found> {
     let property = |key| service.get_properties().get_property_val_str(key);
-    found(
+    let found = found(
         property("id")?,
         property("name").unwrap_or_default(),
         service.get_addresses_v4(),
         service.port,
-    )
+    )?;
+    Some(Found {
+        kind: property("kind").and_then(Kind::parse),
+        ..found
+    })
 }
 
 fn found(
@@ -133,6 +182,7 @@ fn found(
             id: id.parse().ok()?,
             name: clean_name(name),
         },
+        kind: None,
         addresses,
     })
 }

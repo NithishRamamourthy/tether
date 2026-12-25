@@ -16,7 +16,7 @@ use crate::share::{self, Notice};
 use crate::{anywhere, own_name, rights, vault};
 use message::{Answer, Paired, Request, Status};
 use net::discovery::Discovery;
-use net::{Node, PORT, Store};
+use net::{Device, Node, PORT, Store};
 use pipe::Kind;
 use std::io::Write;
 use std::path::PathBuf;
@@ -41,12 +41,13 @@ struct Agent {
     /// Go offline, and come back with the settings and devices as they are now.
     restart: Notify,
     second: host::second::SecondMonitor,
+    dismiss: Arc<Notify>,
 }
 
 #[derive(Default)]
 struct State {
     node: Option<Node>,
-    viewed_by: Option<String>,
+    viewed_by: Option<Device>,
     problem: Option<String>,
     paired: Paired,
 }
@@ -77,6 +78,7 @@ fn run_in(folder: PathBuf) -> crate::Result<()> {
         state: Mutex::default(),
         restart: Notify::new(),
         second: Default::default(),
+        dismiss: Default::default(),
     });
     if agent.store.id()?.is_none() {
         return Err("there is no identity; turn the service off and on again in Tether".into());
@@ -147,6 +149,10 @@ impl Agent {
                 self.restart.notify_one();
                 Answer::Done
             }),
+            Request::Disconnect => {
+                self.dismiss.notify_waiters();
+                Ok(Answer::Done)
+            }
             Request::ShowPin => match &lock(&self.state).node {
                 Some(node) => node.show_pin().map(|pin| Answer::Pin(pin.to_string())),
                 None => Ok(Answer::Failed("connections are not allowed now".into())),
@@ -221,7 +227,7 @@ impl Agent {
         let name = own_name();
         let store = vault::store(&self.folder);
         let (node, mut events) = Node::bind(anywhere(PORT), &name, store)?;
-        let _announced = Discovery::start(node.id(), &name, Some(PORT))?;
+        let _announced = Discovery::start_as(node.id(), &name, Some(PORT), crate::system::kind())?;
         {
             let mut state = lock(&self.state);
             state.node = Some(node.clone());
@@ -239,6 +245,7 @@ impl Agent {
                 view_only: settings.share_view_only,
                 clipboard: false,
                 second: self.second.clone(),
+                dismiss: self.dismiss.clone(),
             }
         };
         let tell = {
@@ -278,9 +285,9 @@ impl Agent {
                     state.paired.words = error.to_string();
                     format!("pairing failed: {error}")
                 }
-                Notice::Viewing(name, address) => {
-                    let line = format!("{name} is viewing, from {address}");
-                    state.viewed_by = Some(name);
+                Notice::Viewing(device, address) => {
+                    let line = format!("{} is viewing, from {address}", device.name);
+                    state.viewed_by = Some(device);
                     line
                 }
                 Notice::Left(name, error) => {
@@ -316,6 +323,7 @@ mod tests {
             state: Mutex::default(),
             restart: Notify::new(),
             second: Default::default(),
+            dismiss: Default::default(),
         }
     }
 

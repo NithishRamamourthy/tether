@@ -1,6 +1,7 @@
 //! What the window asks Windows.
 
 use eframe::egui::Color32;
+use net::discovery::Kind;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -21,6 +22,15 @@ pub fn is_laptop() -> bool {
     // SAFETY: a valid local.
     let known = unsafe { GetSystemPowerStatus(&mut status) }.is_ok();
     known && status.BatteryFlag != UNKNOWN && status.BatteryFlag & NO_BATTERY == 0
+}
+
+/// What this device tells others that it is.
+pub fn kind() -> Option<Kind> {
+    Some(if is_laptop() {
+        Kind::Laptop
+    } else {
+        Kind::Desktop
+    })
 }
 
 /// Whether the user wants to see things move.

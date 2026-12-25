@@ -7,8 +7,8 @@ use tokio::task::JoinHandle;
 pub enum Notice {
     Paired(Device),
     PairingFailed(net::Error),
-    /// The name, and the address it came from.
-    Viewing(String, String),
+    /// Who, and the address it came from.
+    Viewing(Device, String),
     Left(String, Option<host::HostError>),
 }
 
@@ -33,7 +33,7 @@ pub async fn run(
                 let name = session.device.name.clone();
                 let connection = session.connection.clone();
                 let address = connection.remote_address().to_string();
-                tell(Notice::Viewing(name.clone(), address));
+                tell(Notice::Viewing(session.device.clone(), address));
                 let (options, tell) = (options(), tell.clone());
                 let serving = tokio::spawn(async move {
                     let result = host::serve(session, options).await;
