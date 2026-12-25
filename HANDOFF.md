@@ -80,12 +80,14 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, b
 
 ```
 export CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=D:/Claude/Game/target/android
-cargo ndk -t arm64-v8a -t x86_64 -P 29 -o android/app/src/main/jniLibs build -p android --release
+cargo ndk -t arm64-v8a -t x86_64 -t armeabi-v7a -P 29 -o android/app/src/main/jniLibs build -p android --release
 cd android && gradle.bat assembleRelease testDebugUnitTest
 ```
 
 `crates/stream` holds what both viewers share, `crates/android` the Rust side of the app, `android/`
-the Kotlin side. Plan and state: `tasks/android.md`. The APK is still signed with the debug key.
+the Kotlin side. Plan and state: `tasks/android.md`. The APK is signed with
+`D:\Claude\android-tools\home\debug.keystore`. Updates only install over the app with that same key, so
+keep a copy of it, outside the repo. TV interface: `tasks/tv.md`.
 From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before building for Windows.
 
 ## Code map

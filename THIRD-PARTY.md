@@ -9,6 +9,8 @@ Tether's own code is under the [MIT License](LICENSE). It uses the following, ea
 | [ViGEmBus](https://github.com/nefarius/ViGEmBus) | BSD 3-Clause | Not included. Tether only opens its page |
 | Steam Streaming Speakers, by Valve | Proprietary | Not included. Tether installs the copy that Steam has put on the machine |
 | Rust libraries, listed in `Cargo.lock` | Mostly MIT or Apache 2.0; also BSD, ISC, Zlib, BSL 1.0, Unicode 3.0 and WTFPL | Built into the program |
+| AndroidX and Jetpack Compose, Kotlin | Apache 2.0 | Built into the Android app |
+| Fonts Figtree and Literata | SIL Open Font License 1.1 | Built into the Android app, with their licences in `android/licenses` |
 | Fonts that come with egui | SIL Open Font License 1.1, Ubuntu Font Licence 1.0 and others | Built into the program |
 
 Sunshine, Moonlight and TailRemote inspired Tether. No code was copied from them.
