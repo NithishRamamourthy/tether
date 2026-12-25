@@ -6,7 +6,7 @@
 use net::{Device, DeviceId};
 
 /// Raise it with every change. The two sides can differ while an update is under way.
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 pub const MAX_LEN: usize = 64 << 10;
 const MAX_TEXT: usize = 8 << 10;
 const MAX_DEVICES: usize = 100;
@@ -26,6 +26,8 @@ pub enum Request {
     /// Needs administrator rights, because it lets a new device in.
     ShowPin,
     HidePin,
+    /// Ends the session of whoever views this machine now.
+    Disconnect,
 }
 
 /// How the last pairing went.
@@ -41,7 +43,7 @@ pub struct Paired {
 pub struct Status {
     pub id: DeviceId,
     pub devices: Vec<Device>,
-    pub viewed_by: Option<String>,
+    pub viewed_by: Option<Device>,
     pub problem: Option<String>,
     pub paired: Paired,
     pub settings: String,
@@ -102,6 +104,13 @@ impl<'a> Reader<'a> {
         self.text()?.parse().map_err(|_| Malformed)
     }
 
+    fn device(&mut self) -> Result<Device> {
+        Ok(Device {
+            id: self.id()?,
+            name: self.text()?,
+        })
+    }
+
     fn end(self) -> Result<()> {
         if self.0.is_empty() {
             Ok(())
@@ -150,6 +159,7 @@ impl Request {
             }
             Self::ShowPin => out.push(4),
             Self::HidePin => out.push(5),
+            Self::Disconnect => out.push(6),
         }
         out
     }
@@ -162,6 +172,7 @@ impl Request {
             3 => Self::Forget(r.id()?),
             4 => Self::ShowPin,
             5 => Self::HidePin,
+            6 => Self::Disconnect,
             _ => return Err(Malformed),
         };
         r.end()?;
@@ -173,7 +184,7 @@ impl Request {
     pub fn needs_administrator(&self) -> bool {
         match self {
             Self::ShowPin | Self::HidePin => true,
-            Self::Status | Self::Settings(_) | Self::Forget(_) => false,
+            Self::Status | Self::Settings(_) | Self::Forget(_) | Self::Disconnect => false,
         }
     }
 }
@@ -191,7 +202,11 @@ impl Answer {
                     write_text(&mut out, &device.id.to_string());
                     write_text(&mut out, &device.name);
                 }
-                write_optional(&mut out, status.viewed_by.as_deref());
+                out.push(status.viewed_by.is_some().into());
+                if let Some(device) = &status.viewed_by {
+                    write_text(&mut out, &device.id.to_string());
+                    write_text(&mut out, &device.name);
+                }
                 write_optional(&mut out, status.problem.as_deref());
                 out.extend(status.paired.number.to_be_bytes());
                 out.push(status.paired.worked.into());
@@ -222,15 +237,12 @@ impl Answer {
                 }
                 let mut devices = Vec::with_capacity(count);
                 for _ in 0..count {
-                    devices.push(Device {
-                        id: r.id()?,
-                        name: r.text()?,
-                    });
+                    devices.push(r.device()?);
                 }
                 Self::Status(Status {
                     id,
                     devices,
-                    viewed_by: r.optional()?,
+                    viewed_by: if r.bool()? { Some(r.device()?) } else { None },
                     problem: r.optional()?,
                     paired: Paired {
                         number: (r.u16()? as u32) << 16 | r.u16()? as u32,
@@ -266,7 +278,10 @@ mod tests {
                 id: id('b'),
                 name: "PC é".into(),
             }],
-            viewed_by: Some("PC é".into()),
+            viewed_by: Some(Device {
+                id: id('b'),
+                name: "PC é".into(),
+            }),
             problem: None,
             paired: Paired {
                 number: 0x0102_0304,
@@ -285,6 +300,7 @@ mod tests {
             Request::Forget(id('c')),
             Request::ShowPin,
             Request::HidePin,
+            Request::Disconnect,
         ] {
             let bytes = request.encode();
             assert_eq!(Request::parse(&bytes).unwrap(), request);

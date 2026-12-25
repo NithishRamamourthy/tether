@@ -34,6 +34,7 @@ use shared::Shared;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 
@@ -53,6 +54,8 @@ pub struct Options {
     pub clipboard: bool,
     /// Pass the same one to every session.
     pub second: SecondMonitor,
+    /// Wake its waiters to end the session, because the person at this machine wants that.
+    pub dismiss: Arc<Notify>,
 }
 
 /// Ends the threads when `serve` returns or is dropped.
@@ -180,11 +183,23 @@ async fn stream(
     // Reading a message must not be cut short, so this one future lives as long as the stream.
     let requests = listen(&mut session.control.1, !shared.options.view_only);
     tokio::pin!(requests);
+    let dismiss = shared.options.dismiss.clone();
+    let dismissed = dismiss.notified();
+    tokio::pin!(dismissed);
     let mut end = End::Closed;
     while result.is_ok() {
         tokio::select! {
             _ = session.connection.closed() => break,
             () = &mut requests => break,
+            () = &mut dismissed => {
+                // After a mere failure, a viewer would try again.
+                let why = Control::Notice("The other device ended the connection.".into());
+                let _ = control::send(&mut session.control.0, &why).await;
+                let _ = control::send(&mut session.control.0, &Control::Removed).await;
+                let _ = timeout(FAREWELL, session.connection.closed()).await;
+                end = End::Removed;
+                break;
+            }
             Some(message) = to_say.recv() => {
                 result = control::send(&mut session.control.0, &message).await;
                 if let Control::Failed(_) | Control::Removed = message {

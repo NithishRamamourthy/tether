@@ -1,5 +1,7 @@
 //! What the window remembers, in a text file with one `name = value` per line.
 
+use net::discovery::Kind;
+use net::{Device, DeviceId};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
@@ -7,7 +9,11 @@ use std::path::Path;
 
 const FILE: &str = "settings.txt";
 const ADDRESS: &str = "address.";
+const NAME: &str = "name.";
+const SEEN: &str = "seen.";
+const KIND: &str = "kind.";
 const SHARE: &str = "share";
+const MAX_NAME: usize = 40;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -37,6 +43,11 @@ pub struct Settings {
     pub tray: bool,
     /// Where each paired device was last found, for networks where discovery cannot reach.
     pub addresses: BTreeMap<String, Vec<SocketAddr>>,
+    /// What the user calls a device. Tailscale and the other side know only its own name.
+    pub names: BTreeMap<String, String>,
+    /// When each paired device was last there, in seconds since 1970.
+    pub seen: BTreeMap<String, u64>,
+    pub kinds: BTreeMap<String, Kind>,
 }
 
 impl Default for Settings {
@@ -64,6 +75,9 @@ impl Default for Settings {
             share_clipboard: true,
             tray: true,
             addresses: BTreeMap::new(),
+            names: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            kinds: BTreeMap::new(),
         }
     }
 }
@@ -131,6 +145,13 @@ impl Settings {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
                         let addresses = value.split(',').filter_map(|a| a.parse().ok()).collect();
                         all.addresses.insert(id.into(), addresses);
+                    } else if let Some(id) = name.strip_prefix(NAME) {
+                        all.names.insert(id.into(), value.into());
+                    } else if let Some(id) = name.strip_prefix(SEEN) {
+                        all.seen.extend(value.parse().map(|at| (id.into(), at)));
+                    } else if let Some(id) = name.strip_prefix(KIND) {
+                        all.kinds
+                            .extend(Kind::parse(value).map(|kind| (id.into(), kind)));
                     }
                 }
             }
@@ -170,7 +191,57 @@ impl Settings {
             let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
             text += &format!("{ADDRESS}{id} = {}\n", addresses.join(","));
         }
+        for (id, name) in &self.names {
+            text += &format!("{NAME}{id} = {name}\n");
+        }
+        for (id, at) in &self.seen {
+            text += &format!("{SEEN}{id} = {at}\n");
+        }
+        for (id, kind) in &self.kinds {
+            text += &format!("{KIND}{id} = {}\n", kind.word());
+        }
         text
+    }
+
+    /// What to call a device here.
+    pub fn name(&self, device: &Device) -> String {
+        let own = self.names.get(&device.id.to_string());
+        own.unwrap_or(&device.name).clone()
+    }
+
+    /// Gives a device another name here. Its own name, or none, undoes that.
+    pub fn rename(&mut self, device: &Device, name: &str) {
+        let name: String = name.chars().filter(|c| !c.is_control()).collect();
+        let name: String = name.trim().chars().take(MAX_NAME).collect();
+        let id = device.id.to_string();
+        if name.trim().is_empty() || name == device.name {
+            self.names.remove(&id);
+        } else {
+            self.names.insert(id, name.trim().into());
+        }
+    }
+
+    /// Whether the device was ever seen to offer its screen. Phones never do.
+    pub fn is_viewable(&self, id: DeviceId) -> bool {
+        self.addresses
+            .get(&id.to_string())
+            .is_some_and(|known| !known.is_empty())
+    }
+
+    pub fn forget(&mut self, id: DeviceId) {
+        let id = id.to_string();
+        self.addresses.remove(&id);
+        self.names.remove(&id);
+        self.seen.remove(&id);
+        self.kinds.remove(&id);
+    }
+
+    /// Takes over what is known about devices, which changes while a page shows older settings.
+    pub fn keep_devices_of(&mut self, other: &Self) {
+        self.addresses = other.addresses.clone();
+        self.names = other.names.clone();
+        self.seen = other.seen.clone();
+        self.kinds = other.kinds.clone();
     }
 
     /// Only what concerns being viewed. All those names start with `share`.
@@ -253,6 +324,9 @@ mod tests {
             share_clipboard: false,
             tray: false,
             addresses: BTreeMap::new(),
+            names: [("ab".into(), "My = PC é".into())].into(),
+            seen: [("ab".into(), 1_798_000_000)].into(),
+            kinds: [("ab".into(), Kind::Laptop)].into(),
         };
         settings.addresses.insert(
             "ab".into(),
@@ -261,6 +335,24 @@ mod tests {
         assert_eq!(Settings::parse(&settings.to_text()), settings);
         let default = Settings::default();
         assert_eq!(Settings::parse(&default.to_text()), default);
+    }
+
+    #[test]
+    fn names_are_cleaned_and_can_be_undone() {
+        let device = Device {
+            id: "ab".repeat(32).parse().unwrap(),
+            name: "HAWK".into(),
+        };
+        let mut settings = Settings::default();
+        settings.rename(&device, "  Gaming\nPC ");
+        assert_eq!(settings.name(&device), "GamingPC");
+        assert_eq!(Settings::parse(&settings.to_text()), settings);
+        settings.rename(&device, " ");
+        assert_eq!(settings.name(&device), "HAWK");
+        settings.rename(&device, &"é".repeat(100));
+        assert_eq!(settings.name(&device).chars().count(), MAX_NAME);
+        settings.forget(device.id);
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]
