@@ -199,7 +199,19 @@ impl Inner {
             .map_err(|_| Error::Unreachable)??;
         match tls::protocol(&connection).as_deref() {
             Some(tls::PAIRING) => {
-                let work = pairing::host(&connection, self.id, &self.name, &self.desk, &self.store);
+                // The other side dials all our addresses and drops the connections it does not
+                // need. Those are no attempts, and must not take the PIN off the screen.
+                let Ok(Ok(streams)) = timeout(HANDSHAKE_LIMIT, connection.accept_bi()).await else {
+                    return Ok(None);
+                };
+                let work = pairing::host(
+                    &connection,
+                    streams,
+                    self.id,
+                    &self.name,
+                    &self.desk,
+                    &self.store,
+                );
                 let result = timeout(PAIRING_LIMIT, work)
                     .await
                     .unwrap_or(Err(Error::Unreachable));
