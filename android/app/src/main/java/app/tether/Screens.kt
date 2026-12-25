@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -403,7 +405,14 @@ private fun TvField(value: String, hint: String, modifier: Modifier, digits: Boo
     }
     LaunchedEffect(Unit) { if (digits) Board.open(sink) }
     val typing = Board.sink === sink
-    val press = Modifier.clickable(source, null, role = Role.Button) { Board.open(sink) }.semantics { contentDescription = hint }
+    // The keyboard covers half of the TV.
+    val sight = remember { BringIntoViewRequester() }
+    LaunchedEffect(typing) {
+        if (!typing) return@LaunchedEffect
+        delay(100)
+        sight.bringIntoView()
+    }
+    val press = Modifier.bringIntoViewRequester(sight).clickable(source, null, role = Role.Button) { Board.open(sink) }.semantics { contentDescription = hint }
     if (digits) return Box(modifier.ring(focused).then(press)) { Digits(value, typing) }
     Row(modifier.fillMaxWidth().ring(focused, 25.dp).background(Look.soft, RoundedCornerShape(25.dp)).then(press).padding(20.dp, 13.dp)) {
         if (value.isEmpty() && !typing) Words(hint, size = 17.sp, color = Look.quiet)

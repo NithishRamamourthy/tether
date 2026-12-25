@@ -183,7 +183,7 @@ fun TvHome(brand: Brand, controllers: Int) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (dock > 0.dp) {
             val hills = listOf(0.66f, 0.8f, 0.91f, 1.07f).map { (maxHeight - dock) * it }
-            Behind(Scene(0.156f, if (asleep) maxHeight + 60.dp else 112.dp, hills, asleep, 38.dp))
+            Behind(Scene(0.13f, if (asleep) maxHeight + 60.dp else hills[0] - 26.dp, hills, asleep, 38.dp))
         }
         InInk(Look.onSky) {
             Column(Modifier.fillMaxSize().padding(48.dp, 86.dp, 48.dp, dock), horizontalAlignment = Alignment.CenterHorizontally) {

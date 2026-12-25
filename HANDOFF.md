@@ -88,6 +88,8 @@ cd android && gradle.bat assembleRelease testDebugUnitTest
 the Kotlin side. Plan and state: `tasks/android.md`. The APK is signed with
 `D:\Claude\android-tools\home\debug.keystore`. Updates only install over the app with that same key, so
 keep a copy of it, outside the repo. TV interface: `tasks/tv.md`.
+The look is "Dusk landscape", see the end of `DESIGN.md`; built on 2026-12-26 on the branch
+`dusk-android`, tested in the emulator only. It is to be released together with the new Windows design.
 From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before building for Windows.
 
 ## Code map

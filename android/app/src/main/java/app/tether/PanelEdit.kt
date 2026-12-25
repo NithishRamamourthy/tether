@@ -125,7 +125,13 @@ fun EditedWidgets(page: PanelPage, grid: Grid, scroll: ScrollState, view: Int, i
                 val height = maxOf(grid.height(shown) + with(density) { more.y.toDp() }, 40.dp)
                 Box(Modifier.zIndex(if (mine == null) 0f else 1f).offset { at }.size(width, height)) {
                     // Its own buttons do nothing now, and a screen reader hears only what can be done here.
-                    Box(Modifier.fillMaxSize().clearAndSetSemantics {}) { Placed(widget, page.open, inkAt(place)) }
+                    Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                        Placed(widget, page.open, inkAt(place))
+                        // Without the PC there is nothing in it, and one could not tell what it is.
+                        if (PanelModel.link != Link.CONNECTED && widget.kind?.topic != null) {
+                            Title(widget.kind!!.title, Modifier.align(Alignment.Center), 21.sp, color = if (page.open && widget.kind == Kind.STATS) ink else Look.text)
+                        }
+                    }
                     val start by rememberUpdatedState(begin.y)
                     val foot by rememberUpdatedState(begin.y + with(density) { grid.height(old).roundToPx() })
                     fun gesture(resize: Boolean) = Modifier.pointerInput(widget.id, resize, grid) {
