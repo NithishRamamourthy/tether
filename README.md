@@ -18,22 +18,35 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 > [!NOTE]
 > This is version 0.1.4. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
+## Download
+
+| Device | Download |
+|---|---|
+| Windows PC or laptop | [Tether-0.1.4-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-0.1.4-x64.msi) |
+| Android phone | [Tether-Android-Phone-0.2.1.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-Android-Phone-0.2.1.apk) |
+| Android TV | [Tether-Android-TV-0.2.1.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-Android-TV-0.2.1.apk) |
+
+There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.1.4/Tether-0.1.4-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+
+> [!TIP]
+> This repository is private, so the links only work while you are signed in to GitHub.
+
 ## Install
+
+### Windows
 
 You need Windows 11 (64-bit) and, on the machine that is viewed, an Intel or AMD graphics chip that can encode HEVC. NVIDIA encoding is not supported.
 
-1. Download the `.msi` from [Releases](../../releases) and run it on **both** machines. Use the same version on each. Windows may warn about an unknown publisher, because the file is not signed.
+1. Run the `.msi` on **both** machines. Use the same version on each. Windows may warn about an unknown publisher, because the file is not signed.
 2. If your home Wi-Fi is marked as public in Windows, tick the box about public networks.
 3. On one machine, open the page **This PC** or **This laptop** and choose **Show a code**.
 4. On the other, choose **Pair a device** and type the code.
-
-The portable `.zip` does the same without installing.
 
 ### Android phone or TV
 
 It needs Android 10 or later. Both downloads are the same app, which shows the interface that fits the device.
 
-1. Download `Tether-Android-Phone-….apk` or `Tether-Android-TV-….apk` from [Releases](../../releases) and open it on the device. Android asks you to allow installing from that source.
+1. Open the `.apk` on the phone or TV. Android asks you to allow installing from that source.
 2. On the PC, turn on **Allow connections** and choose **Show a code**.
 3. In the app, choose **Pair a PC** and type the code.
 
