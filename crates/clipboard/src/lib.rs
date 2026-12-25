@@ -57,7 +57,8 @@ pub fn start(connection: &Connection, role: Role, view_only: bool) -> Clipboard 
     };
     let (copied, copies) = unbounded_channel();
     // Both ends on one machine have the same clipboard already.
-    let same_machine = connection.remote_address().ip().is_loopback();
+    let peer = connection.remote_address().ip();
+    let same_machine = peer.is_loopback() || connection.local_ip() == Some(peer);
     let board = if same_machine {
         None
     } else {
