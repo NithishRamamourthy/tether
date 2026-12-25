@@ -6,6 +6,7 @@ members = ["crates/app", "crates/audio", "crates/clipboard", "crates/host", "cra
 version = "0.1.0"
 edition = "2024"
 publish = false
+license = "MIT"
 
 [workspace.dependencies]
 audio = { path = "crates/audio" }

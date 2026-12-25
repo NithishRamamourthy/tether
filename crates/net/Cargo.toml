@@ -3,6 +3,7 @@ name = "net"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 mdns-sd = "0.23"
