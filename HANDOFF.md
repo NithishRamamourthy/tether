@@ -24,7 +24,8 @@ It works from the command line: `tether host` on one machine, `tether view` on t
 | T1 to T7, T9 loss recovery | Done |
 | T8 video, T10 input, T11 pointer, T12 sound | Built and tested on the laptop alone; checks with both machines are open |
 | T2b portrait displays | Open: a rotated display returns `Unsupported` |
-| **T13 main UI** | **Next, not started** |
+| **T12b second monitor** | The main use for the user, missing from the first plan. Not started |
+| T13 main UI | Not started |
 | T14 to T24 | Not started |
 
 At the last commit all tests passed (`cargo test --workspace`) and clippy and fmt were clean.
