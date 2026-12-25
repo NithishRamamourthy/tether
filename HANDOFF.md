@@ -24,7 +24,7 @@ It works from the command line: `tether host` on one machine, `tether view` on t
 | T1 to T7, T9 loss recovery | Done |
 | T8 video, T10 input, T11 pointer, T12 sound | Built and tested on the laptop alone; checks with both machines are open |
 | T2b portrait displays | Open: a rotated display returns `Unsupported` |
-| **T12b second monitor** | The main use for the user, missing from the first plan. Not started |
+| **T12b second monitor** | The user's main use. Built, but never run with the real driver; see `tasks/todo.md` |
 | T13 main UI | Not started |
 | T14 to T24 | Not started |
 
@@ -81,6 +81,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 | `crates/proto` | `packet::{Sealer, Opener, Secret}`, `fec::{Splitter, Joiner}`, `wire` (all messages). No I/O, no unsafe |
 | `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
 | `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
+| `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, and runs a guard process that removes the display if the host dies |
 | `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `link.rs` (one connection), `render.rs`, reconnecting in `lib.rs` |
 | `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
 | `crates/audio` | `capture`, `playback`, `Sound` (decoder and jitter buffer) |
@@ -110,6 +111,13 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - Num Lock, Pause and right Shift need special scan codes (`keys.rs`).
 - Of an animated pointer only the first picture is sent.
 - Windows ignores injected input while an elevated program is in front, unless the host is elevated.
+
+**Second monitor**
+- The driver (Virtual Display Driver 26.12.3) is in `third_party/vdd`, fetched by `scripts/package.ps1`, and must lie in `driver/` beside `tether.exe`. Hashes are in `monitor/src/driver.rs`.
+- Its display counts as plugged in from installation on. So only the layout without it is saved in Windows, and the one with it is applied without saving.
+- The viewer moves its own pointer to the host's position instead of drawing one, and starts without taking keyboard and mouse.
+- `HardwareCursor` must stay on in the driver's settings, or the pointer is painted into the picture.
+- Both machines need the same kit: the session protocol is now version 2.
 
 **Protocol and network**
 - A datagram is at most 1200 bytes, to fit Tailscale's 1280 MTU.
