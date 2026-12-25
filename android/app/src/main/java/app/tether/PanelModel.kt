@@ -68,6 +68,9 @@ object PanelModel {
     var sheet by mutableStateOf<Sheet?>(null)
     val covers = Covers()
 
+    /** The id of the game that is chosen. */
+    var game by mutableStateOf<String?>(null)
+
     /** Counts up with each connection, because what was asked before is not answered any more. */
     var connection by mutableIntStateOf(0)
         private set

@@ -3,17 +3,15 @@ package app.tether
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.graphics.PathParser
 import kotlin.math.hypot
 import kotlin.math.min
@@ -40,7 +38,7 @@ private class Control(
 }
 
 /**
- * The gamepad on the screen. Around the picture its buttons are solid, and over it they are glass.
+ * The gamepad on the screen. Around the picture its buttons are solid, and over it one can see through them.
  * Touches that hit no control go to [elsewhere].
  */
 class PadView(context: Context, private val elsewhere: (MotionEvent, Int) -> Unit) : View(context) {
@@ -396,35 +394,14 @@ class PadView(context: Context, private val elsewhere: (MotionEvent, Int) -> Uni
     }
 
     private fun button(canvas: Canvas, control: Control) {
-        val box = RectF(control.box)
+        val box = control.box
         val pressed = control.pressed != 0
-        outline(control, box)
-        if (over) {
-            glass(canvas, box, pressed)
-        } else {
-            val depth = unit * 0.4f
-            canvas.save()
-            canvas.translate(0f, depth)
-            fill(canvas, shape, EDGE)
-            canvas.restore()
-            if (pressed) {
-                box.offset(0f, depth * 0.75f)
-                outline(control, box)
-            }
-            paint.shader = LinearGradient(
-                0f, box.top, 0f, box.bottom, TOP, BOTTOM, Shader.TileMode.CLAMP,
-            )
-            canvas.drawPath(shape, paint)
-            paint.shader = null
-            rim(canvas, box)
-        }
-        val color = when (control.name) {
-            "Y" -> 0xffffe08f.toInt()
-            "B" -> 0xffffb3ad.toInt()
-            "A" -> 0xffbff0c0.toInt()
-            "X" -> 0xffb9dcff.toInt()
-            else -> TEXT
-        }
+        val round = min(box.width(), box.height()) / 2
+        shape.reset()
+        shape.addRoundRect(box, round, round, Path.Direction.CW)
+        fill(canvas, shape, ground(pressed))
+        if (over) edge(canvas, shape, unit * 0.14f)
+        val color = (if (pressed) Look.onAccent else Look.text).toArgb()
         val icon = icons[control.name]
         if (icon != null) {
             val s = min(box.width(), box.height()) * 0.55f / 24
@@ -449,40 +426,18 @@ class PadView(context: Context, private val elsewhere: (MotionEvent, Int) -> Uni
         )
     }
 
-    private fun outline(control: Control, box: RectF) {
-        shape.reset()
-        val small = unit * 0.9f
-        val large = min(box.height() * 0.62f, box.width() / 2)
-        when (control.kind) {
-            Control.Kind.FACE, Control.Kind.SMALL ->
-                shape.addRoundRect(box, box.height() / 2, box.height() / 2, Path.Direction.CW)
-            Control.Kind.TRIGGER -> {
-                val (left, right) = if (control.bit == 0) large to small else small to large
-                val radii = floatArrayOf(left, left, right, right, small, small, small, small)
-                shape.addRoundRect(box, radii, Path.Direction.CW)
-            }
-            else -> shape.addRoundRect(box, small, small, Path.Direction.CW)
-        }
-    }
-
-    /** Light on the upper edge. */
-    private fun rim(canvas: Canvas, box: RectF) {
-        stroke(Color.WHITE, unit * 0.13f)
-        paint.shader = LinearGradient(
-            0f, box.top, 0f, box.centerY(), RIM, RIM and 0xffffff, Shader.TileMode.CLAMP,
-        )
-        canvas.drawPath(shape, paint)
-        paint.shader = null
-        paint.style = Paint.Style.FILL
-    }
-
-    private fun glass(canvas: Canvas, box: RectF, pressed: Boolean) {
+    /** Over the game one can see through the buttons, as far as the user wants. */
+    private fun ground(pressed: Boolean): Int {
+        val color = (if (pressed) Look.accent else Look.ground).toArgb()
         val alpha = (solid * 255).toInt()
-        fill(canvas, shape, if (pressed) withAlpha(PEACH, maxOf(alpha, 150)) else withAlpha(GROUND, alpha))
-        stroke(withAlpha(Color.WHITE, 70 + alpha / 3), unit * 0.14f)
-        canvas.drawPath(shape, paint)
+        return if (!over) color else withAlpha(color, if (pressed) maxOf(alpha, 150) else alpha)
+    }
+
+    /** Glass needs a rim, or it would be lost on a picture of the same colour. */
+    private fun edge(canvas: Canvas, path: Path, width: Float) {
+        stroke(withAlpha(Look.text.toArgb(), 110), width)
+        canvas.drawPath(path, paint)
         paint.style = Paint.Style.FILL
-        if (!pressed) rim(canvas, box)
     }
 
     private fun cross(canvas: Canvas, control: Control) {
@@ -490,61 +445,30 @@ class PadView(context: Context, private val elsewhere: (MotionEvent, Int) -> Uni
         canvas.save()
         canvas.translate(control.box.left, control.box.top)
         canvas.scale(scale, scale)
-        if (over) {
-            fill(canvas, crossShape, withAlpha(GROUND, (solid * 255).toInt()))
-            stroke(withAlpha(Color.WHITE, 120), 1.4f)
-            canvas.drawPath(crossShape, paint)
-        } else {
-            canvas.translate(0f, 4f)
-            fill(canvas, crossShape, EDGE)
-            canvas.translate(0f, -4f)
-            fill(canvas, crossShape, 0xff5d405b.toInt())
-            stroke(RIM, 1f)
-            canvas.drawPath(crossShape, paint)
-        }
-        paint.style = Paint.Style.FILL
-        fill(canvas, arrows, TEXT)
+        fill(canvas, crossShape, ground(false))
+        if (over) edge(canvas, crossShape, 1.4f)
         for ((bit, x, y) in ARMS) {
             if (control.pressed and bit == 0) continue
-            paint.color = withAlpha(PEACH, 170)
-            canvas.drawCircle(x, y, 13f, paint)
+            paint.color = Look.accent.toArgb()
+            canvas.drawCircle(x, y, 14f, paint)
         }
+        fill(canvas, arrows, Look.text.toArgb())
         canvas.restore()
     }
 
     private fun stick(canvas: Canvas, control: Control) {
         val box = control.box
         val radius = box.width() / 2
-        if (over) {
-            paint.color = withAlpha(GROUND, (solid * 200).toInt())
-            canvas.drawCircle(box.centerX(), box.centerY(), radius, paint)
-            stroke(withAlpha(Color.WHITE, 90), unit * 0.14f)
-        } else {
-            paint.color = 0xff160b18.toInt()
-            canvas.drawCircle(box.centerX(), box.centerY(), radius, paint)
-            stroke(0xff8d5f7c.toInt(), unit * 0.1f)
-        }
+        paint.color = Look.bezel.toArgb().let { if (over) withAlpha(it, (solid * 200).toInt()) else it }
         canvas.drawCircle(box.centerX(), box.centerY(), radius, paint)
-        paint.style = Paint.Style.FILL
-        val x = box.centerX() + control.pushX * radius * 0.42f
-        val y = box.centerY() + control.pushY * radius * 0.42f
-        val cap = radius * 0.64f
-        // The shadow, the edge of the cap, and the hollow for the thumb.
-        paint.shader = RadialGradient(
-            x, y + cap * 0.22f, cap * 1.25f,
-            intArrayOf(0xb00a040b.toInt(), 0xb00a040b.toInt(), 0x000a040b),
-            floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(x, y + cap * 0.22f, cap * 1.25f, paint)
-        paint.shader = LinearGradient(
-            0f, y - cap, 0f, y + cap, 0xffffd0be.toInt(), 0xffe07f70.toInt(), Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(x, y, cap, paint)
-        paint.shader = LinearGradient(
-            0f, y - cap, 0f, y + cap, 0xffee9280.toInt(), 0xfffaa892.toInt(), Shader.TileMode.CLAMP,
-        )
-        canvas.drawCircle(x, y, cap * 0.76f, paint)
-        paint.shader = null
+        if (over) {
+            stroke(withAlpha(Color.WHITE, 90), unit * 0.14f)
+            canvas.drawCircle(box.centerX(), box.centerY(), radius, paint)
+            paint.style = Paint.Style.FILL
+        }
+        val color = Look.accent.toArgb()
+        paint.color = if (over) withAlpha(color, maxOf(150, (solid * 255).toInt())) else color
+        canvas.drawCircle(box.centerX() + control.pushX * radius * 0.42f, box.centerY() + control.pushY * radius * 0.42f, radius * 0.61f, paint)
     }
 
     private fun fill(canvas: Canvas, path: Path, color: Int) {
@@ -566,7 +490,7 @@ class PadView(context: Context, private val elsewhere: (MotionEvent, Int) -> Uni
         const val SIDE = 19f
 
         /** The height of the row below the picture, in units. */
-        const val ROW = 5.4f
+        const val ROW = 7.4f
 
         /** A wide phone is 52 units high. */
         fun unit(width: Float, height: Float) = min(height / 52f, width / 92f)
@@ -576,13 +500,6 @@ class PadView(context: Context, private val elsewhere: (MotionEvent, Int) -> Uni
 
         private const val TAP = 200L
         private const val CLICK = 60L
-        private const val TEXT = 0xfffff4ee.toInt()
-        private const val EDGE = 0xff1c0f1e.toInt()
-        private const val TOP = 0xff6a4a66.toInt()
-        private const val BOTTOM = 0xff503650.toInt()
-        private const val RIM = 0xffa07c98.toInt()
-        private const val GROUND = 0xff2a1c2b.toInt()
-        private const val PEACH = 0xffffb199.toInt()
         private val ARMS = listOf(
             Triple(PadState.UP, 50f, 18f),
             Triple(PadState.DOWN, 50f, 82f),

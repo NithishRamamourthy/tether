@@ -22,6 +22,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -45,7 +46,8 @@ data class Arrangement(
     /** Pixels that the keyboard and the row of keys above it cover. */
     val covered: Int,
     val cutLeft: Int,
-    val cutTop: Int,
+    /** What lies above the picture while the phone is upright. */
+    val head: Int,
     val cutRight: Int,
 )
 
@@ -133,7 +135,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
             )
             // Upright, the picture is at the top and the rest is the trackpad.
             h > w -> {
-                area.top = now.cutTop.toFloat()
+                area.top = now.head.toFloat()
                 area.bottom = min(area.bottom, area.top + w * shape.second / shape.first)
             }
         }
@@ -173,14 +175,14 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     private fun exactly(size: Int) = MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY)
 
     override fun onDraw(canvas: Canvas) {
-        // Everything beside a picture without a frame is dark, so that nothing distracts.
-        if (frame.isEmpty) canvas.drawColor(if (height > width) 0xff2a1c2b.toInt() else 0xff0b060c.toInt())
+        // Everything beside a large picture is dark, so that nothing distracts. Otherwise the landscape is seen.
+        if (frame.isEmpty && width > height) canvas.drawColor(0xff0b060c.toInt())
     }
 
     override fun drawChild(canvas: Canvas, child: View, time: Long): Boolean {
         if (child === pointer && !frame.isEmpty) {
             paint.style = Paint.Style.FILL
-            paint.color = 0xff160b18.toInt()
+            paint.color = Look.bezel.toArgb()
             canvas.drawPath(frame, paint)
         }
         return super.drawChild(canvas, child, time)

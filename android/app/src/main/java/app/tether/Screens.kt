@@ -1,14 +1,18 @@
 package app.tether
 
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -18,28 +22,36 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -49,33 +61,44 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What was last on the PC's screen, or null. */
@@ -90,128 +113,137 @@ fun lastPicture(pc: Pc?): ImageBitmap? {
     return picture
 }
 
-/** A dark frame, like the edge of a console's screen. */
+/** How a PC is, in a few words. */
+fun stateOf(pc: Pc) = when {
+    Model.waking == pc.id -> "Waking it. This can take a minute."
+    pc.id in Model.found -> "Awake, on your network"
+    Model.awake[pc.id] == true -> "Awake"
+    Model.sleeps(pc) -> "Asleep, or on another network"
+    else -> "Looking for it"
+}
+
+/** Asks all paired PCs again and again whether they are awake. */
 @Composable
-fun Framed(picture: ImageBitmap?, modifier: Modifier) {
-    val shape = RoundedCornerShape(16.dp)
-    Box(
-        modifier
-            .border(1.dp, Color(0x808d5f7c), RoundedCornerShape(24.dp))
-            .background(Color(0xff160b18), RoundedCornerShape(24.dp))
-            .padding(9.dp)
-            .clip(shape),
-    ) {
-        if (picture == null) {
-            Wallpaper(Modifier.fillMaxSize(), shade = 0f)
-        } else {
-            Image(picture, "The PC's screen when you left it", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        }
+fun Looking() = LaunchedEffect(Model.devices) {
+    while (true) {
+        if (Model.waking == null) for (pc in Model.devices) Core.look(pc.id)
+        delay(5000)
     }
 }
+
+/** The lower part of a page, on which one presses things. The landscape goes on behind it. */
+@Composable
+fun Dock(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = Column(
+    modifier
+        .fillMaxWidth()
+        .background(Look.ground, Look.dock)
+        // So that nothing below feels the finger.
+        .pointerInput(Unit) {}
+        .navigationBarsPadding(),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    content = content,
+)
 
 @Composable
 fun Home() {
     val pc = Model.chosen
     val picture = lastPicture(pc)
-    LaunchedEffect(pc) {
-        while (pc != null) {
-            if (Model.waking == null) Core.look(pc.id)
-            delay(5000)
-        }
-    }
+    val asleep = Model.sleeps(pc)
+    var dock by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
+    Looking()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth > maxHeight
-        Wallpaper(Modifier.fillMaxSize(), shift = if (wide) 0f else 330f)
-        if (wide) {
-            Framed(
-                picture,
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = maxWidth * 0.52f)
-                    // Wider than there is room, so that it runs off the edge.
-                    .wrapContentWidth(Alignment.Start, unbounded = true)
-                    .size(maxWidth * 0.56f, maxWidth * 0.315f),
-            )
-            Column(
-                Modifier
-                    .safeDrawingPadding()
-                    .padding(start = 28.dp, top = 68.dp, bottom = 8.dp)
-                    .fillMaxHeight()
-                    .widthIn(max = maxWidth * 0.38f)
-                    .verticalScroll(rememberScrollState()),
-                Arrangement.Center,
-            ) { HomeWords(pc, 40.sp) }
-        } else {
-            Framed(
-                picture,
-                Modifier
-                    .padding(start = 26.dp, top = maxHeight * 0.17f)
-                    .wrapContentWidth(Alignment.Start, unbounded = true)
-                    .size(maxWidth * 1.15f, maxWidth * 0.68f),
-            )
-            Column(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .safeDrawingPadding()
-                    .padding(26.dp)
-                    .widthIn(max = 460.dp),
-            ) { HomeWords(pc, 50.sp) }
+        val floor = maxHeight - dock
+        if (dock > 0.dp) {
+            Behind(Scene(0.2f, if (asleep) maxHeight + 60.dp else floor * 0.56f, listOf(0.62f, 0.735f, 0.855f, 1.05f).map { floor * it }, asleep))
         }
-        Row(
-            Modifier.safeDrawingPadding().fillMaxWidth().padding(26.dp, 12.dp, 14.dp, 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Words("Tether", size = 19.sp, weight = 600)
-            Spacer(Modifier.weight(1f))
-            IconButton(Icons.GEAR, "Settings", Modifier.size(52.dp)) { Model.screen = Screen.Settings }
+        InInk(Look.onSky) {
+            Column(
+                Modifier.fillMaxWidth().padding(bottom = dock).height(maxOf(floor, 0.dp)).statusBarsPadding(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(Modifier.fillMaxWidth().padding(22.dp, 6.dp, 16.dp, 0.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Words("Tether", Modifier.weight(1f), size = 17.sp, weight = 600)
+                    IconButton(Icons.GEAR, "Settings") { Model.screen = Screen.Settings }
+                }
+                Title(pc?.name ?: "Your PC, here", Modifier.padding(24.dp, 16.dp, 24.dp, 0.dp), align = TextAlign.Center)
+                Words(
+                    Model.problem ?: pc?.let(::stateOf) ?: "Pair this phone with Tether on your PC once. Then play, type and use the mouse from here.",
+                    Modifier.padding(24.dp, 5.dp).widthIn(max = 460.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    align = TextAlign.Center,
+                )
+                PcPicture(
+                    pc?.name ?: "A PC", picture, asleep,
+                    Modifier.weight(1f).padding(start = 30.dp, top = 12.dp, end = 30.dp, bottom = 44.dp).widthIn(max = 460.dp).fillMaxSize(),
+                )
+            }
         }
+        Dock(Modifier.align(Alignment.BottomCenter).onSizeChanged { dock = with(density) { it.height.toDp() } }) { HomeButtons(pc, asleep) }
     }
 }
 
 @Composable
-private fun HomeWords(pc: Pc?, size: TextUnit) {
-    val first = remember { FocusRequester() }
-    Title(pc?.name ?: "Your PC, here", size = if (pc == null) size * 0.88f else size)
-    val waking = pc != null && Model.waking == pc.id
-    val words = Model.problem ?: when {
-        pc == null -> "Pair this device with Tether on your PC once. Then play, type and use the mouse from here."
-        waking -> "Waking it. This can take a minute."
-        pc.id in Model.found -> "Awake, on your network"
-        pc.id in Model.awake -> "Awake"
-        else -> "Asleep, or on another network"
-    }
-    Words(words, Modifier.padding(top = 12.dp, bottom = 20.dp), color = Look.quiet)
+private fun HomeButtons(pc: Pc?, asleep: Boolean) {
+    val wide = Modifier.padding(horizontal = 18.dp).widthIn(max = 460.dp).fillMaxWidth()
+    Spacer(Modifier.height(18.dp))
     if (pc == null) {
-        Raised("Pair a PC", Modifier.fillMaxWidth().focusRequester(first), main = true) { openPairing() }
+        Pill("Pair a PC", wide.padding(bottom = 18.dp), main = true) { openPairing() }
         return
     }
-    Raised("Play", Modifier.fillMaxWidth().focusRequester(first), main = true) {
-        Model.play(pc, true)
+    when {
+        Model.waking == pc.id -> Pill("Stop waking", wide, main = true) { Model.stopWaking() }
+        asleep -> Pill("Wake", wide, main = true) { Model.wake(pc) }
+        else -> Pill("Play", wide, main = true) { Model.play(pc, true) }
     }
-    Row(Modifier.padding(top = 18.dp), Arrangement.spacedBy(14.dp)) {
-        Raised("Panel", Modifier.weight(1f)) {
+    Row(wide.padding(top = 10.dp), Arrangement.spacedBy(10.dp)) {
+        Pill("Panel", Modifier.weight(1f), icon = PanelIcons.GRID) {
             Model.problem = null
             Model.choices.last = pc.id
             Model.screen = Screen.Panel(pc)
         }
-        Raised("Trackpad", Modifier.weight(1f)) {
-            Model.play(pc, false)
+        Pill("Trackpad", Modifier.weight(1f), icon = Icons.TRACKPAD) { Model.play(pc, false) }
+    }
+    Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(1.dp).background(Look.line))
+    Chips(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp, 10.dp))
+}
+
+/** All paired PCs, and the way to another one. */
+@Composable
+fun Chips(modifier: Modifier, arrangement: Arrangement.Horizontal = Arrangement.spacedBy(4.dp)) = Row(modifier, arrangement, Alignment.CenterVertically) {
+    val chosen = Model.chosen
+    for (pc in Model.devices) {
+        val state = if (Model.waking == pc.id) "Waking" else if (Model.sleeps(pc)) "Asleep" else if (pc.id in Model.found || Model.awake[pc.id] == true) "Awake" else "Looking"
+        Chip(Icons.PC, pc.name, state, pc == chosen) {
+            Model.choices.last = pc.id
+            Model.problem = null
         }
     }
-    val wide = Modifier.fillMaxWidth().padding(top = 18.dp)
-    when {
-        waking -> Raised("Stop waking", wide) { Model.stopWaking() }
-        pc.id in Model.found || pc.id in Model.awake -> Raised("Pair a PC", wide) { openPairing() }
-        else -> Raised("Wake", wide) { Model.wake(pc) }
+    Chip(Icons.ADD, "Pair a PC", null, null) { openPairing() }
+}
+
+@Composable
+private fun Chip(icon: String, name: String, about: String?, chosen: Boolean?, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val press = if (chosen == null) {
+        Modifier.clickable(source, null, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier.selectable(chosen, source, null, role = Role.RadioButton, onClick = onClick)
     }
-    val others = Model.devices.filter { it != pc }
-    if (others.isNotEmpty()) {
-        Words("Your other PCs", Modifier.padding(top = 22.dp), size = 14.sp, color = Look.quiet)
-        for (other in others.take(3)) {
-            Raised(other.name, Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                Model.choices.last = other.id
-                Model.problem = null
-            }
+    Row(
+        Modifier
+            .ring(focused, 16.dp)
+            .background(if (chosen == true) Look.soft else Color.Transparent, RoundedCornerShape(16.dp))
+            .then(press)
+            .heightIn(min = 54.dp)
+            .padding(13.dp, 4.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(icon, 24.dp)
+        Column {
+            Words(name, Modifier.widthIn(max = 190.dp), size = 15.sp, lines = 1)
+            if (about != null) Words(about, size = 13.sp, color = Look.quiet, lines = 1)
         }
     }
 }
@@ -227,28 +259,81 @@ fun openPairing() {
  * ring begins at [start], or at the top.
  */
 @Composable
-fun AnyPage(title: String?, brand: Brand, back: () -> Unit, start: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) =
-    if (Model.tv) TvPage(title, brand, back, start, content) else Page(title ?: "", back, content)
+fun AnyPage(
+    title: String?,
+    brand: Brand,
+    back: () -> Unit,
+    start: FocusRequester? = null,
+    jump: List<String> = emptyList(),
+    content: @Composable ColumnScope.() -> Unit,
+) = if (Model.tv) TvPage(title, brand, back, start, content) else Page(title ?: "", back, jump, content)
 
-/** A page with a title and a way back. */
+/** Where the sections of a page begin, so that one can jump there. */
+private val LocalSpots = compositionLocalOf<MutableMap<String, Int>?> { null }
+
+/** A page with a title and a way back in the landscape, and all else on a sheet. It can [jump] to its sections. */
 @Composable
-fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun Page(title: String, back: () -> Unit, jump: List<String> = emptyList(), content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = back)
-    Box(Modifier.fillMaxSize().background(Look.ground), Alignment.TopCenter) {
+    val pc = Model.chosen
+    val asleep = Model.sleeps(pc)
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val hills = listOf(84.dp, 108.dp, 132.dp, 152.dp).map { top + it }
+    val spots = remember { mutableMapOf<String, Int>() }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+        // Over the PC, where no title goes.
+        Behind(Scene(0.87f, if (asleep) maxHeight + 60.dp else top + 36.dp, hills, asleep, 25.dp))
+        Box(Modifier.fillMaxWidth().padding(top = top).height(162.dp)) {
+            Row(Modifier.padding(start = 16.dp, top = 4.dp, end = 152.dp), Arrangement.spacedBy(12.dp)) {
+                IconButton(Icons.BACK, "Back", onClick = back)
+                InInk(Look.onSky) { Title(title, Modifier.padding(top = 9.dp).semantics { heading() }, 26.sp, 3) }
+            }
+            PcPicture(pc?.name ?: "A PC", lastPicture(pc), asleep, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp).size(124.dp, 84.dp))
+        }
         Column(
-            Modifier
-                .safeDrawingPadding()
-                .imePadding()
-                .widthIn(max = 560.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp, 8.dp),
+            Modifier.risen().padding(top = top + 162.dp).fillMaxSize().background(Look.ground, Look.dock).imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            IconButton(Icons.BACK, "Back", Modifier.size(48.dp), size = 28.dp, onClick = back)
-            Title(title, Modifier.padding(top = 10.dp, bottom = 14.dp))
-            content()
+            if (jump.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 9.dp, top = 10.dp, end = 9.dp)) {
+                    for (name in jump) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(role = Role.Button) { scope.launch { scroll.animateScrollTo(spots[name] ?: 0) } }
+                                .heightIn(min = 46.dp)
+                                .padding(horizontal = 11.dp),
+                            Alignment.Center,
+                        ) { Words(name, size = 15.sp, color = Look.quiet, lines = 1) }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalSpots provides spots) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(scroll)
+                        .wrapContentWidth()
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .padding(20.dp, 20.dp, 20.dp, 40.dp)
+                        .navigationBarsPadding(),
+                    content = content,
+                )
+            }
         }
     }
+}
+
+/** Comes up a little when it appears. */
+@Composable
+fun Modifier.risen(): Modifier {
+    val away = remember { Animatable(1f) }
+    LaunchedEffect(Unit) { away.animateTo(0f, tween(280, easing = SETTLE)) }
+    return graphicsLayer { translationY = 40.dp.toPx() * away.value }
 }
 
 @Composable
@@ -260,24 +345,38 @@ fun Field(
     done: () -> Unit,
     change: (String) -> Unit,
 ) {
-    if (Model.tv) return TvField(value, hint, modifier, options.keyboardType == KeyboardType.NumberPassword, done, change)
+    val digits = options.keyboardType == KeyboardType.NumberPassword
+    if (Model.tv) return TvField(value, hint, modifier, digits, done, change)
     BasicTextField(
         value,
         change,
-        modifier
+        (if (digits) modifier else modifier.background(Look.soft, RoundedCornerShape(25.dp)).padding(20.dp, 14.dp))
             .fillMaxWidth()
-            .background(Look.deep, Look.corner)
-            .border(1.dp, Color(0xff8d5f7c), Look.corner)
-            .padding(18.dp, 16.dp)
             .semantics { contentDescription = hint },
-        textStyle = TextStyle(Look.text, 18.sp, fontFamily = Look.plain),
-        cursorBrush = SolidColor(Look.accent),
+        textStyle = TextStyle(if (digits) Color.Transparent else Look.text, 17.sp, fontFamily = Look.plain),
+        cursorBrush = SolidColor(if (digits) Color.Transparent else Look.accent),
         singleLine = true,
         keyboardOptions = options,
         keyboardActions = KeyboardActions { done() },
     ) { field ->
-        if (value.isEmpty()) Words(hint, size = 18.sp, color = Look.quiet)
+        if (digits) Digits(value, true) else if (value.isEmpty()) Words(hint, size = 17.sp, color = Look.quiet)
         field()
+    }
+}
+
+/** The six digits of a code. The next one has a frame. */
+@Composable
+private fun Digits(code: String, typing: Boolean) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(7.dp)) {
+    for (i in 0..5) {
+        val next = typing && i == code.length
+        Box(
+            Modifier
+                .weight(1f)
+                .height(58.dp)
+                .background(Look.soft, RoundedCornerShape(16.dp))
+                .border(2.dp, if (next) Look.accent else Color.Transparent, RoundedCornerShape(16.dp)),
+            Alignment.Center,
+        ) { Title(code.getOrNull(i)?.toString() ?: "", size = 27.sp, lines = 1) }
     }
 }
 
@@ -303,20 +402,13 @@ private fun TvField(value: String, hint: String, modifier: Modifier, digits: Boo
         }
     }
     LaunchedEffect(Unit) { if (digits) Board.open(sink) }
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(Look.deep, Look.corner)
-            .border(1.dp, Color(0xff8d5f7c), Look.corner)
-            .ring(focused)
-            .clickable(source, null, role = Role.Button) { Board.open(sink) }
-            .semantics { contentDescription = hint }
-            .padding(18.dp, 14.dp),
-    ) {
-        val typing = Board.sink === sink
-        if (value.isEmpty() && !typing) Words(hint, size = 18.sp, color = Look.quiet)
-        Words(value, size = 18.sp, lines = 1)
-        if (typing) Words("|", size = 18.sp, color = Look.accent)
+    val typing = Board.sink === sink
+    val press = Modifier.clickable(source, null, role = Role.Button) { Board.open(sink) }.semantics { contentDescription = hint }
+    if (digits) return Box(modifier.ring(focused).then(press)) { Digits(value, typing) }
+    Row(modifier.fillMaxWidth().ring(focused, 25.dp).background(Look.soft, RoundedCornerShape(25.dp)).then(press).padding(20.dp, 13.dp)) {
+        if (value.isEmpty() && !typing) Words(hint, size = 17.sp, color = Look.quiet)
+        Words(value, size = 17.sp, lines = 1)
+        if (typing) Words("|", size = 17.sp, color = Look.accent)
     }
 }
 
@@ -339,20 +431,20 @@ fun PairPage(brand: Brand) {
     if (chosen == null) {
         AnyPage("Pair a PC", brand, back) {
             val new = Model.found.values.filter { pc -> Model.devices.none { it.id == pc.id } }
-            if (new.isEmpty()) {
-                Words("Looking for PCs on this network. Tether has to be open on the PC, with \"Allow connections\" on.", color = Look.quiet)
-            } else {
-                Words("Choose your PC.", color = Look.quiet)
-            }
+            Section("Choose your PC", true)
+            Words("Tether has to be open on the PC, with \"Allow connections\" on.", size = 15.sp, color = Look.quiet)
+            if (new.isEmpty()) Entry("Looking for PCs", "On this network", PanelIcons.BUSY) {}
             for (pc in new.sortedBy { it.name }) {
-                Raised(pc.name, Modifier.fillMaxWidth().padding(top = 14.dp), main = new.size == 1) { target = pc }
+                Entry(pc.name, "On this network", Icons.PC) {
+                    Pill("Choose", main = new.size == 1, small = true) { target = pc }
+                }
             }
-            Words("It is not in the list?", Modifier.padding(top = 34.dp, bottom = 4.dp), weight = 600)
-            Words("Type its address. With Tailscale, that is the PC's name or number there.", Modifier.padding(bottom = 12.dp), size = 14.sp, color = Look.quiet)
+            Section("It is not in the list?")
+            Words("Type its address. With Tailscale, that is the PC's name or number there.", Modifier.padding(bottom = 12.dp), size = 15.sp, color = Look.quiet)
             val go = { if (address.isNotBlank()) target = Pc(address.trim(), address.trim()) }
             val uri = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)
             Field(address, "Address", options = uri, done = go) { address = it.take(100) }
-            Raised("Continue", Modifier.fillMaxWidth().padding(top = 14.dp), enabled = address.isNotBlank(), onClick = go)
+            Pill("Continue", Modifier.fillMaxWidth().padding(top = 12.dp), enabled = address.isNotBlank(), onClick = go)
         }
         return
     }
@@ -363,7 +455,7 @@ fun PairPage(brand: Brand) {
             withFrameNanos {}
             field.requestFocus()
         }
-        Words("On the PC, choose \"Show a code\" next to \"Pairing code\", and type the six digits here.", Modifier.padding(bottom = 16.dp), color = Look.quiet)
+        Words("On the PC, choose \"Show a code\" next to \"Pairing code\", and type the six digits here.", Modifier.padding(bottom = 18.dp), color = Look.quiet)
         val busy = Model.pairing == Pairing.Busy
         val go = {
             if (code.length == 6 && !busy) {
@@ -389,11 +481,11 @@ fun PairPage(brand: Brand) {
             if (Model.pairing is Pairing.Failed) Model.pairing = Pairing.Idle
         }
         (Model.pairing as? Pairing.Failed)?.let {
-            Words(it.reason, Modifier.padding(top = 12.dp), color = Look.accent)
+            Words(it.reason, Modifier.padding(top = 14.dp), color = Look.bad)
         }
-        Raised(
+        Pill(
             if (busy) "Pairing" else "Pair",
-            Modifier.fillMaxWidth().padding(top = 16.dp),
+            Modifier.fillMaxWidth().padding(top = 20.dp),
             main = true,
             enabled = code.length == 6 && !busy,
             onClick = go,
@@ -406,77 +498,78 @@ fun Slider(name: String, shown: String, value: Float, range: ClosedFloatingPoint
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val span = range.endInclusive - range.start
-    Column(Modifier.padding(vertical = 10.dp)) {
-        Row {
-            Words(name, Modifier.weight(1f), weight = 600)
-            Words(shown, color = Look.quiet)
+    Column(Modifier.fillMaxWidth().underline().padding(top = 11.dp, bottom = 3.dp)) {
+        Words(name, weight = 600)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(46.dp)
+                    .semantics {
+                        contentDescription = name
+                        progressBarRangeInfo = ProgressBarRangeInfo(value, range)
+                        setProgress { change(it.coerceIn(range)); true }
+                    }
+                    .ring(focused)
+                    .onKeyEvent {
+                        val by = when (it.key) {
+                            androidx.compose.ui.input.key.Key.DirectionLeft -> -span / 20
+                            androidx.compose.ui.input.key.Key.DirectionRight -> span / 20
+                            else -> return@onKeyEvent false
+                        }
+                        if (it.type == KeyEventType.KeyDown) change((value + by).coerceIn(range))
+                        true
+                    }
+                    .focusable(interactionSource = source)
+                    .pointerInput(range) {
+                        detectTapGestures { change(range.start + span * (it.x / size.width).coerceIn(0f, 1f)) }
+                    }
+                    .pointerInput(range) {
+                        detectHorizontalDragGestures { point, _ ->
+                            change(range.start + span * (point.position.x / size.width).coerceIn(0f, 1f))
+                        }
+                    }
+                    .drawBehind { track((value - range.start) / span) },
+            )
+            Words(shown, Modifier.widthIn(min = 64.dp), weight = 600, align = TextAlign.End, lines = 1)
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(40.dp)
-                .semantics {
-                    contentDescription = name
-                    progressBarRangeInfo = ProgressBarRangeInfo(value, range)
-                    setProgress { change(it.coerceIn(range)); true }
-                }
-                .ring(focused)
-                .onKeyEvent {
-                    val by = when (it.key) {
-                        androidx.compose.ui.input.key.Key.DirectionLeft -> -span / 20
-                        androidx.compose.ui.input.key.Key.DirectionRight -> span / 20
-                        else -> return@onKeyEvent false
-                    }
-                    if (it.type == KeyEventType.KeyDown) change((value + by).coerceIn(range))
-                    true
-                }
-                .focusable(interactionSource = source)
-                .pointerInput(range) {
-                    detectTapGestures { change(range.start + span * (it.x / size.width).coerceIn(0f, 1f)) }
-                }
-                .pointerInput(range) {
-                    detectHorizontalDragGestures { point, _ ->
-                        change(range.start + span * (point.position.x / size.width).coerceIn(0f, 1f))
-                    }
-                }
-                .padding(horizontal = if (Model.tv) 10.dp else 0.dp)
-                .drawBehind {
-                    val line = 5.dp.toPx()
-                    val radius = 11.dp.toPx()
-                    val at = radius + (size.width - 2 * radius) * (value - range.start) / span
-                    val top = (size.height - line) / 2
-                    val round = CornerRadius(line)
-                    drawRoundRect(Look.soft, Offset(0f, top), Size(size.width, line), round)
-                    drawRoundRect(Look.accent, Offset(0f, top), Size(at, line), round)
-                    drawCircle(Look.accent, radius, Offset(at, size.height / 2))
-                },
-        )
     }
 }
 
+/** The title of a part of a page. */
 @Composable
-private fun Section(name: String) = Title(name, Modifier.padding(top = 26.dp, bottom = 4.dp), size = 24.sp)
+fun Section(name: String, first: Boolean = false) {
+    val spots = LocalSpots.current
+    Title(
+        name,
+        Modifier
+            .onGloballyPositioned { spots?.set(name, it.positionInParent().y.roundToInt()) }
+            .padding(top = if (first) 0.dp else 28.dp, bottom = 4.dp)
+            .semantics { heading() },
+        size = 21.sp,
+    )
+}
 
 @Composable
 fun SettingsPage(brand: Brand) {
     val choices = Model.choices
-    AnyPage(if (Model.tv) null else "Settings", brand, { Model.screen = Screen.Home }) {
+    val jump = listOf("Gamepad", "Trackpad", "Picture and sound", "Paired PCs")
+    AnyPage(if (Model.tv) null else "Settings", brand, { Model.screen = Screen.Home }, jump = jump) {
         if (!Model.tv) TouchSettings()
-        Section("Picture and sound")
+        Section("Picture and sound", Model.tv)
         if (Model.tv) {
             Choice("The PC's screen", listOf(false to "As it is", true to "In this TV's size"), choices.match) { choices.match = it }
         }
         PictureSettings()
         Section("Paired PCs")
         PairedPcs()
-        Spacer(Modifier.height(40.dp))
     }
 }
 
 @Composable
 private fun TouchSettings() {
     val choices = Model.choices
-    Section("Gamepad")
+    Section("Gamepad", true)
     Switch("On-screen gamepad", "It also hides by itself while a real controller is connected", choices.showPad) { choices.showPad = it }
     if (choices.showPad) Switch("Joysticks", "Off leaves only the buttons on the screen", choices.sticks) { choices.sticks = it }
     Choice("Buttons", listOf(false to "Around the game", true to "Over the game"), choices.over) { choices.over = it }
@@ -485,8 +578,10 @@ private fun TouchSettings() {
         Slider("See-through", "${100 - (choices.padSolid * 100).toInt()} %", 1 - choices.padSolid, 0.1f..0.9f) { choices.padSolid = 1 - it }
     }
     Switch("Vibration", "The phone buzzes with the buttons and the game", choices.vibrate) { choices.vibrate = it }
-    Raised("Move the buttons", Modifier.fillMaxWidth().padding(top = 10.dp)) { Model.screen = Screen.MoveButtons }
-    Raised("Real controllers", Modifier.fillMaxWidth().padding(top = 14.dp)) { Model.screen = Screen.Controller }
+    Row(Modifier.padding(top = 14.dp), Arrangement.spacedBy(10.dp)) {
+        Pill("Move buttons", Modifier.weight(1f)) { Model.screen = Screen.MoveButtons }
+        Pill("Controllers", Modifier.weight(1f)) { Model.screen = Screen.Controller }
+    }
 
     Section("Trackpad")
     Slider("Speed", "${(choices.speed * 100).toInt()} %", choices.speed, 0.4f..2.5f) { choices.speed = it }
@@ -499,6 +594,7 @@ private fun PictureSettings() {
         "Most data per second",
         listOf(0 to "Auto", 10 to "10", 20 to "20", 40 to "40", 80 to "80 Mbit"),
         choices.mbps,
+        "Auto adapts to the network.",
     ) { choices.mbps = it }
     Choice("Pictures per second", listOf(0 to "As the screen", 60 to "60", 30 to "30"), choices.fps) { choices.fps = it }
     Switch("Sound", "Play the PC's sound here", choices.sound) { choices.sound = it }
@@ -514,12 +610,14 @@ private fun PairedPcs() {
     Words("Away from home, a PC can still be woken if another PC with Tether is awake there and paired with both.", Modifier.padding(vertical = 6.dp), size = 14.sp, color = Look.quiet)
     for (pc in Model.devices) {
         var sure by remember(pc) { mutableStateOf(false) }
-        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Words(pc.name, Modifier.weight(1f).padding(end = 12.dp), weight = 600, lines = 1)
-            Raised(if (sure) "Really forget" else "Forget") {
-                if (sure) Model.forget(pc) else sure = true
+        Entry(pc.name, if (sure) "It then needs a new code." else stateOf(pc), Icons.PC.takeIf { !sure }) {
+            if (sure) {
+                Pill("Keep", small = true) { sure = false }
+                Pill("Really forget", small = true, bad = true) { Model.forget(pc) }
+            } else {
+                Pill("Forget", small = true) { sure = true }
             }
         }
     }
-    Raised("Pair a PC", Modifier.fillMaxWidth().padding(top = 10.dp)) { openPairing() }
+    Pill("Pair a PC", Modifier.padding(top = 14.dp), icon = Icons.ADD) { openPairing() }
 }

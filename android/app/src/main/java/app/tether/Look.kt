@@ -1,45 +1,59 @@
 package app.tether
 
+import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -53,17 +67,72 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlin.math.min
+
+/** One set of colours. The [sky] goes from its top down to the nearest hill, and so does the [wall]. */
+class Colours(
+    val ground: Color,
+    val text: Color,
+    val quiet: Color,
+    val soft: Color,
+    val line: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val bad: Color,
+    val bezel: Color,
+    val metal: Color,
+    val sun: Color,
+    val onSky: Color,
+    val sky: List<Color>,
+    val wall: List<Color>,
+)
+
+private fun colours(vararg all: Long) = all.map(::Color)
+
+private val light = Colours(
+    ground = Color(0xfff8ece6), text = Color(0xff33202f), quiet = Color(0xff715366), soft = Color(0xffecd8d0),
+    line = Color(0xffead5cc), accent = Color(0xffb0375a), onAccent = Color.White, bad = Color(0xffa3261f),
+    bezel = Color(0xff2e1d2b), metal = Color(0xff4d3447), sun = Color(0xfffff3df), onSky = Color(0xff33202f),
+    sky = colours(0xfffbcdb6, 0xffee9d96, 0xffcd6c86, 0xff94467a, 0xff5a2a5c),
+    wall = colours(0xfff59b8b, 0xffd9738a, 0xffa94c78, 0xff6d2f63, 0xff3f1d47),
+)
+private val dark = Colours(
+    ground = Color(0xff2a1c2b), text = Color(0xfffbeee8), quiet = Color(0xffc9adbd), soft = Color(0xff443145),
+    line = Color(0xff40303f), accent = Color(0xffffb199), onAccent = Color(0xff3a1420), bad = Color(0xffff9d92),
+    bezel = Color(0xff0f0910), metal = Color(0xff0f0910), sun = Color(0xffffd9a8), onSky = Color(0xfffbeee8),
+    sky = colours(0xff54305c, 0xff7d3a67, 0xff5b2857, 0xff3e1c46, 0xff260f31),
+    wall = colours(0xff8a4a70, 0xffa14478, 0xff6b2d63, 0xff45204f, 0xff260f31),
+)
 
 /** The colours and shapes of `DESIGN.md`. */
 object Look {
-    val ground = Color(0xff2a1c2b)
-    val deep = Color(0xff1e131f)
-    val text = Color(0xfffff4ee)
-    val quiet = Color(0xffdcc3cf)
-    val soft = Color(0xff4b3449)
-    val accent = Color(0xffffb199)
-    val onAccent = Color(0xff3a1420)
-    val corner = RoundedCornerShape(14.dp)
+    /** Follows Android. TVs stay dark, since they are watched in the evening. */
+    var isDark by mutableStateOf(true)
+    private val now get() = if (isDark) dark else light
+
+    val ground get() = now.ground
+    val text get() = now.text
+    val quiet get() = now.quiet
+    val soft get() = now.soft
+    val line get() = now.line
+    val accent get() = now.accent
+    val onAccent get() = now.onAccent
+    val bad get() = now.bad
+    val bezel get() = now.bezel
+    val metal get() = now.metal
+    val sun get() = now.sun
+    val sky get() = now.sky
+    val wall get() = now.wall
+
+    /** Words on the sky, and on the dark hills further down. */
+    val onSky get() = if (Sky.scene.asleep) onHill else now.onSky
+    val onHill = Color(0xfffbeee8)
+
+    /** The sky while the PC sleeps is the same in both. */
+    val night = colours(0xff241a38, 0xff2f2046, 0xff271a3b, 0xff1d132e, 0xff140d21)
+    val corner = RoundedCornerShape(18.dp)
+    val card = RoundedCornerShape(26.dp)
+    val dock = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
     @OptIn(ExperimentalTextApi::class)
     val plain = FontFamily(
@@ -97,16 +166,25 @@ object Icons {
     const val VIEW = "M4 7h10v8H4ZM10 15v3h10v-8h-6"
     const val BACK = "M14 6l-6 6 6 6"
     const val MORE = "M6 12h.01M12 12h.01M18 12h.01"
+    const val PC = "M3 4h18v12.5H3ZM12 16.5v3.5M7 20h10"
+    const val ADD = "M12 5v14M5 12h14"
+    const val TRACKPAD = "M8 4h8a2.5 2.5 0 0 1 2.5 2.5v11A2.5 2.5 0 0 1 16 20H8a2.5 2.5 0 0 1-2.5-2.5v-11A2.5 2.5 0 0 1 8 4ZM5.5 14h13M12 14v6"
     const val GEAR = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM12 3v3M12 18v3M3 12h3M18 12h3" +
         "M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"
 }
+
+/** The colour of words and drawings where that is not the usual one, as on the sky. */
+val LocalInk = compositionLocalOf<Color?> { null }
+
+@Composable
+fun InInk(color: Color, content: @Composable () -> Unit) = CompositionLocalProvider(LocalInk provides color, content = content)
 
 @Composable
 fun Words(
     text: String,
     modifier: Modifier = Modifier,
     size: TextUnit = 16.sp,
-    color: Color = Look.text,
+    color: Color = LocalInk.current ?: Look.text,
     weight: Int = 400,
     align: TextAlign = TextAlign.Start,
     lines: Int = Int.MAX_VALUE,
@@ -126,17 +204,24 @@ fun Words(
 )
 
 @Composable
-fun Title(text: String, modifier: Modifier = Modifier, size: TextUnit = 34.sp, lines: Int = 2) =
+fun Title(
+    text: String,
+    modifier: Modifier = Modifier,
+    size: TextUnit = 34.sp,
+    lines: Int = 2,
+    align: TextAlign = TextAlign.Start,
+    color: Color = LocalInk.current ?: Look.text,
+) =
     BasicText(
         text,
         modifier,
-        TextStyle(Look.text, size, fontFamily = Look.title, lineHeight = 1.08.em),
+        TextStyle(color, size, textAlign = align, fontFamily = Look.title, lineHeight = 1.08.em),
         maxLines = lines,
         overflow = TextOverflow.Ellipsis,
     )
 
 @Composable
-fun Icon(path: String, size: Dp, color: Color = Look.text, width: Float = 1.7f) {
+fun Icon(path: String, size: Dp, color: Color = LocalInk.current ?: Look.text, width: Float = 1.7f) {
     val shape = remember(path) { PathParser().parsePathString(path).toPath() }
     Canvas(Modifier.size(size)) {
         scale(this.size.width / 24, Offset.Zero) {
@@ -145,61 +230,68 @@ fun Icon(path: String, size: Dp, color: Color = Look.text, width: Float = 1.7f) 
     }
 }
 
-/** A white ring, so that a controller's user sees where they are. */
-fun Modifier.ring(focused: Boolean, shape: Shape = Look.corner) =
-    if (focused) border(3.dp, Look.text, shape) else this
+/** A ring with some space around the thing, so that a controller's user sees where they are. */
+fun Modifier.ring(focused: Boolean, round: Dp = 18.dp) = if (!focused) this else drawBehind {
+    val out = 4.5.dp.toPx()
+    val corner = minOf(round.toPx(), size.minDimension / 2) + out
+    drawRoundRect(
+        Look.text, Offset(-out, -out), Size(size.width + 2 * out, size.height + 2 * out),
+        CornerRadius(corner), style = Stroke(3.dp.toPx()),
+    )
+}
 
-/** A raised button that sinks when it is pressed. One per screen is [main]. */
+/**
+ * A button with words. One per screen is [main]. [on] is for those that stay in, such as mute, and
+ * [bad] for what one could regret.
+ */
 @Composable
-fun Raised(
+fun Pill(
     text: String,
     modifier: Modifier = Modifier,
     main: Boolean = false,
+    on: Boolean? = null,
     enabled: Boolean = true,
+    icon: String? = null,
+    small: Boolean = false,
+    bad: Boolean = false,
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val focused by source.collectIsFocusedAsState()
-    val colors = if (main) {
-        listOf(Color(0xffffc4b0), Color(0xffff9f86))
-    } else {
-        listOf(Color(0xff6a4a66), Color(0xff503650))
-    }
-    val edge = if (main) Color(0xffa8485c) else Color(0xff1c0f1e)
-    val rim = if (main) Color(0xffffe6da) else Color(0xffa07c98)
-    Box(
+    val lit = main || on == true
+    val color = if (lit) Look.onAccent else if (bad) Look.bad else Look.text
+    Row(
         modifier
             .alpha(if (enabled) 1f else 0.45f)
-            .drawBehind {
-                val round = CornerRadius(14.dp.toPx())
-                drawRoundRect(edge, Offset(0f, 4.dp.toPx()), size, round)
-            }
-            .offset(y = if (pressed) 3.dp else 0.dp)
-            .background(Brush.verticalGradient(colors), Look.corner)
-            .drawBehind {
-                val line = 1.dp.toPx()
-                val round = CornerRadius(14.dp.toPx())
-                val fade = Brush.verticalGradient(listOf(rim, Color.Transparent), 0f, size.height / 2)
-                drawRoundRect(fade, Offset(line, line), Size(size.width - 2 * line, size.height), round, style = Stroke(1.5f * line))
-            }
-            .ring(focused)
+            .ring(focused, 40.dp)
+            .background(if (lit) Look.accent else Look.soft, RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
+            .background(if (pressed) color.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(source, null, enabled, role = Role.Button, onClick = onClick)
-            .padding(PaddingValues(18.dp, 15.dp)),
-        Alignment.Center,
+            .semantics { if (on != null) stateDescription = if (on) "On" else "Off" }
+            .defaultMinSize(minWidth = 56.dp, minHeight = if (small) 46.dp else if (main) 54.dp else 50.dp)
+            .padding(horizontal = if (small) 16.dp else 18.dp, vertical = 6.dp),
+        Arrangement.Center,
+        Alignment.CenterVertically,
     ) {
-        Words(text, size = 17.sp, color = if (main) Look.onAccent else Look.text, weight = if (main) 600 else 500, lines = 1)
+        if (icon != null) {
+            Icon(icon, 22.dp, color)
+            Spacer(Modifier.width(9.dp))
+        }
+        Words(text, size = if (small) 15.sp else if (main) 17.sp else 16.sp, color = color, weight = if (lit) 600 else 500, lines = 1)
     }
 }
 
+/** A round button. Without a [ground] of its own it is one that lies on the landscape. */
 @Composable
 fun IconButton(
     icon: String,
     name: String,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.size(48.dp),
     on: Boolean = false,
-    ground: Color = Color.Transparent,
-    size: Dp = 26.dp,
+    ground: Color = Look.ground,
+    size: Dp = 24.dp,
     onClick: () -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -207,110 +299,99 @@ fun IconButton(
     val shape = RoundedCornerShape(50)
     Box(
         modifier
+            .ring(focused, 40.dp)
             .background(if (on) Look.accent else ground, shape)
-            .ring(focused, shape)
+            .clip(shape)
             .clickable(source, null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = name },
         Alignment.Center,
     ) { Icon(icon, size, if (on) Look.onAccent else Look.text) }
 }
 
+/** The thin line below one row of a list. */
+fun Modifier.underline() = drawBehind {
+    val line = 1.dp.toPx()
+    drawRect(Look.line, Offset(0f, size.height - line), Size(size.width, line))
+}
+
+/** One row of a list: what it is, more about it, and what can be done. */
+@Composable
+fun Entry(name: String, about: String = "", icon: String? = null, modifier: Modifier = Modifier, end: @Composable RowScope.() -> Unit) = Row(
+    modifier.fillMaxWidth().underline().heightIn(min = 62.dp).padding(vertical = 9.dp),
+    Arrangement.spacedBy(10.dp),
+    Alignment.CenterVertically,
+) {
+    if (icon != null) Icon(icon, 24.dp)
+    Column(Modifier.weight(1f)) {
+        Words(name, weight = 600, lines = 2)
+        if (about.isNotEmpty()) Words(about, size = 14.sp, color = Look.quiet)
+    }
+    end()
+}
+
 @Composable
 fun Switch(name: String, explanation: String, on: Boolean, change: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .ring(focused)
-            .clickable(source, null, role = Role.Switch) { change(!on) }
-            .padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Words(name, weight = 600)
-            if (explanation.isNotEmpty()) Words(explanation, size = 14.sp, color = Look.quiet)
-        }
+    val at by animateFloatAsState(if (on) 1f else 0f, tween(150), label = "switch")
+    Entry(name, explanation, modifier = Modifier.ring(focused).toggleable(on, source, null, role = Role.Switch, onValueChange = change)) {
         // The knob's place says it as well as the colour.
-        Canvas(Modifier.size(46.dp, 27.dp)) {
-            val round = CornerRadius(size.height / 2)
-            drawRoundRect(if (on) Look.accent else Look.soft, cornerRadius = round)
-            val x = if (on) size.width - size.height / 2 else size.height / 2
-            drawCircle(if (on) Look.onAccent else Look.quiet, size.height * 0.37f, Offset(x, size.height / 2))
+        Canvas(Modifier.size(50.dp, 30.dp)) {
+            drawRoundRect(if (on) Look.accent else Look.soft, cornerRadius = CornerRadius(size.height / 2))
+            val x = size.height / 2 + (size.width - size.height) * at
+            drawCircle(if (on) Look.onAccent else Look.quiet, 11.dp.toPx(), Offset(x, size.height / 2))
+        }
+    }
+}
+
+/** A few choices side by side, on [ground]. The chosen one lies on [lit]. */
+@Composable
+fun <T> Pills(
+    options: List<Pair<T, String>>,
+    chosen: T,
+    modifier: Modifier = Modifier,
+    ground: Color = Look.soft,
+    lit: Color = Look.ground,
+    role: Role = Role.RadioButton,
+    choose: (T) -> Unit,
+) = Row(modifier.background(ground, RoundedCornerShape(50)).padding(4.dp), Arrangement.spacedBy(2.dp)) {
+    for ((value, label) in options) {
+        val source = remember { MutableInteractionSource() }
+        val focused by source.collectIsFocusedAsState()
+        val on = value == chosen
+        Box(
+            Modifier
+                .weight(1f, fill = role == Role.RadioButton)
+                .ring(focused, 40.dp)
+                .background(if (on) lit else Color.Transparent, RoundedCornerShape(50))
+                .selectable(on, source, null, role = role) { choose(value) }
+                .heightIn(min = 44.dp)
+                .padding(horizontal = if (role == Role.RadioButton) 6.dp else 20.dp),
+            Alignment.Center,
+        ) {
+            Words(label, size = 15.sp, color = if (on) Look.text else Look.quiet, weight = if (on) 600 else 400, lines = 1)
         }
     }
 }
 
 /** One of a few choices. */
 @Composable
-fun <T> Choice(name: String, options: List<Pair<T, String>>, chosen: T, choose: (T) -> Unit) {
-    Column(Modifier.padding(vertical = 10.dp)) {
+fun <T> Choice(name: String, options: List<Pair<T, String>>, chosen: T, about: String = "", choose: (T) -> Unit) {
+    Column(Modifier.fillMaxWidth().underline().padding(vertical = 11.dp)) {
         Words(name, weight = 600)
-        Row(
-            Modifier
-                .padding(top = 8.dp)
-                .fillMaxWidth()
-                .background(Look.deep, Look.corner)
-                .padding(4.dp),
-        ) {
-            for ((value, label) in options) {
-                val source = remember { MutableInteractionSource() }
-                val focused by source.collectIsFocusedAsState()
-                val on = value == chosen
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .background(if (on) Look.accent else Color.Transparent, RoundedCornerShape(11.dp))
-                        .ring(focused, RoundedCornerShape(11.dp))
-                        .clickable(source, null, role = Role.RadioButton) { choose(value) }
-                        .semantics { if (on) contentDescription = "$label, chosen" }
-                        .padding(vertical = 11.dp),
-                    Alignment.Center,
-                ) {
-                    Words(label, size = 14.sp, color = if (on) Look.onAccent else Look.text, weight = if (on) 600 else 400, lines = 1)
-                }
-            }
-        }
+        if (about.isNotEmpty()) Words(about, size = 14.sp, color = Look.quiet)
+        Pills(options, chosen, Modifier.fillMaxWidth().padding(top = 8.dp), choose = choose)
     }
 }
 
-/** Tether's evening. [shift] moves the sun to the left, in 1600ths of the picture's width. */
-@Composable
-fun Wallpaper(modifier: Modifier = Modifier, shift: Float = 0f, shade: Float = 0.5f) {
-    val hills = remember {
-        listOf(
-            "M0 420C160 330 300 360 460 440S700 590 860 520 1120 330 1330 330 1520 380 1600 420V900H0Z",
-            "M0 600C200 540 420 600 640 570S1000 480 1200 510 1460 580 1600 560V900H0Z",
-            "M0 700C260 640 520 730 800 700S1300 610 1600 680V900H0Z",
-            "M0 800C240 730 560 810 860 800S1380 790 1600 750V900H0Z",
-        ).map { PathParser().parsePathString(it).toPath() }
-    }
-    Canvas(modifier) {
-        drawRect(
-            Brush.verticalGradient(
-                0f to Color(0xff4b2a55), 0.45f to Color(0xff9a4767), 0.75f to Color(0xffe58a78),
-            ),
-        )
-        val by = maxOf(size.width / 1600, size.height / 900)
-        val free = 1600 * by - size.width
-        withTransform({
-            translate(-(free / 2 + shift * by).coerceIn(0f, free), (size.height - 900 * by) / 2)
-            scale(by, by, Offset.Zero)
-        }) {
-            val sun = Offset(1130f, 330f)
-            drawCircle(Color(0x29ffd9a0), 190f, sun)
-            drawCircle(Color(0xffffd9a0), 112f, sun)
-            drawPath(hills[0], Brush.verticalGradient(listOf(Color(0xffa4456f), Color(0xff7a3263)), 330f, 900f))
-            drawPath(hills[1], Color(0xff5d2859))
-            drawPath(hills[2], Color(0xff3d1a43))
-            drawPath(hills[3], Color(0xff23102a))
-        }
-        drawRect(
-            Brush.verticalGradient(
-                0f to Color(0xff1e0e22).copy(alpha = shade * 0.4f),
-                0.6f to Color(0xff1e0e22).copy(alpha = shade),
-                1f to Color(0xff1e0e22).copy(alpha = minOf(1f, shade * 1.9f)),
-            ),
-        )
-    }
+/** The line and the knob of a slider that is [full] up to there. */
+fun DrawScope.track(full: Float, small: Boolean = false, knob: Boolean = true) {
+    val line = (if (small) 6.dp else 8.dp).toPx()
+    val radius = (if (small) 8.dp else 12.dp).toPx()
+    val at = radius + (size.width - 2 * radius) * full.coerceIn(0f, 1f)
+    val top = (size.height - line) / 2
+    val round = CornerRadius(line)
+    drawRoundRect(Look.soft, Offset(0f, top), Size(size.width, line), round)
+    drawRoundRect(Look.accent, Offset(0f, top), Size(at, line), round)
+    if (knob) drawCircle(Look.accent, radius, Offset(at, size.height / 2))
 }
