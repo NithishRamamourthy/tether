@@ -12,6 +12,7 @@ pub mod message;
 pub mod pipe;
 
 use crate::deck::{Rights, User};
+use crate::mice::Mice;
 use crate::settings::Settings;
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name, rights, vault};
@@ -43,6 +44,7 @@ struct Agent {
     restart: Notify,
     second: host::second::SecondMonitor,
     dismiss: Arc<Notify>,
+    mice: Arc<Mice>,
 }
 
 #[derive(Default)]
@@ -80,6 +82,8 @@ fn run_in(folder: PathBuf) -> crate::Result<()> {
         restart: Notify::new(),
         second: Default::default(),
         dismiss: Default::default(),
+        // The window asks how it is.
+        mice: Mice::new(|_| {}),
     });
     if agent.store.id()?.is_none() {
         return Err("there is no identity; turn the service off and on again in Tether".into());
@@ -154,6 +158,14 @@ impl Agent {
                 self.dismiss.notify_waiters();
                 Ok(Answer::Done)
             }
+            Request::PauseMouse(paused) => {
+                self.mice.ask(mouse::Request::Pause(paused));
+                Ok(Answer::Done)
+            }
+            Request::StopMouse => {
+                self.mice.stop();
+                Ok(Answer::Done)
+            }
             Request::ShowPin => match &lock(&self.state).node {
                 Some(node) => node.show_pin().map(|pin| Answer::Pin(pin.to_string())),
                 None => Ok(Answer::Failed("connections are not allowed now".into())),
@@ -174,15 +186,21 @@ impl Agent {
         };
         let devices = self.store.devices()?;
         let settings = lock(&self.settings).share_text();
+        let mouse = self.mice.now().filter(|now| now.connected);
         let state = lock(&self.state);
-        Ok(Answer::Status(Status {
+        Ok(Answer::Status(Box::new(Status {
             id,
             devices,
             viewed_by: state.viewed_by.clone(),
             problem: state.problem.clone(),
             paired: state.paired.clone(),
             settings,
-        }))
+            mouse: mouse.map(|now| message::Mouse {
+                id: now.id,
+                paused: now.paused,
+                there: now.there,
+            }),
+        })))
     }
 
     fn change_settings(&self, text: &str) -> net::Result<Answer> {
@@ -259,14 +277,28 @@ impl Agent {
                 })
             }
         };
+        let share_mouse = {
+            let (agent, own) = (self.clone(), node.id());
+            move |link: net::Mouse| {
+                agent.log(&format!("{} shares its mouse", link.device.name));
+                let settings = agent.clone();
+                let options = move || {
+                    let settings = lock(&settings.settings);
+                    // This process must not touch the clipboard, as above.
+                    (!settings.share_view_only).then(|| (settings.mouse_options(), false))
+                };
+                agent.mice.accept(link, own, options);
+            }
+        };
         let tell = {
             let agent = self.clone();
             move |notice| agent.notice(notice)
         };
         tokio::select! {
-            () = share::run(&mut events, options, User::SignedIn, rights, tell) => {}
+            () = share::run(&mut events, options, User::SignedIn, rights, share_mouse, tell) => {}
             () = self.restart.notified() => {}
         }
+        self.mice.stop();
         {
             let mut state = lock(&self.state);
             state.node = None;
@@ -335,6 +367,7 @@ mod tests {
             restart: Notify::new(),
             second: Default::default(),
             dismiss: Default::default(),
+            mice: Mice::new(|_| {}),
         }
     }
 

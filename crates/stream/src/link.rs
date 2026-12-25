@@ -40,6 +40,7 @@ pub struct Link {
     /// When anything authentic last arrived.
     heard: AtomicU64,
     stop: AtomicBool,
+    paused: AtomicBool,
     input: Mutex<Outbox>,
     /// The time of the newest status, to ignore ones that were overtaken.
     status_time: AtomicU64,
@@ -61,6 +62,7 @@ impl Link {
             totals: Mutex::default(),
             heard: AtomicU64::new(clock::now()),
             stop: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             input: Mutex::default(),
             status_time: AtomicU64::new(0),
         }
@@ -83,6 +85,9 @@ impl Link {
     }
 
     fn send_input(&self) {
+        if self.paused.load(Relaxed) {
+            return;
+        }
         let round_trip = lock(&self.clock).round_trip;
         let mut payload = Vec::new();
         // Send while holding the lock, so that packets leave in order.
@@ -96,7 +101,18 @@ impl Link {
         self.stop.store(true, Relaxed);
     }
 
+    /// Falls silent, or speaks again. A silent viewer gets no picture and no sound, and nothing
+    /// stays held on the host. The connection and a second monitor stay.
+    pub fn pause(&self, paused: bool) {
+        // The host needs a moment to answer.
+        self.heard.store(clock::now(), Relaxed);
+        self.paused.store(paused, Relaxed);
+    }
+
     pub fn silence(&self) -> Duration {
+        if self.paused.load(Relaxed) {
+            return Duration::ZERO;
+        }
         Duration::from_nanos(clock::now().saturating_sub(self.heard.load(Relaxed)))
     }
 
@@ -143,6 +159,10 @@ impl Link {
                 assembler.check(Instant::now());
                 assembler.broken()
             };
+            if self.paused.load(Relaxed) {
+                thread::sleep(TICK);
+                continue;
+            }
             self.send_input();
             // Do not let the host wait to hear about a loss.
             if reported.is_none_or(|(at, b)| b != broken || at.elapsed() >= REPORT_INTERVAL) {

@@ -1,11 +1,13 @@
 //! Without arguments, Tether opens its window. With them, it is a command line tool.
 
 mod agent;
+mod autostart;
 mod backend;
 mod deck;
 mod dialog;
 mod icon;
 mod install;
+mod mice;
 mod rights;
 mod scene;
 mod service;
@@ -101,7 +103,9 @@ While viewing, hold Ctrl+Alt+Shift and press
   X   to switch between the full screen and a window
   Delete or End  to press Ctrl+Alt+Del on the other machine, if it can be reached
       before sign-in
-  Q   to quit
+  Q   to pause, and to go on. Meanwhile this machine has its keyboard and mouse, and
+      the connection and the second monitor stay
+  W   to stop
 
 Keys and paired devices are kept in %LOCALAPPDATA%\\Tether, or in TETHER_FOLDER if set.";
 
@@ -116,10 +120,11 @@ fn main() {
 
 fn run() -> Result<()> {
     let mut arguments = Arguments(std::env::args().skip(1).collect());
+    let quiet = arguments.flag(autostart::QUIET);
     if arguments.0.is_empty() {
         media::process::prepare()?;
         leave_console();
-        return window::run(&folder()?);
+        return window::run(&folder()?, quiet);
     }
     let command = arguments.next().unwrap_or_default();
     match command.as_str() {
@@ -391,6 +396,8 @@ async fn serve(options: host::Options) -> Result<()> {
         || options.clone(),
         deck::User::Own(folder),
         rights,
+        // That needs the window.
+        net::Mouse::refuse,
         |notice| match notice {
             Notice::Paired(device) => println!("Paired with {}", device.name),
             Notice::PairingFailed(error) => println!("Pairing failed: {error}"),
@@ -489,7 +496,7 @@ fn viewer_options(arguments: &mut Arguments) -> Result<viewer::Options> {
         length: arguments.value("--seconds")?.map(Duration::from_secs),
         csv: arguments.value("--csv")?,
         simulation: arguments.value("--simulate")?,
-        quit: Arc::default(),
+        ..Default::default()
     })
 }
 
@@ -498,8 +505,15 @@ fn view(mut arguments: Arguments) -> Result<()> {
     // The window that started us holds the other end of our input, and drops it to stop us.
     if arguments.flag("--quit-with-input") {
         let quit = options.quit.clone();
+        let (pause, resume) = (options.pause.clone(), options.resume.clone());
         std::thread::spawn(move || {
-            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            for line in std::io::stdin().lines().map_while(std::io::Result::ok) {
+                match line.as_str() {
+                    backend::PAUSE => pause.notify_one(),
+                    backend::RESUME => resume.notify_one(),
+                    _ => {}
+                }
+            }
             quit.notify_one();
             // Nobody could stop a viewer that hangs now, so it must not outlive this.
             std::thread::sleep(Duration::from_secs(5));

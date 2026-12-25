@@ -5,30 +5,34 @@ mod panel;
 mod reach;
 
 use crate::backend::{Backend, Message, Pairing, Target};
+use crate::scene::{self, Sky};
 use crate::service::State;
 use crate::settings::Settings;
-use crate::theme::{self, main_button, palette, strong, title};
-use crate::{icon, system, tray};
+use crate::theme::{self, heading, main_button, palette, strong};
+use crate::{autostart, icon, system, tray};
 use eframe::egui::{
     self, Align, Button, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Key, Layout, Margin,
-    RichText, ScrollArea, Spinner, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, ViewportBuilder,
-    ViewportCommand, ViewportId, vec2,
+    Rect, RichText, ScrollArea, Spinner, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    ViewportBuilder, ViewportCommand, ViewportId, vec2,
 };
+use home::Now;
 use net::{DeviceId, Pin};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-pub fn run(folder: &Path) -> crate::Result<()> {
-    if tray::show_running(folder) {
+/// Shows the window, unless it starts quietly beside the clock.
+pub fn run(folder: &Path, quiet: bool) -> crate::Result<()> {
+    if quiet && tray::is_running(folder) || !quiet && tray::show_running(folder) {
         return Ok(());
     }
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("Tether")
-            .with_inner_size([860.0, 660.0])
-            .with_min_inner_size([620.0, 560.0])
+            .with_inner_size([960.0, 700.0])
+            .with_min_inner_size([760.0, 560.0])
+            .with_active(!quiet)
             .with_icon(egui::IconData {
                 rgba: icon::rgba(64),
                 width: 64,
@@ -43,12 +47,18 @@ pub fn run(folder: &Path) -> crate::Result<()> {
         Box::new(move |creation| {
             let context = creation.egui_ctx.clone();
             theme::apply(&context);
+            // The library shows the window after the first frame, come what may.
+            let windows = system::WindowThread::current();
+            if quiet {
+                windows.cloak(true);
+            }
             let backend = Backend::start(context.clone(), start.clone())
                 .map_err(|error| error.to_string())?;
             let quitting = Arc::new(AtomicBool::new(false));
             tray::start(&start, {
                 let quitting = quitting.clone();
                 move |action| {
+                    windows.cloak(false);
                     let command = match action {
                         tray::Action::Open => ViewportCommand::Visible(true),
                         tray::Action::Quit => {
@@ -65,20 +75,23 @@ pub fn run(folder: &Path) -> crate::Result<()> {
                     context.request_repaint_of(ViewportId::ROOT);
                 }
             });
-            Ok(Box::new(App::new(backend, quitting)))
+            Ok(Box::new(App::new(backend, quitting, quiet)))
         }),
     );
     tray::remove(folder);
     Ok(result?)
 }
 
-/// Pages other than Home are one column of this width.
-const COLUMN: f32 = 600.0;
+/// Pages other than Home are a sheet of this width, on the right.
+const SHEET: f32 = 600.0;
+/// Beside it, the device needs at least this. Otherwise the sheet takes all.
+const ASIDE: f32 = 280.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Home,
     Pair,
+    Why,
     ThisDevice,
     Panel,
     Settings,
@@ -103,8 +116,14 @@ struct App {
     displays: Vec<String>,
     is_laptop: bool,
     panel: panel::Draft,
-    /// Whether the title bar has the dark colors, once it has any.
-    dark_title_bar: Option<bool>,
+    /// The group of settings to scroll to.
+    jump: Option<&'static str>,
+    /// What the title bar has the colors of: dark mode, and night.
+    title_bar: Option<(bool, bool)>,
+    /// Hide the window as soon as the library has shown it.
+    quiet: bool,
+    /// Whether Tether starts with Windows, as of when the settings were opened.
+    with_windows: bool,
 }
 
 fn displays() -> Vec<String> {
@@ -121,7 +140,7 @@ fn displays() -> Vec<String> {
 }
 
 impl App {
-    fn new(backend: Backend, quitting: Arc<AtomicBool>) -> Self {
+    fn new(backend: Backend, quitting: Arc<AtomicBool>, quiet: bool) -> Self {
         Self {
             backend,
             quitting,
@@ -136,12 +155,19 @@ impl App {
             displays: displays(),
             is_laptop: system::is_laptop(),
             panel: panel::Draft::default(),
-            dark_title_bar: None,
+            jump: None,
+            title_bar: None,
+            quiet,
+            with_windows: false,
         }
     }
 
     fn open(&mut self, page: Page) {
+        if page != Page::Why {
+            self.backend.state().why = None;
+        }
         self.page = page;
+        self.jump = None;
         self.forgetting = None;
         self.renaming = None;
         if page == Page::Pair {
@@ -156,6 +182,7 @@ impl App {
         }
         if page == Page::Settings {
             self.displays = displays();
+            self.with_windows = autostart::is_on();
         }
     }
 
@@ -179,46 +206,42 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        let dark = ui.visuals().dark_mode;
-        if self.dark_title_bar != Some(dark) {
-            self.dark_title_bar = Some(dark);
-            let palette = palette(ui);
-            system::color_title_bar(palette.ground, palette.quiet);
+        if std::mem::take(&mut self.quiet) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Visible(false));
         }
-        let frame = Frame::central_panel(ui.style()).inner_margin(Margin::symmetric(24, 4));
-        CentralPanel::default().frame(frame).show(ui, |ui| {
-            centered(ui, "menu", |ui| {
-                let this = if self.is_laptop {
-                    "This laptop"
-                } else {
-                    "This PC"
-                };
-                for (page, name) in [
-                    (Page::Home, "Home"),
-                    (Page::ThisDevice, this),
-                    (Page::Panel, "Panel"),
-                    (Page::Settings, "Settings"),
-                ] {
-                    if theme::menu_item(ui, name, self.page == page).clicked() {
-                        self.open(page);
-                    }
-                }
-            });
-            ScrollArea::vertical()
-                .auto_shrink(false)
-                .id_salt(self.page as u8)
-                .show(ui, |ui| {
-                    self.message(ui);
-                    if self.page == Page::Home {
-                        return self.home(ui);
-                    }
-                    column(ui, |ui| match self.page {
-                        Page::Pair => self.pair(ui),
-                        Page::ThisDevice => self.this_device(ui),
-                        Page::Panel => self.panel(ui),
-                        Page::Settings | Page::Home => self.settings(ui),
-                    });
-                });
+        let now = self.now();
+        let sky = now.sky(self.chosen(&now));
+        let title_bar = (ui.visuals().dark_mode, sky == Sky::Night);
+        if self.title_bar != Some(title_bar) {
+            self.title_bar = Some(title_bar);
+            let back = if title_bar.1 {
+                &theme::NIGHT
+            } else {
+                &palette(ui).back
+            };
+            system::color_title_bar(back.sky, back.words);
+        }
+        CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
+            let all = ui.max_rect();
+            let animate = system::wants_animations();
+            let words = scene::backdrop(ui, all, palette(ui), sky, animate);
+            self.menu(ui, all);
+            if self.page == Page::Home {
+                ui.ctx()
+                    .animate_bool_with_time(ui.id().with("sheet"), false, 0.0);
+                return self.home(ui, &now, all, words);
+            }
+            let wide = all.width() >= SHEET + ASIDE;
+            let left = if wide {
+                all.right() - SHEET
+            } else {
+                all.left()
+            };
+            if wide {
+                self.aside(ui, &now, all.with_max_x(left), words);
+            }
+            let sheet = all.with_min_x(left).with_min_y(all.top() + home::TOP + 4.0);
+            self.sheet(ui, &now, sheet, wide && animate);
         });
     }
 
@@ -226,6 +249,121 @@ impl eframe::App for App {
         self.backend.shut_down();
     }
 }
+
+impl App {
+    fn menu(&mut self, ui: &mut Ui, all: Rect) {
+        let this = if self.is_laptop {
+            "This laptop"
+        } else {
+            "This PC"
+        };
+        let current = match self.page {
+            Page::Pair | Page::Why => Page::Home,
+            page => page,
+        };
+        let space = all.with_min_y(all.top() + 8.0);
+        let colors = palette(ui);
+        let mut chosen = None;
+        ui.scope_builder(UiBuilder::new().max_rect(space), |ui| {
+            centered(ui, "menu", |ui| {
+                Frame::new()
+                    .fill(colors.ground)
+                    .corner_radius(26)
+                    .inner_margin(Margin::same(4))
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (page, name) in [
+                            (Page::Home, "Home"),
+                            (Page::ThisDevice, this),
+                            (Page::Panel, "Panel"),
+                            (Page::Settings, "Settings"),
+                        ] {
+                            let on = current == page;
+                            if theme::segment(ui, None, name, on, colors.soft).clicked() {
+                                chosen = Some(page);
+                            }
+                        }
+                    });
+            });
+        });
+        if let Some(page) = chosen {
+            self.open(page);
+        }
+    }
+
+    /// Any page but Home. It comes in from the right, over the landscape.
+    fn sheet(&mut self, ui: &mut Ui, now: &Now, rect: Rect, animate: bool) {
+        let time = if animate { 0.25 } else { 0.0 };
+        let id = ui.id().with("sheet");
+        let way = ui.ctx().animate_bool_with_time(id, true, time);
+        let rect = rect.translate(vec2(40.0 * (1.0 - way).powi(3), 0.0));
+        let corners = CornerRadius {
+            nw: if animate { 28 } else { 0 },
+            ..CornerRadius::ZERO
+        };
+        ui.painter().rect_filled(rect, corners, palette(ui).ground);
+        let inside = Rect::from_min_max(rect.min + vec2(28.0, 14.0), rect.max - vec2(8.0, 0.0));
+        ui.scope_builder(UiBuilder::new().max_rect(inside), |ui| {
+            if self.page == Page::Settings {
+                self.groups(ui);
+            }
+            ScrollArea::vertical()
+                .auto_shrink(false)
+                .id_salt(self.page as u8)
+                .show(ui, |ui| {
+                    // The scroll bar must not lie on the controls.
+                    ui.set_max_width(ui.available_width() - 16.0);
+                    self.message(ui);
+                    match self.page {
+                        Page::Pair => self.pair(ui),
+                        Page::Why => self.why(ui, now),
+                        Page::ThisDevice => self.this_device(ui, now),
+                        Page::Panel => self.panel(ui),
+                        Page::Settings | Page::Home => self.settings(ui),
+                    }
+                    ui.add_space(24.0);
+                });
+        });
+    }
+
+    /// Leads to each group of the settings.
+    fn groups(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        ui.allocate_ui(vec2(width, 40.0), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.spacing_mut().interact_size.y = 40.0;
+                ui.spacing_mut().button_padding.x = 8.0;
+                for name in GROUPS {
+                    let words = RichText::new(name).size(14.0).color(palette(ui).quiet);
+                    let button = Button::new(words).frame_when_inactive(false);
+                    if ui.add(button).clicked() {
+                        self.jump = Some(name);
+                    }
+                }
+            });
+        });
+    }
+
+    /// The beginning of a group of the settings.
+    fn group(&mut self, ui: &mut Ui, name: &'static str, explanation: &str) {
+        let top = ui.cursor().min;
+        section(ui, name, explanation);
+        if self.jump == Some(name) {
+            self.jump = None;
+            let line = Rect::from_min_size(top, vec2(1.0, 1.0));
+            ui.scroll_to_rect(line, Some(Align::Min));
+        }
+    }
+}
+
+const TETHER: &str = "Tether";
+const MOUSE: &str = "Shared mouse";
+const PICTURE: &str = "Picture and sound";
+const CONTROL: &str = "Control";
+const BEING_VIEWED: &str = "Being viewed";
+const SHORTCUTS: &str = "Shortcuts";
+const GROUPS: [&str; 6] = [TETHER, MOUSE, PICTURE, CONTROL, BEING_VIEWED, SHORTCUTS];
 
 /// Puts a row in the middle. How wide it is, only the previous frame can tell.
 fn centered<R>(ui: &mut Ui, name: &str, contents: impl FnOnce(&mut Ui) -> R) -> R {
@@ -247,20 +385,14 @@ fn centered<R>(ui: &mut Ui, name: &str, contents: impl FnOnce(&mut Ui) -> R) -> 
     .inner
 }
 
-fn column(ui: &mut Ui, contents: impl FnOnce(&mut Ui)) {
-    let side = ((ui.available_width() - COLUMN) / 2.0).max(0.0);
-    let space = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
-    ui.scope_builder(UiBuilder::new().max_rect(space), contents);
-}
-
 fn note(ui: &mut Ui, text: impl Into<String>) {
     let color = palette(ui).quiet;
     ui.label(RichText::new(text).size(13.0).color(color));
 }
 
 fn section(ui: &mut Ui, name: &str, explanation: &str) {
-    ui.add_space(8.0);
-    ui.label(title(name));
+    ui.add_space(12.0);
+    ui.label(heading(name));
     if !explanation.is_empty() {
         note(ui, explanation);
     }
@@ -273,7 +405,7 @@ fn row(ui: &mut Ui, name: &str, explanation: &str, controls: impl FnOnce(&mut Ui
         ui.set_min_height(48.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.set_width((ui.available_width() - 250.0).max(120.0));
+            ui.set_width((ui.available_width() - 236.0).max(120.0));
             ui.add_space(if explanation.is_empty() { 14.0 } else { 5.0 });
             ui.label(strong(name));
             if !explanation.is_empty() {
@@ -553,10 +685,10 @@ impl App {
         }
     }
 
-    fn this_device(&mut self, ui: &mut Ui) {
+    fn this_device(&mut self, ui: &mut Ui, now: &Now) {
         let mut settings = self.backend.settings();
         let before = settings.clone();
-        let (explanation, can_pair, pin, monitor, gamepad_driver, devices) = {
+        let (explanation, can_pair, pin, monitor, gamepad_driver) = {
             let state = self.backend.state();
             let explanation = match (&state.share_problem, &state.viewed_by) {
                 _ if !settings.share => format!("Nobody can view {}.", self.this()),
@@ -573,7 +705,6 @@ impl App {
                 state.pin.clone(),
                 state.monitor,
                 state.gamepad_driver,
-                state.devices.clone(),
             )
         };
         section(ui, &crate::own_name(), "");
@@ -605,6 +736,14 @@ impl App {
             }),
         }
         self.reach_row(ui);
+        self.kept_out_row(ui);
+        if !now.devices.is_empty() {
+            section(ui, "Paired devices", "");
+        }
+        for device in &now.devices {
+            self.device_row(ui, now, device);
+        }
+        section(ui, "Parts", "");
         let words = if monitor.in_use {
             "In use. It goes away when the other device leaves."
         } else {
@@ -652,25 +791,6 @@ impl App {
                 self.backend.open_gamepad_page();
             }
         });
-        self.kept_out_row(ui);
-        for device in devices {
-            row(ui, &settings.name(&device), "Paired", |ui| {
-                if self.forgetting != Some(device.id) {
-                    if ui.button("Remove").clicked() {
-                        self.forgetting = Some(device.id);
-                    }
-                    return;
-                }
-                if ui.button("Keep").clicked() {
-                    self.forgetting = None;
-                }
-                let really = RichText::new("Remove it").color(palette(ui).problem);
-                if ui.button(really).clicked() {
-                    self.backend.forget(device.id);
-                    self.forgetting = None;
-                }
-            });
-        }
         if settings != before {
             self.backend.change_settings(settings);
         }
@@ -680,12 +800,52 @@ impl App {
         let has_service = self.backend.state().reach.service == State::Running;
         let mut settings: Settings = self.backend.settings();
         let before = settings.clone();
-        section(
-            ui,
-            "Viewing another device",
-            "Changes count from the next connection on.",
-        );
+        let next_time = "Changes count from the next connection on.";
         let rates = [10u16, 20, 40, 60, 80, 100, 150];
+        let frame_rates = [30u16, 60, 90, 120, 144];
+        self.group(ui, TETHER, "");
+        let with_windows = self.with_windows;
+        switch(
+            ui,
+            "Start with Windows",
+            "Opens quietly beside the clock.",
+            &mut self.with_windows,
+        );
+        if self.with_windows != with_windows
+            && let Err(error) = autostart::set(self.with_windows)
+        {
+            self.with_windows = with_windows;
+            let text = format!("Windows did not accept the change: {error}");
+            self.backend.state().fail(text);
+        }
+        switch(
+            ui,
+            "Keep running when closed",
+            "Stays beside the clock, so that others can connect.",
+            &mut settings.tray,
+        );
+
+        self.group(ui, MOUSE, "One mouse and keyboard for two computers.");
+        switch(
+            ui,
+            "Start by itself",
+            "Whenever the device from last time is on this network.",
+            &mut settings.mouse_by_itself,
+        );
+        choice(
+            ui,
+            "Crossing the edge",
+            "A push keeps scroll bars at the edge in reach.",
+            &mut settings.share_mouse_push,
+            &[(true, "After a push".into()), (false, "At once".into())],
+        );
+        switch(
+            ui,
+            "Stay in full-screen games",
+            "The mouse then leaves only with Ctrl+Alt+Shift+Z.",
+            &mut settings.share_mouse_games,
+        );
+        self.group(ui, PICTURE, next_time);
         choice(
             ui,
             "Highest bitrate",
@@ -693,7 +853,6 @@ impl App {
             &mut settings.view_mbps,
             &limits("Automatic", &rates, "Mbit/s"),
         );
-        let frame_rates = [30u16, 60, 90, 120, 144];
         choice(
             ui,
             "Highest frame rate",
@@ -729,6 +888,20 @@ impl App {
         );
         switch(
             ui,
+            "Show measurements",
+            "Ctrl+Alt+Shift+S changes it while viewing.",
+            &mut settings.measurements,
+        );
+        switch(
+            ui,
+            "Match this screen",
+            "Control only: the other screen takes this one's size and refresh rate until you leave.",
+            &mut settings.match_screen,
+        );
+
+        self.group(ui, CONTROL, next_time);
+        switch(
+            ui,
             "View only",
             "Sends no keyboard, mouse and gamepad input.",
             &mut settings.view_only,
@@ -759,28 +932,12 @@ impl App {
         );
         switch(
             ui,
-            "Show measurements",
-            "Ctrl+Alt+Shift+S changes it while viewing.",
-            &mut settings.measurements,
-        );
-        switch(
-            ui,
-            "Match this screen",
-            "Control only: the other screen takes this one's size and refresh rate until you leave.",
-            &mut settings.match_screen,
-        );
-        switch(
-            ui,
             "Shared clipboard",
             "Copy on one device, paste on the other: text, pictures, files, folders.",
             &mut settings.clipboard,
         );
 
-        section(
-            ui,
-            "Being viewed",
-            "Changes count from the next connection on.",
-        );
+        self.group(ui, BEING_VIEWED, next_time);
         let displays: Vec<_> = (0..).zip(self.displays.iter().cloned()).collect();
         choice(
             ui,
@@ -823,13 +980,23 @@ impl App {
             );
         }
 
-        section(ui, "Tether", "");
-        switch(
+        self.group(
             ui,
-            "Keep running when closed",
-            "Stays beside the clock, so that others can connect.",
-            &mut settings.tray,
+            SHORTCUTS,
+            "While viewing another device or sharing the mouse.",
         );
+        for (name, keys) in [
+            (
+                "Bring the mouse and keyboard back, or give them away",
+                "Ctrl+Alt+Shift+Z",
+            ),
+            ("Show measurements", "Ctrl+Alt+Shift+S"),
+            ("Full screen or window", "Ctrl+Alt+Shift+X"),
+            ("Pause, and go on", "Ctrl+Alt+Shift+Q"),
+            ("Stop viewing", "Ctrl+Alt+Shift+W"),
+        ] {
+            row(ui, name, "", |ui| note(ui, keys));
+        }
         if settings != before {
             self.backend.change_settings(settings);
         }

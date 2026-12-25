@@ -20,6 +20,8 @@ pub enum Error {
         "the panel is turned off there, nobody is signed in, or Tether runs there as administrator"
     )]
     NoPanel,
+    #[error("the mouse cannot be shared with that device now, or it does not allow it")]
+    NoMouse,
     #[error("a different device answered at that address")]
     WrongDevice,
     #[error("the other device sent something unexpected")]
@@ -54,6 +56,7 @@ pub(crate) enum Close {
     WrongPin = 3,
     Failed = 4,
     NoPanel = 5,
+    NoMouse = 6,
 }
 
 impl Close {
@@ -71,6 +74,7 @@ impl From<ConnectionError> for Error {
                 3 => Self::WrongPin,
                 4 => Self::Protocol,
                 5 => Self::NoPanel,
+                6 => Self::NoMouse,
                 _ => Self::Connection(error),
             },
             ConnectionError::TimedOut => Self::Unreachable,
