@@ -189,15 +189,20 @@ private fun HomeWords(pc: Pc?, size: TextUnit) {
         Model.play(pc, true)
     }
     Row(Modifier.padding(top = 18.dp), Arrangement.spacedBy(14.dp)) {
+        Raised("Panel", Modifier.weight(1f)) {
+            Model.problem = null
+            Model.choices.last = pc.id
+            Model.screen = Screen.Panel(pc)
+        }
         Raised("Trackpad", Modifier.weight(1f)) {
             Model.play(pc, false)
         }
-        when {
-            waking -> Raised("Stop waking", Modifier.weight(1f)) { Model.stopWaking() }
-            pc.id in Model.found || pc.id in Model.awake ->
-                Raised("Pair a PC", Modifier.weight(1f)) { openPairing() }
-            else -> Raised("Wake", Modifier.weight(1f)) { Model.wake(pc) }
-        }
+    }
+    val wide = Modifier.fillMaxWidth().padding(top = 18.dp)
+    when {
+        waking -> Raised("Stop waking", wide) { Model.stopWaking() }
+        pc.id in Model.found || pc.id in Model.awake -> Raised("Pair a PC", wide) { openPairing() }
+        else -> Raised("Wake", wide) { Model.wake(pc) }
     }
     val others = Model.devices.filter { it != pc }
     if (others.isNotEmpty()) {
@@ -227,7 +232,7 @@ fun AnyPage(title: String?, brand: Brand, back: () -> Unit, start: FocusRequeste
 
 /** A page with a title and a way back. */
 @Composable
-private fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun Page(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = back)
     Box(Modifier.fillMaxSize().background(Look.ground), Alignment.TopCenter) {
         Column(
@@ -247,7 +252,7 @@ private fun Page(title: String, back: () -> Unit, content: @Composable ColumnSco
 }
 
 @Composable
-private fun Field(
+fun Field(
     value: String,
     hint: String,
     modifier: Modifier = Modifier,

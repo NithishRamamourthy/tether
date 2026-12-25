@@ -30,6 +30,7 @@ sealed interface Screen {
     data object Controller : Screen
     data object MoveButtons : Screen
     data class Play(val pc: Pc) : Screen
+    data class Panel(val pc: Pc) : Screen
 }
 
 sealed interface Pairing {
@@ -216,6 +217,10 @@ object Model {
         if (tv && now >= 0) screen = tabs[(now + by).coerceIn(tabs.indices)].first
     }
 
+    /** Where the user came from when they began to play, and will want to be again. */
+    var before: Screen = Screen.Home
+        private set
+
     /** The size of the PC's screen. */
     var picture by mutableStateOf(1920 to 1080)
 
@@ -244,6 +249,11 @@ object Model {
         tv = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
             app.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         choices = Choices(app.getSharedPreferences("choices", Context.MODE_PRIVATE))
+        if (!tv) {
+            PanelModel.load(app)
+            Weather.load(app)
+            Timers.load(app)
+        }
         val name = Global.getString(app.contentResolver, Global.DEVICE_NAME) ?: Build.MODEL
         val key = try {
             Secret.key(app)
@@ -259,7 +269,7 @@ object Model {
         thread(name = "news", isDaemon = true) {
             while (true) {
                 val news = Core.next() ?: break
-                main.post { hear(news.split(Core.SEPARATOR)) }
+                if (news.startsWith(PANEL)) PanelModel.hear(news.substring(PANEL.length)) else main.post { hear(news.split(Core.SEPARATOR)) }
             }
         }
     }
@@ -302,6 +312,7 @@ object Model {
                 waking = null
                 problem = sentence(news[2])
             }
+            "panel-state" -> PanelModel.state(news[1], news.getOrElse(2) { "" })
             "size" -> picture = news[1].toInt() to news[2].toInt()
             "shown" -> status = null
             "lost-connection" -> status = "Connection lost, trying again"
@@ -334,6 +345,7 @@ object Model {
         this.game = game
         this.desktop = desktop
         this.second = second
+        before = if (screen is Screen.Panel) screen else Screen.Home
         Board.close()
         waking = null
         problem = null
@@ -368,7 +380,9 @@ object Model {
         pictures++
     }
 
+    private const val PANEL = "panel${Core.SEPARATOR}"
+
     /** Rust's errors are parts of sentences. */
-    private fun sentence(text: String) =
+    fun sentence(text: String) =
         text.replaceFirstChar(Char::uppercase).trimEnd('.') + "."
 }

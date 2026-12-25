@@ -37,6 +37,17 @@ object Core {
     @JvmStatic external fun stopWaking()
 
     /**
+     * Opens the panel of a PC and keeps it open, also after interruptions. What the PC tells and how the
+     * connection does comes as news.
+     */
+    @JvmStatic external fun panel(id: String)
+
+    /** Asks something of the PC, in the words of [Ask]. Lost while there is no connection. */
+    @JvmStatic external fun panelSend(json: String)
+
+    @JvmStatic external fun panelStop()
+
+    /**
      * With a [width] and [height], the PC's screen gets that size meanwhile, or the PC gets a
      * [second] one.
      */
