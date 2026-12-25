@@ -117,7 +117,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, a
 - Its display counts as plugged in from installation on. So only the layout without it is saved in Windows, and the one with it is applied without saving.
 - The viewer moves its own pointer to the host's position instead of drawing one, and starts without taking keyboard and mouse.
 - `HardwareCursor` must stay on in the driver's settings, or the pointer is painted into the picture.
-- Both machines need the same kit: the session protocol is now version 2.
+- Both machines need the same kit: the session protocol is now version 3.
 
 **Protocol and network**
 - A datagram is at most 1200 bytes, to fit Tailscale's 1280 MTU.
