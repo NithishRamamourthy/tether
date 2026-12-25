@@ -62,7 +62,9 @@ Sizes: S = 1–2 files, M = 3–5 files.
   - Accept: absolute and relative mouse, scroll, scan codes, Win key and Alt+Tab capture; all keys released on disconnect
   - Verify: injection tests plus a manual check in a text editor and a game
   - Built. Injection tests pass for keys, buttons, wheels, exact positions and release at the end
-  - Still to do by hand: a text editor and a game, from the other machine
+  - Through a real stream on the laptop: 200 of 200 keys (median 0.6 ms) and 100 of 100 movements (1.5 ms) arrived; the Windows key and Alt+Tab stayed off the viewer's machine; with a hidden pointer, raw movements arrived
+  - Unconfirmed: after the host's pointer was hidden and shown again, normal movements once stopped arriving. Raw input now stays registered, which should cure it, but the laptop locked before that could be tested
+  - Still to do by hand: a text editor and a game, from the other machine. Check that the mouse still works after the game has closed
 - [ ] **T11. Local cursor** (S, needs T10)
   - Accept: viewer draws the host's cursor shape without waiting for video; hidden when a game hides it
   - Verify: text, resize, custom and hidden cursors checked
