@@ -1,9 +1,12 @@
 //! Everything the window does that can take time. It works in the background and leaves its
 //! results in [`State`], which the window draws.
 
+mod away;
+
 use crate::settings::Settings;
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name};
+use away::Away;
 use net::discovery::{Change, Discovery, Found};
 use net::{Device, DeviceId, Node, PORT, Pin, Store};
 use std::net::{IpAddr, SocketAddr};
@@ -35,6 +38,7 @@ pub struct State {
     pub viewing: Option<Viewing>,
     pub monitor: Monitor,
     pub message: Option<Message>,
+    pub away: Away,
     node: Option<Node>,
 }
 
@@ -53,6 +57,8 @@ pub struct Viewing {
     pub status: String,
     pub connected: bool,
     pub second_monitor: bool,
+    /// The address that it is connected to.
+    at: Option<IpAddr>,
     /// Dropping it asks the viewer to quit.
     input: Option<ChildStdin>,
 }
@@ -63,6 +69,7 @@ impl Viewing {
         if self.input.is_none() {
             return; // It is about to quit.
         }
+        self.at = away::connected_to(&line).or(self.at);
         let measured = measurements(&line);
         self.connected = measured.is_some() || line.starts_with("Connected");
         self.status = match measured {
@@ -106,6 +113,8 @@ struct Shared {
     state: Mutex<State>,
     /// The user allowed or forbade connections.
     share_changed: Notify,
+    /// The user is about to need fresh news from Tailscale.
+    ask_tailscale: Notify,
     second: host::second::SecondMonitor,
 }
 
@@ -126,11 +135,13 @@ impl Backend {
             folder,
             state: Mutex::new(state),
             share_changed: Notify::new(),
+            ask_tailscale: Notify::new(),
             second: Default::default(),
         });
         let runtime = Runtime::new()?;
         runtime.spawn(shared.clone().stay_online());
         runtime.spawn(shared.clone().watch_monitor());
+        runtime.spawn(shared.clone().watch_tailscale());
         Ok(Self { runtime, shared })
     }
 
@@ -181,7 +192,8 @@ impl Backend {
             let result = node.pair(&addresses, id, &pin).await;
             let pairing = match result {
                 Ok(device) => {
-                    shared.remember(device.id, addresses);
+                    shared.remember(device.id, addresses.clone());
+                    shared.greet(device.id, addresses);
                     Pairing::Done(device.name)
                 }
                 Err(error) => Pairing::Failed(error.to_string()),
@@ -215,15 +227,9 @@ impl Backend {
             return;
         }
         state.message = None;
-        let known = state.found.iter().find(|f| f.device.id == id);
-        let addresses = match known {
-            Some(found) => found.addresses.clone(),
-            None => settings
-                .addresses
-                .get(&id.to_string())
-                .cloned()
-                .unwrap_or_default(),
-        };
+        let device = state.devices.iter().find(|d| d.id == id);
+        let addresses = device.map_or(vec![], |device| state.addresses(&settings, device));
+        self.shared.ask_tailscale.notify_one();
         if addresses.is_empty() {
             return state.fail("This device was not found on the network.");
         }
@@ -253,6 +259,7 @@ impl Backend {
             status: "Connecting".into(),
             connected: false,
             second_monitor,
+            at: None,
             input: child.stdin.take(),
         });
         let (Some(output), Some(errors)) = (child.stdout.take(), child.stderr.take()) else {
@@ -269,6 +276,7 @@ impl Backend {
             shared.update(|state| {
                 state.viewing = None;
                 if failed {
+                    state.away.awake.retain(|&awake| awake != id);
                     let error = error.unwrap_or_else(|| "the viewer stopped unexpectedly".into());
                     state.fail(format!("Not connected: {error}."));
                 }
@@ -373,7 +381,10 @@ impl State {
     fn read_devices(&mut self) {
         let devices = self.node.as_ref().map(|node| node.store().devices());
         match devices {
-            Some(Ok(devices)) => self.devices = devices,
+            Some(Ok(devices)) => {
+                self.devices = devices;
+                self.read_wakeable();
+            }
             Some(Err(error)) => self.fail(error),
             None => {}
         }
@@ -475,6 +486,7 @@ impl Shared {
             if share {
                 state.share_problem = None;
             }
+            state.read_wakeable();
         });
         let options = || {
             let settings = lock(&self.settings);
@@ -509,7 +521,7 @@ impl Shared {
         Ok(())
     }
 
-    async fn watch_network(&self, mut discovery: Discovery) {
+    async fn watch_network(self: &Arc<Self>, mut discovery: Discovery) {
         while let Some(change) = discovery.next().await {
             match change {
                 Change::Found(found) => {
@@ -517,6 +529,7 @@ impl Shared {
                     let paired = lock(&self.state).devices.iter().any(|d| d.id == id);
                     if paired {
                         self.remember(id, found.addresses.clone());
+                        self.greet(id, found.addresses.clone());
                     }
                     self.update(|state| {
                         state.found.retain(|f| f.device.id != id);
@@ -526,7 +539,12 @@ impl Shared {
                             .sort_by(|a, b| a.device.name.cmp(&b.device.name));
                     });
                 }
-                Change::Lost(id) => self.update(|state| state.found.retain(|f| f.device.id != id)),
+                Change::Lost(id) => self.update(|state| {
+                    state.found.retain(|f| f.device.id != id);
+                    state.away.awake.retain(|&awake| awake != id);
+                    // It may have told us meanwhile how to wake it.
+                    state.read_wakeable();
+                }),
             }
         }
     }
@@ -561,7 +579,12 @@ impl Shared {
                 return;
             }
             self.update(|state| {
-                if let Some(viewing) = &mut state.viewing {
+                if let Some(note) = line.strip_prefix(viewer::NOTE) {
+                    state.tell(note);
+                } else if let Some(viewing) = &mut state.viewing {
+                    if away::connected_to(&line).is_some() {
+                        self.ask_tailscale.notify_one();
+                    }
                     viewing.hear(line);
                 }
             });
@@ -585,6 +608,7 @@ impl Drop for Offline<'_> {
             state.pin = None;
             state.found.clear();
             state.viewed_by = None;
+            state.away.awake.clear();
         });
     }
 }

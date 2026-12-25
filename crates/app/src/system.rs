@@ -4,10 +4,10 @@ use eframe::egui::Color32;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SystemParametersInfoW,
+    EnumThreadWindows, EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
 use windows::core::BOOL;
 
@@ -47,6 +47,29 @@ pub fn color_title_bar(ground: Color32, text: Color32) {
             Some(color_one),
             LPARAM(colors.as_ptr() as isize),
         );
+    }
+}
+
+/// Whether this program has a window that is neither hidden nor minimized.
+pub fn window_is_visible() -> bool {
+    let mut found = false;
+    // SAFETY: the callback gets the address of a local that outlives the call.
+    let _ = unsafe { EnumWindows(Some(is_shown), LPARAM(&raw mut found as isize)) };
+    found
+}
+
+unsafe extern "system" fn is_shown(window: HWND, found: LPARAM) -> BOOL {
+    // SAFETY: plain questions about a window, and the address that `window_is_visible` passes.
+    unsafe {
+        let mut process = 0;
+        GetWindowThreadProcessId(window, Some(&mut process));
+        let shown = process == GetCurrentProcessId()
+            && IsWindowVisible(window).as_bool()
+            && !IsIconic(window).as_bool();
+        if shown {
+            *(found.0 as *mut bool) = true;
+        }
+        BOOL::from(!shown)
     }
 }
 
