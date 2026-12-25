@@ -5,6 +5,7 @@
 
 mod files;
 mod firewall;
+pub mod msi;
 pub mod plan;
 mod registry;
 
@@ -90,6 +91,13 @@ fn prepare_install() -> Result<()> {
             "this copy is installed already. To update, start Install in the new kit".into(),
         );
     }
+    if msi::is_installed() {
+        return Err(
+            "Tether was installed from its .msi file. To update, open the .msi file of the new \
+             version, or remove Tether in Windows' settings first"
+                .into(),
+        );
+    }
     kit()?;
     // Before the elevated part, which must not write into the user's folders.
     user_store()?.own_id()?;
@@ -142,17 +150,22 @@ fn prepare_install() -> Result<()> {
     Ok(())
 }
 
+/// Asks all windows to quit. Returns false if one is still there after a while.
+pub fn quit() -> bool {
+    let start = Instant::now();
+    while tray::quit_running() {
+        if start.elapsed() > QUIT_LIMIT {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    true
+}
+
 /// Two copies cannot both wait for other devices. Returns false if the user gives up.
 fn quit_windows() -> bool {
     loop {
-        let start = Instant::now();
-        while tray::quit_running() {
-            if start.elapsed() > QUIT_LIMIT {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        if start.elapsed() <= QUIT_LIMIT {
+        if quit() {
             return true;
         }
         if !dialog::confirm("Tether is still open. Quit it beside the clock, then choose OK.") {
@@ -172,6 +185,9 @@ pub fn uninstall(mut arguments: Arguments) -> Result<()> {
     shown((|| {
         if !is_installed_copy() {
             return Err("this copy is not installed. Remove Tether in Windows' settings".into());
+        }
+        if msi::is_installed() {
+            return Err("remove Tether in Windows' settings, in the list of apps".into());
         }
         let question = "Remove Tether from this device?\n\n\
              The paired devices of each user are kept, in case it comes back.";
@@ -350,6 +366,9 @@ fn take_service_step(step: Step, program: &Path, keys: Option<&Handover>) -> Res
 fn install_now(choices: Choices, user: Option<&str>) -> Result<()> {
     need_administrator()?;
     let kit = kit()?;
+    if msi::is_installed() {
+        return Err("Tether was installed from its .msi file".into());
+    }
     let folder = folder()?;
     if kit.canonicalize()? == folder.canonicalize().unwrap_or_default() {
         return Err("this copy is installed already".into());

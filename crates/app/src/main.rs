@@ -153,6 +153,13 @@ fn run() -> Result<()> {
         "install" => install::install(arguments),
         "uninstall" => install::uninstall(arguments),
         "service" => install::service(arguments),
+        // For the package for Windows Installer.
+        "msi" => install::msi::run(arguments),
+        "quit" => {
+            arguments.end()?;
+            install::quit();
+            Ok(())
+        }
         // Only the service starts it.
         "agent" => agent::run(),
         _ => {

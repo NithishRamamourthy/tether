@@ -8,6 +8,9 @@ Copy this folder to both machines. Then, on each, either
                              newer Install.cmd later updates it. To remove it, use the list of
                              apps in Windows' settings.
 
+There is also an .msi file, which does the same as Install.cmd and needs nothing else. Use one or
+the other on a machine, not both.
+
 Without installing, Windows asks about the firewall the first time. Allow it for the kind of network that you use.
 Windows marks many home networks as "public", so if in doubt, allow both kinds. Other devices on
 the network can then reach Tether, but only paired ones get in.
