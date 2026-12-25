@@ -36,6 +36,10 @@ object Core {
 
     @JvmStatic external fun stopWaking()
 
+    /**
+     * With a [width] and [height], the PC's screen gets that size meanwhile, or the PC gets a
+     * [second] one.
+     */
     @JvmStatic external fun play(
         id: String,
         surface: Surface,
@@ -46,6 +50,7 @@ object Core {
         audio: Boolean,
         width: Int,
         height: Int,
+        second: Boolean,
     ): Boolean
 
     /** Returns when nothing uses the surface any more. */

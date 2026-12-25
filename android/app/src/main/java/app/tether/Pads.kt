@@ -3,6 +3,9 @@ package app.tether
 import android.content.Context
 import android.hardware.input.InputManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.InputDevice
@@ -22,6 +25,10 @@ class PadState {
     var leftY = 0
     var rightX = 0
     var rightY = 0
+
+    /** Every button that is down. A trigger counts from the middle of its way. */
+    val held: Int
+        get() = buttons or (if (leftTrigger > 100) LT else 0) or (if (rightTrigger > 100) RT else 0)
 
     fun press(bit: Int, down: Boolean) {
         buttons = if (down) buttons or bit else buttons and bit.inv()
@@ -58,6 +65,11 @@ class PadState {
         const val B = 0x2000
         const val X = 0x4000
         const val Y = 0x8000
+
+        /** Not of XInput, where triggers are no buttons. */
+        const val LT = 0x10000
+        const val RT = 0x20000
+        val CONTROLS = intArrayOf(A, B, X, Y, LB, RB, LT, RT, L3, R3, BACK, START, UP, DOWN, LEFT, RIGHT)
         const val CROSS = UP or DOWN or LEFT or RIGHT
 
         fun axis(value: Float) = (value.coerceIn(-1f, 1f) * 32767).toInt()
@@ -136,11 +148,11 @@ private class Naming(device: InputDevice) {
 
     fun key(code: Int) = if (counted) COUNTED[code] ?: code else code
 
-    private companion object {
+    companion object {
         const val SONY = 0x054c
 
         /** In the order in which a PlayStation controller counts: square, cross, circle... */
-        val COUNTED = mapOf(
+        private val COUNTED = mapOf(
             KeyEvent.KEYCODE_BUTTON_A to KeyEvent.KEYCODE_BUTTON_X,
             KeyEvent.KEYCODE_BUTTON_B to KeyEvent.KEYCODE_BUTTON_A,
             KeyEvent.KEYCODE_BUTTON_C to KeyEvent.KEYCODE_BUTTON_B,
@@ -160,15 +172,58 @@ private class Naming(device: InputDevice) {
     }
 }
 
-/** The gamepads that are connected to this device. */
-class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager.InputDeviceListener {
-    private val manager = context.getSystemService(InputManager::class.java)
-    private val states = arrayOfNulls<Pair<Int, PadState>>(4)
-    private val namings = HashMap<Int, Naming>()
+/** The controller that was used last, for the names of its buttons. */
+enum class Brand { NONE, SONY, OTHER }
 
-    private fun naming(device: InputDevice) = namings.getOrPut(device.id) { Naming(device) }
+/** The gamepads that are connected to this device, and a TV's remote control. */
+class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager.InputDeviceListener {
+    private class Pad(val device: Int) {
+        val state = PadState()
+
+        /** What was down when the buttons got another meaning, until it is let go of. */
+        var ignored = 0
+    }
+
+    private val manager = context.getSystemService(InputManager::class.java)
+    private val pads = arrayOfNulls<Pad>(4)
+    private val namings = HashMap<Int, Naming>()
+    private val main = Handler(Looper.getMainLooper())
+    private var route = Route.MENU
+    private val holding = Runnable {
+        Model.openPanel(true)
+        changed()
+    }
+
+    private val out = object : Desktop.Out {
+        override fun move(dx: Int, dy: Int) = Pointer.move(dx, dy)
+        override fun button(button: Int, down: Boolean) = Core.button(button, down)
+        override fun wheel(horizontal: Boolean, delta: Int) = Core.wheel(horizontal, delta)
+        override fun key(key: Key, down: Boolean) = Core.key(key.scan, key.extended, down)
+        override fun keyboard() {
+            Board.open(Board.Pc)
+            // Not at once, because whoever called is still busy with the button.
+            main.post(::changed)
+        }
+    }
+    private val desktops = Array(4) { Desktop(out) }
+
+    /** The arrows of a remote move the pointer, faster the longer they are held. */
+    private val remote = Desktop(out)
+    private var arrows = 0
+    private var arrowsSince = 0L
+    private var lastTick = 0L
 
     var any by mutableStateOf(false)
+        private set
+    var brand by mutableStateOf(Brand.NONE)
+        private set
+
+    /** The names of all that are connected. */
+    var names by mutableStateOf(listOf<String>())
+        private set
+
+    /** A controller, such as a DualSense, has a touchpad. */
+    var touchpad by mutableStateOf(false)
         private set
 
     init {
@@ -176,34 +231,57 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
         look()
     }
 
-    fun close() = manager.unregisterInputDeviceListener(this)
-
-    private fun look() {
-        any = manager.inputDeviceIds.any { isPad(InputDevice.getDevice(it)) }
+    fun close() {
+        main.removeCallbacksAndMessages(null)
+        manager.unregisterInputDeviceListener(this)
     }
 
-    private fun isPad(device: InputDevice?) = device != null && !device.isVirtual &&
+    private fun naming(device: InputDevice) = namings.getOrPut(device.id) { Naming(device) }
+
+    private fun look() {
+        val devices = manager.inputDeviceIds.toList().mapNotNull(InputDevice::getDevice)
+        val real = devices.filter(::isPad)
+        any = real.isNotEmpty()
+        names = real.map { it.name }
+        touchpad = devices.any { it.supportsSource(InputDevice.SOURCE_TOUCHPAD) && !it.isVirtual }
+        if (real.isEmpty()) brand = Brand.NONE else if (brand == Brand.NONE) brand = brandOf(real[0])
+    }
+
+    private fun brandOf(device: InputDevice) =
+        if (device.vendorId == Naming.SONY) Brand.SONY else Brand.OTHER
+
+    fun isPad(device: InputDevice?) = device != null && !device.isVirtual &&
         device.supportsSource(InputDevice.SOURCE_GAMEPAD) &&
         device.supportsSource(InputDevice.SOURCE_JOYSTICK)
 
-    private fun slot(device: Int): Int {
-        val known = states.indexOfFirst { it?.first == device }
+    private fun slot(device: InputDevice): Int {
+        if (brand != brandOf(device)) brand = brandOf(device)
+        val known = pads.indexOfFirst { it?.device == device.id }
         if (known >= 0) return known
-        val free = states.indexOfFirst { it == null }
-        if (free >= 0) states[free] = device to PadState()
+        val free = pads.indexOfFirst { it == null }
+        if (free >= 0) pads[free] = Pad(device.id)
         return free
     }
 
-    /** Whether the key was a gamepad's. */
-    fun key(event: KeyEvent): Boolean {
+    /**
+     * Takes a key of a gamepad. Returns the Xbox name of the button for a menu, 0 if it is used up,
+     * and null if it was no gamepad's.
+     */
+    fun key(event: KeyEvent): Int? {
         val device = event.device
-        if (!isPad(device)) return false
-        val slot = slot(device.id)
-        val state = states.getOrNull(slot)?.second ?: return false
+        if (!isPad(device)) return null
+        changed()
+        // Android makes arrow keys of sticks. The stick itself is known already.
+        if (event.flags and KeyEvent.FLAG_FALLBACK != 0) return if (route == Route.MENU) event.keyCode else 0
+        val slot = slot(device)
+        val pad = pads.getOrNull(slot) ?: return 0
+        val state = pad.state
         val down = event.action == KeyEvent.ACTION_DOWN
         val naming = naming(device)
         val code = naming.key(event.keyCode)
         val bit = PadState.bit(code)
+        // What closed the keyboard must not go back a page as well when it is let go of.
+        val old = pad.ignored and bit != 0
         when {
             bit != 0 -> state.press(bit, down)
             // Some pads have triggers that are only on or off.
@@ -211,17 +289,24 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
                 state.leftTrigger = if (down) 255 else 0
             code == KeyEvent.KEYCODE_BUTTON_R2 && naming.rightTrigger == null ->
                 state.rightTrigger = if (down) 255 else 0
-            else -> return KeyEvent.isGamepadButton(event.keyCode)
+            !KeyEvent.isGamepadButton(event.keyCode) -> return null
         }
-        if (event.repeatCount == 0) state.send(slot)
-        return true
+        if (event.repeatCount == 0) {
+            main.removeCallbacks(holding)
+            val playing = route == Route.GAME || route == Route.DESKTOP
+            if (playing && down && state.held == PadState.START) main.postDelayed(holding, HOLD_TIME)
+            deliver(slot)
+        }
+        return if (route == Route.MENU && !old) code else 0
     }
 
+    /** Whether the movement is used up. */
     fun motion(event: MotionEvent): Boolean {
         val device = event.device
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || !isPad(device)) return false
-        val slot = slot(device.id)
-        val state = states.getOrNull(slot)?.second ?: return false
+        changed()
+        val slot = slot(device)
+        val state = pads.getOrNull(slot)?.state ?: return false
         val naming = naming(device)
         state.stick(false, event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
         state.stick(true, event.getAxisValue(naming.stickX), event.getAxisValue(naming.stickY))
@@ -234,14 +319,109 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
             )
             state.buttons = state.buttons and PadState.CROSS.inv() or cross
         }
-        state.send(slot)
+        deliver(slot)
+        return route != Route.MENU
+    }
+
+    private fun deliver(slot: Int) {
+        val pad = pads[slot] ?: return
+        val state = pad.state
+        pad.ignored = pad.ignored and state.held
+        val held = state.held and pad.ignored.inv()
+        val choices = Model.choices
+        when (route) {
+            Route.MENU -> Unit
+            Route.BOARD -> {
+                Board.pad(held, state)
+                changed()
+            }
+            Route.DESKTOP -> desktops[slot].run {
+                speed = choices.pointer
+                dead = choices.dead
+                action = ::actionOf
+                pad(state, held, SystemClock.uptimeMillis())
+            }
+            Route.GAME -> forGame(state, pad.ignored, choices.dead) { choices.task(GAME, it, it) }.send(slot)
+        }
+    }
+
+    /** Call this after anything that may give the buttons another meaning. */
+    fun changed() {
+        val now = Model.route
+        if (now == route) return
+        val before = route
+        route = now
+        main.removeCallbacks(holding)
+        when (before) {
+            Route.GAME -> {
+                pads.indices.filter { pads[it] != null }.forEach { PadState().send(it) }
+                remote.cancel()
+            }
+            Route.DESKTOP -> {
+                desktops.forEach(Desktop::cancel)
+                remote.cancel()
+            }
+            Route.BOARD -> Board.letGo()
+            Route.MENU -> Unit
+        }
+        arrows = 0
+        pads.forEach { it?.run { ignored = state.held } }
+    }
+
+    /** Before each frame while playing. */
+    fun tick() {
+        val now = SystemClock.uptimeMillis()
+        val seconds = (now - lastTick).coerceIn(0, 50) / 1000f
+        lastTick = now
+        if (route != Route.DESKTOP && route != Route.GAME) return
+        val width = Model.picture.first
+        if (route == Route.DESKTOP) desktops.forEach { it.tick(now, seconds, width) }
+        if (arrows and PadState.CROSS != 0) {
+            val by = minOf(1f, 0.35f + (now - arrowsSince) / 1400f)
+            val state = PadState()
+            fun way(more: Int, less: Int) =
+                (if (arrows and more != 0) by else 0f) - (if (arrows and less != 0) by else 0f)
+            state.stick(false, way(PadState.RIGHT, PadState.LEFT), way(PadState.DOWN, PadState.UP))
+            remote.pad(state, arrows and PadState.A, now)
+        }
+        remote.speed = Model.choices.pointer
+        remote.tick(now, seconds, width)
+    }
+
+    /** A key of a remote while the PC is on the screen. Whether it is used up. */
+    fun remote(event: KeyEvent): Boolean {
+        changed()
+        val bit = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> PadState.A
+            else -> PadState.bit(event.keyCode) and PadState.CROSS
+        }
+        if (bit == 0) return false
+        if (event.repeatCount > 0) return true
+        if (arrows and PadState.CROSS == 0) arrowsSince = SystemClock.uptimeMillis()
+        arrows = if (event.action == KeyEvent.ACTION_DOWN) arrows or bit else arrows and bit.inv()
+        remote.pad(PadState(), arrows and PadState.A, SystemClock.uptimeMillis())
         return true
+    }
+
+    /** The app is no longer in front, and Android says nothing about keys that are let go of. */
+    fun letGo() {
+        main.removeCallbacks(holding)
+        desktops.forEach(Desktop::cancel)
+        remote.cancel()
+        Board.letGo()
+        arrows = 0
+        pads.indices.forEach { slot ->
+            pads[slot]?.let {
+                pads[slot] = Pad(it.device)
+                if (route == Route.GAME) PadState().send(slot)
+            }
+        }
     }
 
     /** Runs the motors. Without a pad of our own, the phone itself shakes. */
     fun rumble(index: Int, large: Int, small: Int) {
         val strength = maxOf(large, small * 2 / 3).coerceIn(0, 255)
-        val device = states.getOrNull(index)?.first?.let(InputDevice::getDevice)
+        val device = pads.getOrNull(index)?.device?.let(InputDevice::getDevice)
         @Suppress("DEPRECATION")
         val motor = if (device == null) {
             vibrator.takeIf { Model.choices.vibrate }
@@ -266,15 +446,26 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
 
     override fun onInputDeviceRemoved(id: Int) {
         namings.remove(id)
-        val slot = states.indexOfFirst { it?.first == id }
+        val slot = pads.indexOfFirst { it?.device == id }
         if (slot >= 0) {
-            states[slot] = null
+            main.removeCallbacks(holding)
+            pads[slot] = null
+            desktops[slot].cancel()
+            if (route == Route.BOARD) Board.letGo()
             Core.padGone(slot)
         }
         look()
     }
 
-    private companion object {
-        const val LONGEST_RUMBLE = 5000L
+    companion object {
+        const val GAME = "game"
+        const val DESKTOP = "desktop"
+        private const val LONGEST_RUMBLE = 5000L
+        private const val HOLD_TIME = 800L
+
+        fun actionOf(control: Int): Action {
+            val usual = Desktop.usual(control)
+            return Action.entries.getOrNull(Model.choices.task(DESKTOP, control, usual.ordinal)) ?: usual
+        }
     }
 }

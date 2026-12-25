@@ -41,6 +41,8 @@ pub struct Wishes {
     /// Zero lets the host decide.
     pub max_mbps: u16,
     pub audio: bool,
+    /// Extend the host's desktop onto a new display of this size, and show that.
+    pub second_monitor: Option<(u16, u16)>,
     /// Let the host's display have this size meanwhile.
     pub match_display: Option<(u16, u16)>,
 }
@@ -432,7 +434,7 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
         max_fps: wishes.max_fps,
         max_mbps: wishes.max_mbps,
         audio: shared.sound.is_some(),
-        second_monitor: None,
+        second_monitor: wishes.second_monitor,
         match_display: wishes.match_display,
     });
     control::send(&mut session.control.0, &start)

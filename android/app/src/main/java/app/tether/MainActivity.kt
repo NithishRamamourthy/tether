@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Vibrator
 import android.view.InputDevice
@@ -14,11 +15,13 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
@@ -70,6 +73,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         // Android no longer tells us about keys that are let go of.
         Core.releaseAll()
+        pads.letGo()
         (stage as? PlayView)?.run {
             letGo()
             pad.letGo()
@@ -97,13 +101,21 @@ class MainActivity : ComponentActivity() {
                 window(Model.screen, upright)
             }
         }
+        val route = Model.route
+        val playing = screen is Screen.Play
+        val touchpad = pads.touchpad && playing && (route == Route.DESKTOP || route == Route.GAME)
+        LaunchedEffect(route) { pads.changed() }
+        LaunchedEffect(touchpad, stage) { (stage as? PlayView)?.capture(touchpad) }
+        val brand = pads.brand
         when (screen) {
-            Screen.Home -> Home()
-            Screen.Pair -> PairPage()
-            Screen.Settings -> SettingsPage()
+            Screen.Home -> if (Model.tv) TvHome(brand, pads.names.size) else Home()
+            Screen.Pair -> PairPage(brand)
+            Screen.Settings -> SettingsPage(brand)
+            Screen.Controller -> ControllerPage(brand, pads.names)
             Screen.MoveButtons -> MoveOverlay(stage as PadView)
-            is Screen.Play -> PlayOverlay(screen.pc, stage as PlayView, pads.any, ::leave)
+            is Screen.Play -> PlayOverlay(screen.pc, stage as PlayView, pads.any, brand, ::leave)
         }
+        Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { BoardView(brand, Modifier) }
     }
 
     private fun stageFor(screen: Screen): View? {
@@ -115,7 +127,7 @@ class MainActivity : ComponentActivity() {
         val old = stage
         stageOf = screen
         stage = when (screen) {
-            is Screen.Play -> PlayView(this, screen.pc, fastest())
+            is Screen.Play -> PlayView(this, screen.pc, fastest()).apply { onFrame = pads::tick }
             Screen.MoveButtons -> PadView(this) { _, _ -> }.apply { editing = true }
             else -> null
         }
@@ -132,7 +144,7 @@ class MainActivity : ComponentActivity() {
     private fun window(screen: Screen, upright: Boolean) {
         val playing = screen is Screen.Play
         val sideways = screen == Screen.MoveButtons || playing && Model.game
-        val phone = resources.configuration.smallestScreenWidthDp < 600 &&
+        val phone = !Model.tv && resources.configuration.smallestScreenWidthDp < 600 &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
         requestedOrientation = when {
             sideways -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -159,6 +171,8 @@ class MainActivity : ComponentActivity() {
             if (quick.isHeld) quick.release()
         }
         window.attributes = window.attributes.apply {
+            // The game mode of TVs, which leaves out what makes pictures late.
+            if (Build.VERSION.SDK_INT >= 30) preferMinimalPostProcessing = playing
             preferredDisplayModeId = if (playing) fastestMode()?.modeId ?: 0 else 0
         }
     }
@@ -176,9 +190,33 @@ class MainActivity : ComponentActivity() {
     // Controllers and keyboards that are connected to this device.
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val play = stage as? PlayView
-        if (play == null || Model.panel) return super.dispatchKeyEvent(event)
-        if (pads.key(event)) return true
+        when (val button = pads.key(event)) {
+            null -> Unit
+            0 -> return true
+            else -> return menu(button, event)
+        }
+        val typed = event.device?.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC
+        if (Board.open && !typed) {
+            val down = event.action == KeyEvent.ACTION_DOWN
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (down) Board.move(0, -1)
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (down) Board.move(0, 1)
+                KeyEvent.KEYCODE_DPAD_LEFT -> if (down) Board.move(-1, 0)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> if (down) Board.move(1, 0)
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
+                    if (down && event.repeatCount == 0) Board.press(Board.rows[Board.row][Board.column])
+                else -> return super.dispatchKeyEvent(event)
+            }
+            return true
+        }
+        if (stage !is PlayView || Model.panel) return super.dispatchKeyEvent(event)
+        if (!typed) {
+            if (pads.remote(event)) return true
+            if (event.keyCode == KeyEvent.KEYCODE_MENU) {
+                if (event.action == KeyEvent.ACTION_UP) Model.openPanel(true)
+                return true
+            }
+        }
         when (event.keyCode) {
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN,
             KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_POWER,
@@ -202,9 +240,29 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    /** A button of a controller while a menu is shown. Compose knows only the keys of a remote. */
+    private fun menu(button: Int, event: KeyEvent): Boolean {
+        val up = event.action == KeyEvent.ACTION_UP
+        when (button) {
+            KeyEvent.KEYCODE_BUTTON_A -> return super.dispatchKeyEvent(
+                KeyEvent(
+                    event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER,
+                    event.repeatCount, 0, event.deviceId, 0, 0, InputDevice.SOURCE_DPAD,
+                ),
+            )
+            KeyEvent.KEYCODE_BUTTON_B -> if (up) onBackPressedDispatcher.onBackPressed()
+            KeyEvent.KEYCODE_BUTTON_L1 -> if (up) Model.turn(-1)
+            KeyEvent.KEYCODE_BUTTON_R1 -> if (up) Model.turn(1)
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER,
+            -> return super.dispatchKeyEvent(event)
+        }
+        return true
+    }
+
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         val pad = event.isFromSource(InputDevice.SOURCE_JOYSTICK)
-        if (pad && stage is PlayView && !Model.panel && pads.motion(event)) return true
+        if (pad && pads.motion(event)) return true
         return super.dispatchGenericMotionEvent(event)
     }
 }

@@ -12,6 +12,7 @@ import android.media.MediaCodecList
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -23,6 +24,19 @@ import android.view.View
 import android.widget.FrameLayout
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** Moves the PC's mouse pointer. */
+object Pointer {
+    private var last = 0L
+
+    fun move(dx: Int, dy: Int) {
+        val now = SystemClock.uptimeMillis()
+        // It may be on the PC's own screen, where nobody here would find it.
+        if (Model.second && Core.cursor() == 0L && now - last > 1000) Core.moveTo(32768, 32768)
+        last = now
+        Core.moveBy(dx, dy)
+    }
+}
 
 /** Where the picture and the controls are. */
 data class Arrangement(
@@ -50,7 +64,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     private var running = false
 
     private val out = object : Direct.Out {
-        override fun move(dx: Int, dy: Int) = Core.moveBy(dx, dy)
+        override fun move(dx: Int, dy: Int) = Pointer.move(dx, dy)
 
         override fun button(button: Int, down: Boolean) {
             Core.button(button, down)
@@ -67,6 +81,12 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     }
     private val trackpad = Trackpad(out, density)
     private val direct = Direct(out, density)
+
+    /** The touchpad of a controller. */
+    private val small = Trackpad(out, 2.5f)
+
+    /** Called before each frame. */
+    var onFrame: () -> Unit = {}
 
     var arrangement = Arrangement(false, false, 0, 0, 0, 0)
         set(value) {
@@ -94,7 +114,6 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         addView(typing, LayoutParams(1, 1))
         addView(pointer)
         addView(pad)
-        isFocusable = true
         setOnCapturedPointerListener { _, event -> mouse(event) }
     }
 
@@ -180,8 +199,10 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         if (Build.VERSION.SDK_INT >= 30) {
             holder.surface.setFrameRate(wanted.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE)
         }
+        val second = Model.second
+        val (width, height) = if (second || Model.tv && choices.match) sizeFor(av1, decoder) else 0 to 0
         running = Core.play(
-            pc.id, holder.surface, av1, decoder, wanted, choices.mbps, choices.sound, 0, 0,
+            pc.id, holder.surface, av1, decoder, wanted, choices.mbps, choices.sound, width, height, second,
         )
         Choreographer.getInstance().postFrameCallback(this)
     }
@@ -196,6 +217,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
     override fun doFrame(time: Long) {
         if (!running) return
+        onFrame()
         pointer.look(picture.width() / shape.first)
         Choreographer.getInstance().postFrameCallback(this)
     }
@@ -210,6 +232,16 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
             if (result == PixelCopy.SUCCESS) Model.savePicture(pc.id, copy)
             then()
         }, Handler(Looper.getMainLooper()))
+    }
+
+    /** The size of this display, or a smaller one if the decoder cannot keep up. */
+    private fun sizeFor(av1: Boolean, decoder: String): Pair<Int, Int> {
+        val mode = display.mode
+        val size = maxOf(mode.physicalWidth, mode.physicalHeight) to minOf(mode.physicalWidth, mode.physicalHeight)
+        val can = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.find { it.name == decoder }
+            ?.getCapabilitiesForType(if (av1) "video/av01" else "video/hevc")?.videoCapabilities
+        val fits = can?.areSizeAndRateSupported(size.first, size.second, 60.0) == true
+        return if (fits) size.first / 2 * 2 to size.second / 2 * 2 else 1920 to 1080
     }
 
     /** Whether it is AV1, and the name of the best decoder. Both kinds of PC can send HEVC. */
@@ -246,12 +278,14 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     }
 
     fun letGo() {
+        small.cancel()
         trackpad.cancel()
         direct.cancel()
     }
 
     /** A mouse that is connected to this device. */
     private fun mouse(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_TOUCHPAD)) return touchpad(event)
         if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
@@ -280,13 +314,69 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         return true
     }
 
+    /** Takes the touchpad of a controller, or gives it back to Android. */
+    fun capture(on: Boolean) {
+        if (on) {
+            takeFocus()
+            requestPointerCapture()
+        } else {
+            releasePointerCapture()
+            // Otherwise the ring of a menu could move onto the picture, and be lost there.
+            isFocusable = false
+            small.cancel()
+        }
+    }
+
+    private fun takeFocus() {
+        isFocusable = true
+        isFocusableInTouchMode = true
+        requestFocus()
+    }
+
+    private fun touchpad(event: MotionEvent): Boolean {
+        // In games, a palm on it must not move the mouse.
+        if (Model.route != Route.DESKTOP) return true
+        // One swipe across is about a third of the screen, more if it is quick.
+        val width = event.device?.getMotionRange(MotionEvent.AXIS_X)?.range ?: 1920f
+        fun x(index: Int) = event.getX(index) * PAD_WIDTH / width
+        fun y(index: Int) = event.getY(index) * PAD_WIDTH / width
+        small.speed = Model.choices.pointer
+        val index = event.actionIndex
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
+                small.down(event.getPointerId(index), x(index), y(index), event.eventTime)
+            MotionEvent.ACTION_MOVE ->
+                for (i in 0 until event.pointerCount) small.move(event.getPointerId(i), x(i), y(i))
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> small.up(event.getPointerId(index), event.eventTime)
+            MotionEvent.ACTION_CANCEL -> small.cancel()
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                small.noTap()
+                // Two fingers on it make it the right button, as on laptops.
+                if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) {
+                    pressed = if (event.pointerCount > 1) Trackpad.RIGHT else Trackpad.LEFT
+                    out.button(pressed, true)
+                } else {
+                    out.button(pressed, false)
+                }
+            }
+        }
+        return true
+    }
+
+    private var pressed = Trackpad.LEFT
+
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         val mouse = event.isFromSource(InputDevice.SOURCE_MOUSE) && !hasPointerCapture()
         if (mouse && event.actionMasked == MotionEvent.ACTION_DOWN) {
-            requestFocus()
+            takeFocus()
             requestPointerCapture()
         }
         return mouse
+    }
+
+    private companion object {
+        /** In the units of [Trackpad], times its density. */
+        const val PAD_WIDTH = 1200f
     }
 }
 
