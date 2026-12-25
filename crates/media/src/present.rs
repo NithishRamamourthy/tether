@@ -1,6 +1,7 @@
 //! Low-latency presentation of decoded frames.
 
 use crate::clock::{self, Ns};
+use crate::overlay::Overlay;
 use crate::{DecodedFrame, Gpu, MediaError, Result, Size};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT, WAIT_OBJECT_0};
@@ -113,6 +114,16 @@ impl Presenter {
     /// mode. Present the last frame again when the window is resized or restored, since no new
     /// one may arrive.
     pub fn present(&mut self, frame: &DecodedFrame) -> Result<Option<Ns>> {
+        self.present_with(Some(frame), None)
+    }
+
+    /// Like [`Self::present`], with something drawn over the frame. Without a frame, the rest of
+    /// the window is black.
+    pub fn present_with(
+        &mut self,
+        frame: Option<&DecodedFrame>,
+        overlay: Option<&Overlay>,
+    ) -> Result<Option<Ns>> {
         let size = client_size(self.hwnd)?;
         if size.width == 0 || size.height == 0 {
             return Ok(None);
@@ -121,7 +132,13 @@ impl Presenter {
             return Ok(None);
         }
         let target = self.target_for(size)?;
-        self.renderer.draw(frame, &target, size)?;
+        match frame {
+            Some(frame) => self.renderer.draw(frame, &target, size)?,
+            None => self.renderer.clear(&target),
+        }
+        if let Some(overlay) = overlay {
+            self.renderer.draw_overlay(overlay, &target);
+        }
         let (interval, flags) = match (&self.vsync, self.tearing) {
             (Some(_), _) => (1, DXGI_PRESENT(0)),
             (None, true) => (0, DXGI_PRESENT_ALLOW_TEARING),
@@ -244,12 +261,18 @@ struct Renderer {
     placement: ID3D11Buffer,
     point: ID3D11SamplerState,
     linear: ID3D11SamplerState,
+    overlay_vertex: ID3D11VertexShader,
+    overlay_pixel: ID3D11PixelShader,
+    blend: ID3D11BlendState,
 }
 
 impl Renderer {
     fn new(gpu: &Gpu) -> Result<Self> {
         let vertex_code = compile(s!("vs_main"), s!("vs_5_0"))?;
         let pixel_code = compile(s!("ps_main"), s!("ps_5_0"))?;
+        // Made now, because making them when the overlay opens would hold up a frame.
+        let overlay_vertex_code = compile(s!("vs_overlay"), s!("vs_5_0"))?;
+        let overlay_pixel_code = compile(s!("ps_overlay"), s!("ps_5_0"))?;
         let buffer = D3D11_BUFFER_DESC {
             ByteWidth: size_of::<Placement>() as u32,
             Usage: D3D11_USAGE_DEFAULT,
@@ -257,6 +280,7 @@ impl Renderer {
             ..Default::default()
         };
         let (mut vertex, mut pixel, mut placement) = (None, None, None);
+        let (mut overlay_vertex, mut overlay_pixel, mut blend) = (None, None, None);
         // SAFETY: valid bytecode and descriptors, and out-parameters that are locals.
         unsafe {
             gpu.device
@@ -265,6 +289,12 @@ impl Renderer {
                 .CreatePixelShader(&pixel_code, None, Some(&mut pixel))?;
             gpu.device
                 .CreateBuffer(&buffer, None, Some(&mut placement))?;
+            gpu.device
+                .CreateVertexShader(&overlay_vertex_code, None, Some(&mut overlay_vertex))?;
+            gpu.device
+                .CreatePixelShader(&overlay_pixel_code, None, Some(&mut overlay_pixel))?;
+            gpu.device
+                .CreateBlendState(&premultiplied(), Some(&mut blend))?;
         }
         Ok(Self {
             gpu: gpu.clone(),
@@ -273,6 +303,9 @@ impl Renderer {
             placement: created(placement)?,
             point: sampler(gpu, D3D11_FILTER_MIN_MAG_MIP_POINT)?,
             linear: sampler(gpu, D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT)?,
+            overlay_vertex: created(overlay_vertex)?,
+            overlay_pixel: created(overlay_pixel)?,
+            blend: created(blend)?,
         })
     }
 
@@ -383,6 +416,46 @@ impl Renderer {
         }
         Ok(())
     }
+
+    fn clear(&self, target: &ID3D11RenderTargetView) {
+        // SAFETY: a live view of this device.
+        unsafe {
+            self.gpu
+                .context
+                .ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]);
+        }
+    }
+
+    /// One small quad. All that takes time was done when the overlay was made.
+    fn draw_overlay(&self, overlay: &Overlay, target: &ID3D11RenderTargetView) {
+        let viewport = D3D11_VIEWPORT {
+            TopLeftX: overlay.at.0 as f32,
+            TopLeftY: overlay.at.1 as f32,
+            Width: overlay.size.width as f32,
+            Height: overlay.size.height as f32,
+            MinDepth: 0.0,
+            MaxDepth: 1.0,
+        };
+        let context = &self.gpu.context;
+        // SAFETY: every object is live and belongs to this device, and all state that the draw
+        // depends on is set.
+        unsafe {
+            context.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
+            context.OMSetBlendState(&self.blend, None, u32::MAX);
+            context.OMSetDepthStencilState(None, 0);
+            context.RSSetState(None);
+            context.RSSetViewports(Some(&[viewport]));
+            context.IASetInputLayout(None);
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(&self.overlay_vertex, None);
+            context.PSSetShader(&self.overlay_pixel, None);
+            context.PSSetSamplers(0, Some(&[Some(self.point.clone())]));
+            context.PSSetShaderResources(2, Some(&[Some(overlay.view.clone())]));
+            context.Draw(3, 0);
+            context.PSSetShaderResources(2, Some(&[None]));
+            context.OMSetRenderTargets(None, None);
+        }
+    }
 }
 
 /// Centres `source` in `target` at the largest size that keeps its shape.
@@ -406,6 +479,22 @@ pub fn fit(source: Size, target: Size) -> (u32, u32, Size) {
     )
 }
 
+/// Blending for colors that are already multiplied by their opacity.
+fn premultiplied() -> D3D11_BLEND_DESC {
+    let mut desc = D3D11_BLEND_DESC::default();
+    desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+        BlendEnable: true.into(),
+        SrcBlend: D3D11_BLEND_ONE,
+        DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+        BlendOp: D3D11_BLEND_OP_ADD,
+        SrcBlendAlpha: D3D11_BLEND_ONE,
+        DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+        BlendOpAlpha: D3D11_BLEND_OP_ADD,
+        RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+    };
+    desc
+}
+
 fn sampler(gpu: &Gpu, filter: D3D11_FILTER) -> Result<ID3D11SamplerState> {
     let desc = D3D11_SAMPLER_DESC {
         Filter: filter,
@@ -422,7 +511,7 @@ fn sampler(gpu: &Gpu, filter: D3D11_FILTER) -> Result<ID3D11SamplerState> {
     created(state)
 }
 
-fn created<T>(object: Option<T>) -> Result<T> {
+pub(crate) fn created<T>(object: Option<T>) -> Result<T> {
     object.ok_or_else(|| MediaError::Unsupported("D3D11 returned no object".into()))
 }
 
@@ -474,6 +563,15 @@ pub(crate) mod tests {
 
     /// Draws through the real shader into a texture and returns its BGRA pixels, row by row.
     pub(crate) fn render(gpu: &Gpu, frame: &DecodedFrame, size: Size) -> Vec<[u8; 4]> {
+        render_with(gpu, frame, None, size)
+    }
+
+    fn render_with(
+        gpu: &Gpu,
+        frame: &DecodedFrame,
+        overlay: Option<&Overlay>,
+        size: Size,
+    ) -> Vec<[u8; 4]> {
         let texture = |usage, bind: D3D11_BIND_FLAG, access: u32| {
             let desc = D3D11_TEXTURE2D_DESC {
                 Width: size.width,
@@ -504,6 +602,12 @@ pub(crate) mod tests {
         let renderer = Renderer::new(gpu).unwrap();
         let view = renderer.target_view(&target).unwrap();
         renderer.draw(frame, &view, size).unwrap();
+        if let Some(overlay) = overlay {
+            renderer.draw_overlay(overlay, &view);
+            // The next frame must come out as if there had been no overlay.
+            renderer.draw(frame, &view, size).unwrap();
+            renderer.draw_overlay(overlay, &view);
+        }
 
         let mut pixels = Vec::new();
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
@@ -625,6 +729,56 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_overlay_is_copied_exactly_and_touches_nothing_else() {
+        let gpu = Gpu::for_display(0).unwrap();
+        let size = Size {
+            width: 501,
+            height: 303,
+        };
+        let frame = synthetic(&gpu, size, |x, y| 16 + ((x * 97 + y * 61) % 220) as u8);
+        let plain = render(&gpu, &frame, size);
+        // Two pictures: one inside, and one that sticks out on the right and below.
+        for (width, height, at) in [(77, 41, (13, 9)), (300, 200, (400, 250))] {
+            let picture = Size { width, height };
+            let color = |x: u32, y: u32| match (x + y) % 3 {
+                0 => [0; 4],
+                1 => [(x % 251) as u8, (y % 251) as u8, 7, 255],
+                _ => [40, 20, 60, 128],
+            };
+            let pixels: Vec<u8> = (0..width * height)
+                .flat_map(|i| color(i % width, i / width))
+                .collect();
+            let overlay = Overlay::new(&gpu, &pixels, picture, at).unwrap();
+            let seen = render_with(&gpu, &frame, Some(&overlay), size);
+            for (i, (seen, below)) in seen.iter().zip(&plain).enumerate() {
+                let (x, y) = (i as u32 % size.width, i as u32 / size.width);
+                let inside =
+                    (at.0..at.0 + width).contains(&x) && (at.1..at.1 + height).contains(&y);
+                let over = if inside {
+                    color(x - at.0, y - at.1)
+                } else {
+                    [0; 4]
+                };
+                for channel in 0..3 {
+                    let rest = f32::from(255 - over[3]) / 255.0;
+                    let expected = f32::from(over[channel]) + f32::from(below[channel]) * rest;
+                    let error = (f32::from(seen[channel]) - expected).abs();
+                    assert!(error <= 1.0, "{x},{y}: {seen:?}, expected {expected}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_overlay_needs_all_of_its_pixels() {
+        let gpu = Gpu::for_display(0).unwrap();
+        let size = |width, height| Size { width, height };
+        assert!(Overlay::new(&gpu, &[0; 15], size(2, 2), (0, 0)).is_err());
+        assert!(Overlay::new(&gpu, &[], size(0, 2), (0, 0)).is_err());
+        assert!(Overlay::new(&gpu, &[0; 16], size(2, 2), (0, 0)).is_ok());
+    }
+
+    #[test]
     fn colours_survive_the_whole_path() {
         let gpu = Gpu::for_display(0).unwrap();
         let size = Size {
@@ -713,6 +867,11 @@ pub(crate) mod tests {
                     let shown = presenter.present(&frame).unwrap().is_some();
                     assert_eq!(shown, width > 0, "{width}x{height}");
                 }
+                // The overlay can also change while there is no frame.
+                assert_eq!(
+                    presenter.present_with(None, None).unwrap().is_some(),
+                    width > 0
+                );
                 if width > 0 {
                     let (width, height) = (width as u32, height as u32);
                     assert_eq!(presenter.size, Size { width, height });
