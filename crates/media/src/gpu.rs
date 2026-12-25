@@ -33,6 +33,11 @@ pub struct Gpu {
 pub struct Display([u16; 32]);
 
 impl Display {
+    /// By the name that Windows gave it, NUL-terminated.
+    pub fn named(name: [u16; 32]) -> Self {
+        Self(name)
+    }
+
     /// The `index`th attached display, counted across all adapters.
     pub fn find(index: u32) -> Result<Self> {
         Self::of(&find_display(index)?.1)
@@ -50,9 +55,11 @@ impl Display {
         };
         // SAFETY: a NUL-terminated name that outlives the call, and a structure that states its
         // size.
-        unsafe { EnumDisplaySettingsW(PCWSTR(self.0.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode) }
-            .as_bool()
-            .then_some(mode)
+        let found = unsafe {
+            EnumDisplaySettingsW(PCWSTR(self.0.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode)
+        };
+        // One that is off the desktop can still answer, without a size.
+        (found.as_bool() && mode.dmPelsWidth > 0).then_some(mode)
     }
 
     /// The refresh rate, rounded to whole hertz.
@@ -79,30 +86,46 @@ impl Display {
 }
 
 fn find_display(index: u32) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {
+    let mut remaining = index;
+    find_output(|_| {
+        let found = remaining == 0;
+        remaining = remaining.saturating_sub(1);
+        found
+    })?
+    .ok_or(MediaError::NoSuchDisplay(index))
+}
+
+/// The first attached display that is `wanted`, and the adapter that renders it.
+fn find_output(
+    mut wanted: impl FnMut(&DXGI_OUTPUT_DESC) -> bool,
+) -> Result<Option<(IDXGIAdapter1, IDXGIOutput1)>> {
     // SAFETY: standard COM creation and enumeration.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1()?;
-        let mut remaining = index;
         let mut adapter_index = 0;
         while let Ok(adapter) = factory.EnumAdapters1(adapter_index) {
             adapter_index += 1;
             let mut output_index = 0;
             while let Ok(output) = adapter.EnumOutputs(output_index) {
                 output_index += 1;
-                if !output.GetDesc()?.AttachedToDesktop.as_bool() {
-                    continue;
+                let desc = output.GetDesc()?;
+                if desc.AttachedToDesktop.as_bool() && wanted(&desc) {
+                    return Ok(Some((adapter, output.cast()?)));
                 }
-                if remaining == 0 {
-                    return Ok((adapter, output.cast()?));
-                }
-                remaining -= 1;
             }
         }
     }
-    Err(MediaError::NoSuchDisplay(index))
+    Ok(None)
 }
 
 impl Gpu {
+    /// Opens the adapter that renders `display`.
+    pub fn of(display: &Display) -> Result<Self> {
+        let (adapter, output) =
+            find_output(|desc| desc.DeviceName == display.0)?.ok_or(MediaError::DisplayGone)?;
+        Self::create(&adapter, output)
+    }
+
     /// Opens the adapter owning the `index`th attached display, counted across all adapters.
     pub fn for_display(index: u32) -> Result<Self> {
         let (adapter, output) = find_display(index)?;

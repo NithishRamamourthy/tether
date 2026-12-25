@@ -17,5 +17,18 @@ New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item "$root\target\portable\release\tether.exe", "$root\target\portable\release\bench.exe", "$root\target\portable\release\examples\encode_stats.exe", "$root\scripts\pc-benchmark.cmd", "$root\scripts\README.txt" $out -Force
 foreach ($dll in 'avcodec-63', 'avutil-61', 'swresample-7') { Copy-Item "$root\third_party\ffmpeg\bin\$dll.dll" $out -Force }
 Copy-Item "$root\third_party\ffmpeg\LICENSE.txt" "$out\FFmpeg-LICENSE.txt" -Force
+# The signed driver for the second monitor. `tether` checks these files again before using them.
+$driver = Join-Path $root 'third_party\vdd'
+if (-not (Test-Path "$driver\MttVDD.inf")) {
+  New-Item -ItemType Directory -Force $driver | Out-Null
+  $source = 'https://github.com/VirtualDrivers/Virtual-Display-Driver'
+  $zip = Join-Path $driver 'driver.zip'
+  Invoke-WebRequest "$source/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip" -OutFile $zip -UseBasicParsing
+  if ((Get-FileHash $zip).Hash -ne '9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066') { throw 'the driver download is not the expected file' }
+  Expand-Archive $zip $driver -Force
+  Invoke-WebRequest 'https://raw.githubusercontent.com/VirtualDrivers/Virtual-Display-Driver/HEAD/LICENSE' -OutFile "$driver\LICENSE.txt" -UseBasicParsing
+}
+New-Item -ItemType Directory -Force "$out\driver" | Out-Null
+Copy-Item "$driver\MttVDD.*", "$driver\vdd_settings.xml", "$driver\LICENSE.txt" "$out\driver" -Force
 Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
 Write-Host "Created $out.zip"

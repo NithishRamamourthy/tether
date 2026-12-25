@@ -551,6 +551,7 @@ dependencies = [
  "audio",
  "input",
  "media",
+ "monitor",
  "net",
  "proto",
  "thiserror",
@@ -703,6 +704,15 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "monitor"
+version = "0.1.0"
+dependencies = [
+ "ring",
+ "thiserror",
+ "windows",
 ]
 
 [[package]]
@@ -1309,6 +1319,7 @@ version = "0.1.0"
 dependencies = [
  "host",
  "media",
+ "monitor",
  "net",
  "proto",
  "tokio",

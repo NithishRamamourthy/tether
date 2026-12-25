@@ -3,13 +3,16 @@
 //! The pointer has two modes. Normally the local pointer moves freely and the host's follows it
 //! to the same place. When a program on the host hides its pointer, as games do, only the raw
 //! movements count, and the local pointer is hidden and held in place.
+//!
+//! As a second monitor, it starts the other way round: the host's own mouse is in use, and the
+//! local pointer is moved to where the host's is. That is faster than drawing one.
 
 use crate::window::{self, Window};
 use crate::{Viewer, lock};
 use input::{TAG, keys};
 use media::Size;
 use media::present::fit;
-use proto::wire::{InputEvent, MouseButton};
+use proto::wire::{CursorState, InputEvent, MouseButton};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -62,7 +65,7 @@ impl Drop for Attached {
 /// Call on the window's thread.
 pub fn attach(viewer: Arc<Viewer>, window: &Window) -> Attached {
     let controls = Rc::new(Controls {
-        taken: Cell::new(!viewer.options.view_only),
+        taken: Cell::new(!viewer.options.view_only && !viewer.options.second_monitor),
         viewer,
         window: window.handle(),
         focused: Cell::default(),
@@ -109,12 +112,16 @@ pub fn handle(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
             controls.hold_pointer();
             return None;
         }
-        WM_SETCURSOR if low(lparam.0) == HTCLIENT as u16 && controls.taken.get() => {
+        WM_SETCURSOR
+            if low(lparam.0) == HTCLIENT as u16 && (controls.taken.get() || controls.follows()) =>
+        {
             let shapes = lock(&controls.viewer.shapes);
-            let image = if controls.relative.get() {
+            let cursor = *lock(&controls.viewer.host_cursor);
+            let elsewhere = cursor.is_some_and(|c| !c.visible || !c.inside);
+            let image = if controls.relative.get() || controls.follows() && elsewhere {
                 None
             } else {
-                let id = lock(&controls.viewer.host_cursor).map(|c| c.shape);
+                let id = cursor.map(|c| c.shape);
                 // Until the image has arrived, show the usual arrow.
                 Some(id.and_then(|id| shapes.get(&id))?.handle())
             };
@@ -146,6 +153,11 @@ fn low(value: isize) -> u16 {
 
 fn high(value: isize) -> u16 {
     (value >> 16) as u16
+}
+
+fn at_window(point: POINT) -> HWND {
+    // SAFETY: a plain call.
+    unsafe { WindowFromPoint(point) }
 }
 
 impl Controls {
@@ -188,6 +200,32 @@ impl Controls {
         self.update_mode();
     }
 
+    /// Whether the local pointer goes where the host's mouse moves it.
+    fn follows(&self) -> bool {
+        self.viewer.options.second_monitor && !self.taken.get()
+    }
+
+    fn follow(&self, cursor: CursorState) {
+        if !cursor.visible || !cursor.inside {
+            return;
+        }
+        let Some(target) = self.point_of(cursor.x, cursor.y) else {
+            return;
+        };
+        let mut at = POINT::default();
+        // SAFETY: plain calls with a valid local. The pointer stays out of the way of someone who
+        // uses other windows on this machine.
+        unsafe {
+            if at_window(target) == self.window
+                && GetCursorPos(&mut at).is_ok()
+                && at != target
+                && (self.focused.get() || at_window(at) == self.window)
+            {
+                let _ = SetCursorPos(target.x, target.y);
+            }
+        }
+    }
+
     fn toggle_taken(&self) {
         self.send(InputEvent::ReleaseAll);
         self.taken.set(!self.taken.get());
@@ -212,11 +250,16 @@ impl Controls {
                 }
             }
         }
+        if self.follows()
+            && let Some(cursor) = cursor
+        {
+            self.follow(cursor);
+        }
         // Makes Windows ask for the pointer's image again.
         // SAFETY: plain calls with a valid local.
         unsafe {
             let mut at = POINT::default();
-            if GetCursorPos(&mut at).is_ok() && WindowFromPoint(at) == self.window {
+            if GetCursorPos(&mut at).is_ok() && at_window(at) == self.window {
                 let lparam = LPARAM(HTCLIENT as isize | (WM_MOUSEMOVE as isize) << 16);
                 SendMessageW(
                     self.window,
@@ -266,14 +309,19 @@ impl Controls {
         let _ = unsafe { ClipCursor(Some(&rect)) };
     }
 
-    fn place_pointer(&self, x: u16, y: u16) {
-        let Some((left, top, size)) = self.picture() else {
-            return;
-        };
+    /// The point on the screen for a position in the picture.
+    fn point_of(&self, x: u16, y: u16) -> Option<POINT> {
+        let (left, top, size) = self.picture()?;
         let pixel = |start: u32, at: u16, size: u32| {
             (start + (u32::from(at) * size.saturating_sub(1) + 32767) / 65535) as i32
         };
-        let point = self.on_screen(pixel(left, x, size.width), pixel(top, y, size.height));
+        Some(self.on_screen(pixel(left, x, size.width), pixel(top, y, size.height)))
+    }
+
+    fn place_pointer(&self, x: u16, y: u16) {
+        let Some(point) = self.point_of(x, y) else {
+            return;
+        };
         // The host's pointer is there already, so do not send it.
         self.last_position.set(self.position(point));
         // SAFETY: a plain call.

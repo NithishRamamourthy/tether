@@ -44,6 +44,8 @@ use tokio::time::{interval, sleep, timeout};
 use window::Window;
 
 const START_LIMIT: Duration = Duration::from_secs(5);
+/// Long enough for a person to come to the host and answer.
+const PREPARE_LIMIT: Duration = Duration::from_secs(180);
 /// The host answers 40 times a second, so this long without a word means it is gone.
 const SILENCE_LIMIT: Duration = Duration::from_millis(2500);
 const RETRY_INTERVAL: Duration = Duration::from_millis(500);
@@ -67,6 +69,8 @@ pub struct Options {
     pub mute: bool,
     /// Do not send keyboard and mouse input.
     pub view_only: bool,
+    /// Extend the host's desktop onto this display, instead of showing what the host shows.
+    pub second_monitor: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
     pub wait_gpu: bool,
     /// Stop this long after the first frame.
@@ -87,6 +91,7 @@ impl Default for Options {
             audio: true,
             mute: false,
             view_only: false,
+            second_monitor: false,
             wait_gpu: false,
             length: None,
             csv: None,
@@ -115,6 +120,8 @@ struct Viewer {
     options: Options,
     window: isize,
     refresh_hz: u16,
+    /// Of this machine's display, in pixels.
+    display_size: (u16, u16),
     frames: Handoff<Arrived>,
     stats: Mutex<Stats>,
     /// `None` if the user wants no sound.
@@ -149,8 +156,9 @@ impl Viewer {
 
     fn host_cursor_is(&self, cursor: Option<CursorState>) {
         let look = |c: Option<CursorState>| c.map(|c| (c.visible, c.shape));
+        let moves = self.options.second_monitor;
         let previous = std::mem::replace(&mut *lock(&self.host_cursor), cursor);
-        if look(previous) != look(cursor) {
+        if look(previous) != look(cursor) || moves && previous != cursor {
             window::cursor_changed(self.window);
         }
     }
@@ -204,9 +212,13 @@ pub fn run(
 ) -> Result<Report> {
     let gpu = Gpu::for_display(options.display)?;
     let window = Window::new(&gpu, options.fullscreen, options.hide_from_capture)?;
+    let display = gpu.display()?;
+    let rect = display.rect().unwrap_or_default();
+    let side = |length: i32| length.clamp(0, u16::MAX.into()) as u16;
     let viewer = Arc::new(Viewer {
         window: window.raw(),
-        refresh_hz: gpu.display()?.refresh_hz().min(u32::from(u16::MAX)) as u16,
+        display_size: (side(rect.right - rect.left), side(rect.bottom - rect.top)),
+        refresh_hz: display.refresh_hz().min(u32::from(u16::MAX)) as u16,
         frames: Handoff::new(usize::MAX),
         stats: Mutex::new(Stats::new(options.csv.is_some())),
         sound: if options.audio {
@@ -325,7 +337,8 @@ async fn sessions(viewer: Arc<Viewer>, node: Node, host: DeviceId, addresses: Ve
         ));
         let connection = session.connection.clone();
         let result = run_session(&viewer, session).await;
-        connection.close(0u32.into(), b"");
+        // Zero says that the user is done. Otherwise the host can expect us back.
+        connection.close(u32::from(!viewer.stopping()).into(), b"");
         if let Err(error) = result
             && !viewer.stopping()
         {
@@ -352,15 +365,27 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         max_fps: viewer.refresh_hz,
         max_mbps: options.max_mbps.unwrap_or(0),
         audio: options.audio,
+        second_monitor: options.second_monitor.then_some(viewer.display_size),
     });
     control::send(&mut session.control.0, &start).await?;
-    let port = match timeout(START_LIMIT, control::receive(&mut session.control.1))
-        .await
-        .map_err(|_| net::Error::Unreachable)??
-    {
-        Control::Started { port } => port,
-        Control::Failed(reason) => return Err(ViewerError::Host(reason)),
-        _ => return Err(net::Error::Protocol.into()),
+    let mut limit = START_LIMIT;
+    let port = loop {
+        let message = tokio::select! {
+            message = timeout(limit, control::receive(&mut session.control.1)) => message,
+            () = viewer.stop.notified() => return Ok(()),
+        };
+        match message.map_err(|_| net::Error::Unreachable)?? {
+            Control::Started { port } => break port,
+            Control::Failed(reason) => return Err(ViewerError::Host(reason)),
+            Control::Preparing => {
+                (viewer.say)(
+                    "Adding the second monitor. The first time, Windows asks for permission on \
+                     the other machine.",
+                );
+                limit = PREPARE_LIMIT;
+            }
+            _ => return Err(net::Error::Protocol.into()),
+        }
     };
     let (sender, receiver) = net::media::open(&session, Role::Viewer, Some(port))?;
     if let Some(sound) = &viewer.sound {
@@ -439,6 +464,14 @@ async fn watch(
             () = viewer.stop.notified() => return Ok(()),
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(ViewerError::Host(reason)),
+                Some(Control::Removed) => {
+                    (viewer.say)("The second monitor was removed on the other machine.");
+                    window::finish(viewer.window);
+                    while !viewer.stopping() {
+                        sleep(Duration::from_millis(10)).await;
+                    }
+                    return Ok(());
+                }
                 Some(Control::CursorShape(shape)) => viewer.add_shape(&shape),
                 Some(_) => {}
                 None => {
