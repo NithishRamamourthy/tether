@@ -68,6 +68,8 @@ impl Injector {
                 send_mouse(flags, 0, 0, i32::from(delta) as u32);
             }
             InputEvent::ReleaseAll => self.release_all(),
+            // See `gamepad`.
+            InputEvent::Pad { .. } => {}
         }
     }
 
