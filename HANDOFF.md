@@ -107,6 +107,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, b
 - FFmpeg can change a running bitrate for Quick Sync only, and that costs a keyframe. For AMD the encoder restarts. So `Steps` makes few, coarse changes.
 
 **Input and sound**
+- Recording the programs can deliver silence without an error. `capture.rs` then compares with the volume mixer (`meters.rs`) and records the device instead. `tether sound` shows both. Whether this was the cause of the missing sound on the PC is not confirmed yet.
 - Everything we inject carries `input::TAG`, and the viewer ignores it. Otherwise two ends on one machine would loop.
 - The keyboard hook and window procedure run on the window's thread and can be re-entered, so `Controls` uses only `Cell`s.
 - A hidden pointer on the host switches the viewer to raw movements. On a single machine this latches, because the viewer then hides the pointer itself.

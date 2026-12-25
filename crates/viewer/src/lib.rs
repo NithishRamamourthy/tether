@@ -29,6 +29,7 @@ pub use pads::NOTE;
 pub use simulate::Simulation;
 
 use audio::Sound;
+use audio::playback::Problem;
 use input::cursor::Cursor;
 use link::Link;
 use media::clock::{self, Ns};
@@ -302,6 +303,17 @@ pub fn run(
                         if viewer.options.mute {
                             out.fill([0.0; 2]);
                         }
+                    },
+                    |problem| {
+                        let text = match problem {
+                            Problem::Mute => "This device is muted, so the other one's sound \
+                                              cannot be heard."
+                                .into(),
+                            Problem::Failed(error) => {
+                                format!("This device cannot play sound: {error}")
+                            }
+                        };
+                        (viewer.say)(&note(&text));
                     },
                 );
             }
