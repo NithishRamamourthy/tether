@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+audio.workspace = true
 input.workspace = true
 media.workspace = true
 net.workspace = true

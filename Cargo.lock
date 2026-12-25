@@ -51,6 +51,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio"
+version = "0.1.0"
+dependencies = [
+ "media",
+ "proto",
+ "windows",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -539,6 +548,7 @@ dependencies = [
 name = "host"
 version = "0.1.0"
 dependencies = [
+ "audio",
  "input",
  "media",
  "net",
@@ -1473,6 +1483,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "viewer"
 version = "0.1.0"
 dependencies = [
+ "audio",
  "input",
  "media",
  "net",

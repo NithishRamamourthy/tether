@@ -4,6 +4,7 @@
 //! window thread:   messages and input -> host (the caller's thread)
 //! receive thread:  UDP -> frames in order -> Handoff
 //! report thread:   loss, delay and input -> host
+//! sound thread:    buffered sound -> output device
 //! render thread:   Handoff -> decode -> present
 //! ```
 
@@ -20,6 +21,7 @@ mod window;
 pub use error::{Result, ViewerError};
 pub use simulate::Simulation;
 
+use audio::Sound;
 use input::cursor::Cursor;
 use link::Link;
 use media::clock::{self, Ns};
@@ -59,6 +61,10 @@ pub struct Options {
     pub max_mbps: Option<u16>,
     /// For testing with both ends on one machine: the stream must not show itself.
     pub hide_from_capture: bool,
+    pub audio: bool,
+    /// Do everything for sound except being heard. For testing on a single machine, where the
+    /// host would record its own echo.
+    pub mute: bool,
     /// Do not send keyboard and mouse input.
     pub view_only: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
@@ -78,6 +84,8 @@ impl Default for Options {
             codec: VideoCodec::Hevc,
             max_mbps: None,
             hide_from_capture: false,
+            audio: true,
+            mute: false,
             view_only: false,
             wait_gpu: false,
             length: None,
@@ -109,6 +117,8 @@ struct Viewer {
     refresh_hz: u16,
     frames: Handoff<Arrived>,
     stats: Mutex<Stats>,
+    /// `None` if the user wants no sound.
+    sound: Option<Mutex<Sound>>,
     /// The size of the host's screen.
     picture: Mutex<Size>,
     /// `None` until the host has told.
@@ -199,6 +209,11 @@ pub fn run(
         refresh_hz: gpu.display()?.refresh_hz().min(u32::from(u16::MAX)) as u16,
         frames: Handoff::new(usize::MAX),
         stats: Mutex::new(Stats::new(options.csv.is_some())),
+        sound: if options.audio {
+            Some(Mutex::new(Sound::new()?))
+        } else {
+            None
+        },
         picture: Mutex::default(),
         host_cursor: Mutex::default(),
         shapes: Mutex::default(),
@@ -221,6 +236,22 @@ pub fn run(
             }
         }
     })?;
+    let play = std::thread::Builder::new().name("sound".into()).spawn({
+        let viewer = viewer.clone();
+        move || {
+            if let Some(sound) = &viewer.sound {
+                audio::playback::run(
+                    || viewer.stopping(),
+                    |out| {
+                        lock(sound).pull(out);
+                        if viewer.options.mute {
+                            out.fill([0.0; 2]);
+                        }
+                    },
+                );
+            }
+        }
+    })?;
     let sessions = runtime.spawn(sessions(viewer.clone(), node.clone(), host, addresses));
 
     let controls = controls::attach(viewer.clone(), &window);
@@ -230,6 +261,7 @@ pub fn run(
     viewer.stop();
     // The swapchain must be gone before the window is.
     let _ = render.join();
+    let _ = play.join();
     runtime.block_on(async {
         let _ = timeout(START_LIMIT, sessions).await;
         let _ = timeout(Duration::from_secs(1), node.shut_down()).await;
@@ -319,7 +351,7 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         codec: options.codec,
         max_fps: viewer.refresh_hz,
         max_mbps: options.max_mbps.unwrap_or(0),
-        audio: false,
+        audio: options.audio,
     });
     control::send(&mut session.control.0, &start).await?;
     let port = match timeout(START_LIMIT, control::receive(&mut session.control.1))
@@ -331,6 +363,9 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         _ => return Err(net::Error::Protocol.into()),
     };
     let (sender, receiver) = net::media::open(&session, Role::Viewer, Some(port))?;
+    if let Some(sound) = &viewer.sound {
+        lock(sound).new_connection();
+    }
     let link = Arc::new(Link::new(sender));
     *lock(&viewer.link) = Some(link.clone());
 
@@ -443,10 +478,14 @@ fn describe(
     let recent = lock(&viewer.stats).take_recent();
     let seconds = (now.0 - before.0) as f64 / 1e9;
     let (p50, p95) = recent.delay();
+    let sound = viewer.sound.as_ref().map_or(String::new(), |sound| {
+        let sound = lock(sound);
+        format!("   sound {:.0} ms, {} gaps", sound.level_ms(), sound.gaps())
+    });
     let clock = lock(&link.clock);
     format!(
         "{:>3.0} fps {:>6.1} Mbit/s   delay {p50:>5.1} ms (95%: {p95:.1})   round trip {:.1} ms   \
-         lost {:.1}%   keyframes {}   longest freeze {:.0} ms",
+         lost {:.1}%   keyframes {}   longest freeze {:.0} ms{sound}",
         recent.presented as f64 / seconds,
         (now.1.bytes - before.1.bytes) as f64 * 8.0 / seconds / 1e6,
         clock.round_trip.as_secs_f64() * 1e3,

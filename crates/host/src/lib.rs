@@ -3,6 +3,7 @@
 //! ```text
 //! video thread:    capture -> encode -> Handoff
 //! send thread:     Handoff -> packets and parity -> UDP
+//! sound thread:    capture -> encode -> UDP
 //! receive thread:  UDP -> reports -> bitrate, parity, keyframes
 //!                      -> input -> Windows
 //! cursor thread:   the pointer's position and visibility -> UDP, its image -> QUIC
@@ -14,6 +15,7 @@ pub mod rate;
 mod receive;
 mod send;
 mod shared;
+mod sound;
 mod video;
 
 pub use error::{HostError, Result};
@@ -70,6 +72,7 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
     let threads = [
         spawn("receive", &shared, &say, move |s| receive::run(s, receiver))?,
         spawn("send", &shared, &say, send::run)?,
+        spawn("sound", &shared, &say, sound::run)?,
         spawn("video", &shared, &say, video::run)?,
         spawn("cursor", &shared, &say, {
             let say = say.clone();

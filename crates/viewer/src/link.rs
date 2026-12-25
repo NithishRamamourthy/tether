@@ -9,7 +9,7 @@ use media::clock::{self, Ns};
 use media::{EncodedFrame, FrameTimes, Size};
 use net::media::{MediaReceiver, MediaSender};
 use proto::packet::{Kind, MAX_DATAGRAM};
-use proto::wire::{InputEvent, Report, Status};
+use proto::wire::{AudioPacket, InputEvent, Report, Status};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread;
@@ -152,6 +152,13 @@ impl Link {
             }
             match kind {
                 Kind::Video => self.video(viewer, payload),
+                Kind::Audio => {
+                    if let Some(sound) = &viewer.sound
+                        && let Ok(packet) = AudioPacket::parse(payload)
+                    {
+                        lock(sound).push(&packet);
+                    }
+                }
                 Kind::Status => {
                     if let Ok(status) = Status::parse(payload) {
                         lock(&self.clock).update(&status, clock::now());
