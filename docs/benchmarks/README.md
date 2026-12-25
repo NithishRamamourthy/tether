@@ -2,6 +2,22 @@
 
 `bench loopback` runs capture, encode, decode and present on one machine and times every stage. Results from both machines belong in this folder.
 
+## Results so far (2026-12-25)
+
+Median / p95 in ms, taken when the GPU had finished each frame. The laptop row is the range over four runs. Each PC row is a single run, not the three asked for below.
+
+| Machine | Stream | Encode | Captured -> presented | Shown |
+|---|---|---|---|---|
+| PC | HEVC 2560x1440 at 280, immediate | 2.34 / 2.77 | 3.64 / 4.20 | 279.9 fps |
+| PC | HEVC 2560x1440 at 280, vsync | 2.34 / 2.73 | 3.69 / 4.23 | 279.9 fps |
+| PC | AV1 2560x1440 at 280, immediate | 2.65 / 3.25 | 4.23 / 4.95 | 193.4 fps |
+| PC | AV1 2560x1440 at 280, vsync | 2.44 / 3.08 | 3.92 / 4.71 | 279.9 fps |
+| Laptop | HEVC 2880x1800 at 90 | about 7 | 11.9 to 12.7 / 14.9 to 15.4 | 87.5 to 89.3 fps |
+
+- Flat out at 2560x1440, the PC encodes 430 fps in HEVC and 392 fps in AV1 (`pc-log-1.txt`).
+- In the slow AV1 run, Windows composed the desktop less often: the motion window itself drew only 198 fps. The pipeline dropped nothing. The cause is unknown, and the other AV1 run held 280 fps, so repeat it before blaming AV1.
+- Picture quality has not been compared.
+
 ## Run it
 
 Once per machine, from the repository root:

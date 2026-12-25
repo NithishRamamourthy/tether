@@ -15,21 +15,22 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T2b. Portrait displays** (S, needs T2, T3)
   - Accept: a rotated display is captured upright through a GPU rotation pass; today it returns an error
   - Verify: `capture_stats` and the benchmark on a display set to portrait
-- [ ] **T3. Hardware encode** (M, needs T2): done on the laptop, AMD untested
+- [x] **T3. Hardware encode** (M, needs T2)
   - Accept: HEVC through AMF on the PC and Quick Sync on the laptop; GPU colour conversion; one frame in gives one frame out; AV1 on the PC is measured
   - Verify: output file plays correctly; encode time p50/p95 recorded on both machines
 - [x] **T4. Decode and present** (M, needs T3)
   - Accept: D3D11VA decode, straight to a flip-model swapchain; newest frame wins; tearing and V-sync modes both work
   - Verify: live desktop mirror in a window on one machine
-- [ ] **T5. Benchmark** (M, needs T4): laptop results saved, PC results missing
+- [x] **T5. Benchmark** (M, needs T4)
+  - One PC run per setting so far. The AV1 immediate run reached only 193 fps for an unknown reason
   - Accept: per-stage p50/p95/p99 as text and CSV; 2880x1800 at 90 fps; HEVC against AV1 where supported
   - Verify: results from both machines saved in `docs/benchmarks/`
 
 ### Checkpoint 1: go or no-go
-- [ ] Capture + encode + decode + present fits the 16 ms median target with room for the network
+- [x] Capture + encode + decode + present fits the 16 ms median target with room for the network
   - Laptop, HEVC 2880x1800 at 90 fps, one GPU doing both sides: 11.9 to 12.7 ms median, 14.9 to 15.4 ms p95 over four runs
-  - PC: run `scripts/package-bench.ps1`, then `pc-benchmark.cmd` on the PC
-- [ ] Codec chosen and spec targets corrected from real data
+  - PC, HEVC 2560x1440 at 280 fps: 3.6 to 3.7 ms median, 4.2 ms p95
+- [x] Codec chosen: HEVC in both directions. On the PC it is slightly faster than AV1, and the laptop cannot encode AV1. The spec targets stay until T8 measures a real network
 - [ ] You review the numbers before Phase 2
 
 ## Phase 2: Secure streaming

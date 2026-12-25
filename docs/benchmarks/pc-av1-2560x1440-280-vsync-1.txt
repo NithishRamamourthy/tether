@@ -1,0 +1,28 @@
+Loopback latency benchmark
+  GPU       AMD Radeon RX 9070 XT
+  Display   2560x1440 at 280 Hz
+  Stream    AV1, limit 280 fps, target 103 Mbps
+  Present   vsync, fullscreen
+  Motion    drawn at 279.3 fps
+  Build     release
+  Measured  20.0 s after the warm-up
+
+  Latency in ms             frames      p50      p95      p99      max
+  composed -> captured        5599     0.13     0.27     0.38     0.48
+  captured -> encoded         5599     2.44     3.08     3.32     3.58
+  encoded -> decoded          5599     0.10     0.18     0.23     0.35
+  decoded -> presented        5599     1.32     1.88     2.06     2.24
+  captured -> presented       5599     3.92     4.71     5.00     5.34
+  composed -> presented       5599     4.08     4.88     5.17     5.57
+
+  Frames    5599 captured and encoded (0 keyframes), 5599 decoded, 5599 presented
+  Dropped   0 decoded but replaced by a newer frame, 0 not decoded
+  Held back 0 captures waited for a slow viewer, longest 0.00 ms
+  Resizes   0 in the whole run
+  Achieved  279.9 fps presented, 99.9 Mbps, 44619 bytes per frame
+
+  Target    PASS: captured -> presented p50 3.92 ms (limit 16), p95 4.71 ms (limit 25)
+
+  Loopback has no network, so a real connection adds to these numbers.
+  `presented` means that the GPU finished drawing the frame.
+  Light leaves the screen later still.
