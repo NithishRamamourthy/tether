@@ -5,7 +5,7 @@
 //! motion thread: animates the desktop
 //! main thread:   keeps time and collects the results
 
-use crate::args::Options;
+use crate::args::{Options, PanelMode};
 use crate::error::{BenchError, Result};
 use crate::motion::{self, Drawn};
 use crate::report::{self, Context, Holds};
@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+use viewer::panel::{Latest, Numbers, Painter, Panel};
 
 /// One frame waiting and one more, so that a viewer that fell behind can decode both and
 /// show only the newer one. Beyond that the host waits instead of capturing.
@@ -306,6 +307,19 @@ fn run_viewer(shared: &Shared, options: &Options) -> Result<Vec<Shown>> {
     let window = Window::stream(layout.stream, options.fullscreen)?;
     let mut decoder = Decoder::new(&gpu, options.codec)?;
     let mut presenter = Presenter::new(&gpu, window.handle(), options.present)?;
+    let panel = Arc::new(Panel::default());
+    let _painter = match options.panel {
+        PanelMode::Off => None,
+        PanelMode::Hidden | PanelMode::Shown => {
+            let window = window.handle().0 as isize;
+            // Only the drawing is measured here, so the numbers do not matter.
+            Some(Painter::start(&gpu, window, panel.clone(), |_| {
+                Numbers::default()
+            })?)
+        }
+    };
+    panel.set(options.panel == PanelMode::Shown, true, None);
+    let mut latest = Latest::default();
     let mut shown: Vec<Shown> = Vec::new();
     // The newest decoded frame, until it is presented.
     let mut newest: Option<DecodedFrame> = None;
@@ -347,7 +361,9 @@ fn run_viewer(shared: &Shared, options: &Options) -> Result<Vec<Shown>> {
             continue;
         }
         if let (Some(frame), Some(entry)) = (newest.take(), shown.last_mut()) {
-            let Some(mut presented) = presenter.present(&frame)? else {
+            panel.update(&mut latest);
+            let presented = presenter.present_with(Some(&frame), latest.overlay.as_ref())?;
+            let Some(mut presented) = presented else {
                 continue;
             };
             if options.wait_gpu {

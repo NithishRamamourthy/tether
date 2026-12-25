@@ -11,12 +11,18 @@ const ADDRESS: &str = "address.";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub view_mbps: Option<u16>,
+    pub view_fps: Option<u16>,
     pub av1: bool,
     pub windowed: bool,
     pub vsync: bool,
     pub sound: bool,
     pub view_only: bool,
     pub gamepads: bool,
+    pub measurements: bool,
+    pub swap_buttons: bool,
+    pub reverse_scroll: bool,
+    /// Send the Windows key, Alt+Tab and the like to the other device.
+    pub windows_keys: bool,
     /// Let paired devices view this one.
     pub share: bool,
     pub share_display: u32,
@@ -32,12 +38,17 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             view_mbps: None,
+            view_fps: None,
             av1: false,
             windowed: false,
             vsync: false,
             sound: true,
             view_only: false,
             gamepads: true,
+            measurements: false,
+            swap_buttons: false,
+            reverse_scroll: false,
+            windows_keys: true,
             share: true,
             share_display: 0,
             share_fps: None,
@@ -88,12 +99,17 @@ impl Settings {
             let (name, value) = (name.trim(), value.trim());
             match name {
                 "view_mbps" => read_limit(value, &mut all.view_mbps),
+                "view_fps" => read_limit(value, &mut all.view_fps),
                 "av1" => read(value, &mut all.av1),
                 "windowed" => read(value, &mut all.windowed),
                 "vsync" => read(value, &mut all.vsync),
                 "sound" => read(value, &mut all.sound),
                 "view_only" => read(value, &mut all.view_only),
                 "gamepads" => read(value, &mut all.gamepads),
+                "measurements" => read(value, &mut all.measurements),
+                "swap_buttons" => read(value, &mut all.swap_buttons),
+                "reverse_scroll" => read(value, &mut all.reverse_scroll),
+                "windows_keys" => read(value, &mut all.windows_keys),
                 "share" => read(value, &mut all.share),
                 "share_display" => read(value, &mut all.share_display),
                 "share_fps" => read_limit(value, &mut all.share_fps),
@@ -112,24 +128,30 @@ impl Settings {
     }
 
     fn to_text(&self) -> String {
-        let mut text = format!(
-            "view_mbps = {}\nav1 = {}\nwindowed = {}\nvsync = {}\nsound = {}\nview_only = {}\n\
-             gamepads = {}\nshare = {}\nshare_display = {}\nshare_fps = {}\nshare_mbps = {}\n\
-             share_view_only = {}\ntray = {}\n",
-            limit(self.view_mbps),
-            self.av1,
-            self.windowed,
-            self.vsync,
-            self.sound,
-            self.view_only,
-            self.gamepads,
-            self.share,
-            self.share_display,
-            limit(self.share_fps),
-            limit(self.share_mbps),
-            self.share_view_only,
-            self.tray,
-        );
+        let on = |on: bool| on.to_string();
+        let mut text = String::new();
+        for (key, value) in [
+            ("view_mbps", limit(self.view_mbps)),
+            ("view_fps", limit(self.view_fps)),
+            ("av1", on(self.av1)),
+            ("windowed", on(self.windowed)),
+            ("vsync", on(self.vsync)),
+            ("sound", on(self.sound)),
+            ("view_only", on(self.view_only)),
+            ("gamepads", on(self.gamepads)),
+            ("measurements", on(self.measurements)),
+            ("swap_buttons", on(self.swap_buttons)),
+            ("reverse_scroll", on(self.reverse_scroll)),
+            ("windows_keys", on(self.windows_keys)),
+            ("share", on(self.share)),
+            ("share_display", self.share_display.to_string()),
+            ("share_fps", limit(self.share_fps)),
+            ("share_mbps", limit(self.share_mbps)),
+            ("share_view_only", on(self.share_view_only)),
+            ("tray", on(self.tray)),
+        ] {
+            text += &format!("{key} = {value}\n");
+        }
         for (id, addresses) in &self.addresses {
             let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
             text += &format!("{ADDRESS}{id} = {}\n", addresses.join(","));
@@ -146,6 +168,10 @@ impl Settings {
             (!self.sound, "--no-sound"),
             (self.view_only, "--view-only"),
             (!self.gamepads, "--no-gamepad"),
+            (self.measurements, "--measurements"),
+            (self.swap_buttons, "--swap-buttons"),
+            (self.reverse_scroll, "--reverse-scroll"),
+            (!self.windows_keys, "--keep-windows-keys"),
         ] {
             if on {
                 all.push(option.into());
@@ -156,6 +182,9 @@ impl Settings {
         }
         if let Some(mbps) = self.view_mbps {
             all.extend(["--mbps".into(), mbps.to_string()]);
+        }
+        if let Some(fps) = self.view_fps {
+            all.extend(["--fps".into(), fps.to_string()]);
         }
         all
     }
@@ -169,12 +198,17 @@ mod tests {
     fn settings_survive_saving() {
         let mut settings = Settings {
             view_mbps: Some(60),
+            view_fps: Some(120),
             av1: true,
             windowed: true,
             vsync: true,
             sound: false,
             view_only: true,
             gamepads: false,
+            measurements: true,
+            swap_buttons: true,
+            reverse_scroll: true,
+            windows_keys: false,
             share: false,
             share_display: 1,
             share_fps: Some(90),
@@ -214,5 +248,18 @@ mod tests {
         };
         let options = settings.view_options().join(" ");
         assert_eq!(options, "--no-sound --no-gamepad --codec av1 --mbps 20");
+        let settings = Settings {
+            measurements: true,
+            swap_buttons: true,
+            reverse_scroll: true,
+            windows_keys: false,
+            view_fps: Some(60),
+            ..Settings::default()
+        };
+        let options = settings.view_options().join(" ");
+        assert_eq!(
+            options,
+            "--measurements --swap-buttons --reverse-scroll --keep-windows-keys --fps 60"
+        );
     }
 }

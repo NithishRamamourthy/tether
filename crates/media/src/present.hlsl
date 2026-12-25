@@ -12,6 +12,8 @@ Texture2DArray<float2> chroma : register(t1);
 SamplerState luma_sampler : register(s0); // Point sampling at 1:1, so text stays exact.
 SamplerState chroma_sampler : register(s1);
 
+Texture2D<float4> overlay : register(t2);
+
 // One clockwise triangle that covers the viewport.
 float4 vs_main(uint id : SV_VertexID) : SV_Position {
     float2 corner = float2((id << 1) & 2, id & 2);
@@ -38,4 +40,14 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
         y - 0.1873 * c.x - 0.4681 * c.y,
         y + 1.8556 * c.x);
     return float4(saturate(rgb), 1);
+}
+
+// The viewport is exactly as large as the overlay, so point sampling copies it.
+void vs_overlay(uint id : SV_VertexID, out float4 position : SV_Position, out float2 at : AT) {
+    at = float2((id << 1) & 2, id & 2);
+    position = vs_main(id);
+}
+
+float4 ps_overlay(float4 position : SV_Position, float2 at : AT) : SV_Target {
+    return overlay.SampleLevel(luma_sampler, at, 0);
 }

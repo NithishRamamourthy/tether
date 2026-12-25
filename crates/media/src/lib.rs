@@ -13,6 +13,7 @@ mod ff;
 pub mod gpu;
 pub mod handoff;
 pub mod opus;
+pub mod overlay;
 pub mod present;
 pub mod process;
 mod types;

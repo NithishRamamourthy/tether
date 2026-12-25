@@ -1,6 +1,8 @@
 //! Decodes and shows frames. One thread does this for the whole life of the window, so the last
 //! picture stays visible while a lost connection is restored.
 
+use crate::meter::Meter;
+use crate::panel::{Latest, Painter};
 use crate::stats::Row;
 use crate::{Result, Viewer, lock, window};
 use media::decode::Decoder;
@@ -8,6 +10,7 @@ use media::handoff::Taken;
 use media::present::Presenter;
 use media::{Codec, DecodedFrame, Gpu};
 use proto::wire::VideoCodec;
+use std::sync::Arc;
 use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 
@@ -16,7 +19,7 @@ const WAIT: Duration = Duration::from_millis(50);
 /// Longest wait for the display before looking for a newer frame again.
 const READY_INTERVAL: Duration = Duration::from_millis(1);
 
-pub fn run(viewer: &Viewer) -> Result<()> {
+pub fn run(viewer: &Arc<Viewer>) -> Result<()> {
     let options = &viewer.options;
     let gpu = Gpu::for_display(options.display)?;
     let codec = match options.codec {
@@ -29,6 +32,13 @@ pub fn run(viewer: &Viewer) -> Result<()> {
     let mut newest: Option<(DecodedFrame, Row)> = None;
     // What is on screen, to be drawn again when the window changes.
     let mut shown: Option<DecodedFrame> = None;
+    let mut meter = Meter::new(viewer.clone());
+    let _painter = Painter::start(&gpu, viewer.window, viewer.panel.clone(), move |open| {
+        meter.measure(open)
+    })?;
+    let mut panel = Latest::default();
+    // The window or the panel has changed since the last picture.
+    let mut redraw = false;
 
     loop {
         // With a frame in hand, only look for a newer one; `ready` below does the waiting.
@@ -40,10 +50,13 @@ pub fn run(viewer: &Viewer) -> Result<()> {
         match viewer.frames.take_all(wait) {
             Taken::Closed => return Ok(()),
             Taken::TimedOut if newest.is_none() => {
-                if window::take_redraw()
-                    && let Some(frame) = &shown
-                {
-                    presenter.present(frame)?;
+                redraw |= window::take_redraw();
+                redraw |= viewer.panel.update(&mut panel);
+                // Only while no frames arrive; otherwise the next one brings the change along.
+                // If the display is not ready, try later, because a frame may arrive meanwhile.
+                if redraw && presenter.ready(Duration::ZERO) {
+                    presenter.present_with(shown.as_ref(), panel.overlay.as_ref())?;
+                    redraw = false;
                 }
                 continue;
             }
@@ -82,7 +95,10 @@ pub fn run(viewer: &Viewer) -> Result<()> {
             continue;
         }
         if let Some((frame, mut row)) = newest.take() {
-            if let Some(mut presented) = presenter.present(&frame)? {
+            viewer.panel.update(&mut panel);
+            redraw = false;
+            let presented = presenter.present_with(Some(&frame), panel.overlay.as_ref())?;
+            if let Some(mut presented) = presented {
                 if options.wait_gpu {
                     presented = gpu.wait_idle()?;
                 }
