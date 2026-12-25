@@ -1,7 +1,10 @@
 package app.tether
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
@@ -24,6 +27,7 @@ sealed interface Screen {
     data object Home : Screen
     data object Pair : Screen
     data object Settings : Screen
+    data object Controller : Screen
     data object MoveButtons : Screen
     data class Play(val pc: Pc) : Screen
 }
@@ -57,6 +61,32 @@ class Choices(private val store: SharedPreferences) {
 
     /** A tap clicks where it lands, instead of moving the mouse like a trackpad. */
     var direct by flag("direct", false)
+
+    /** The PC's screen gets the size of this TV while it is shown here. */
+    var match by flag("match", false)
+
+    /** How far a stick has to go before it counts. */
+    var dead by number("dead", 0f)
+
+    /** The mouse pointer, moved by a stick. */
+    var pointer by number("pointer", 1f)
+
+    /** Counts up when a button gets another task. */
+    var changes by mutableIntStateOf(0)
+        private set
+
+    /** What a button of a controller does in the [mode]: a number that the mode understands. */
+    fun task(mode: String, control: Int, usual: Int) = store.getInt("task.$mode.$control", usual)
+
+    fun give(mode: String, control: Int, task: Int) {
+        store.edit { putInt("task.$mode.$control", task) }
+        changes++
+    }
+
+    fun usualTasks(mode: String) {
+        store.edit { store.all.keys.filter { it.startsWith("task.$mode.") }.forEach { remove(it) } }
+        changes++
+    }
 
     /** Where the user moved a control to, relative to its usual place, in the units of the pad. */
     fun moved(layout: String, control: String): Pair<Float, Float> {
@@ -148,8 +178,43 @@ object Model {
 
     /** Sideways for playing. Otherwise it is a trackpad, however the phone is held. */
     var game by mutableStateOf(true)
+
+    /** A controller works as mouse and keyboard, instead of as a gamepad for games. */
+    var desktop by mutableStateOf(false)
+
+    /** The PC shows a screen of its own here, beside the one that it has. */
+    var second = false
+        private set
     var typing by mutableStateOf(false)
     var panel by mutableStateOf(false)
+
+    /** A controller or remote opened the panel, so going back closes it again. */
+    var calmPanel by mutableStateOf(false)
+
+    /** This is a TV, so everything has to work without touch. */
+    var tv = false
+        private set
+
+    val route: Route
+        get() = when {
+            Board.open -> Route.BOARD
+            screen !is Screen.Play || panel -> Route.MENU
+            desktop -> Route.DESKTOP
+            else -> Route.GAME
+        }
+
+    fun openPanel(calm: Boolean) {
+        calmPanel = calm || tv
+        panel = true
+    }
+
+    /** The pages of the TV, in the order of their names at the top. */
+    val tabs = listOf(Screen.Home to "Home", Screen.Controller to "Controller", Screen.Settings to "Settings")
+
+    fun turn(by: Int) {
+        val now = tabs.indexOfFirst { it.first == screen }
+        if (tv && now >= 0) screen = tabs[(now + by).coerceIn(tabs.indices)].first
+    }
 
     /** The size of the PC's screen. */
     var picture by mutableStateOf(1920 to 1080)
@@ -176,6 +241,8 @@ object Model {
         started = true
         val app = context.applicationContext
         folder = app.noBackupFilesDir
+        tv = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            app.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
         choices = Choices(app.getSharedPreferences("choices", Context.MODE_PRIVATE))
         val name = Global.getString(app.contentResolver, Global.DEVICE_NAME) ?: Build.MODEL
         val key = try {
@@ -263,8 +330,11 @@ object Model {
         Core.stopWaking()
     }
 
-    fun play(pc: Pc, game: Boolean) {
+    fun play(pc: Pc, game: Boolean, desktop: Boolean = false, second: Boolean = false) {
         this.game = game
+        this.desktop = desktop
+        this.second = second
+        Board.close()
         waking = null
         problem = null
         note = null

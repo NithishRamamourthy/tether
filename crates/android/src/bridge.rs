@@ -158,6 +158,7 @@ extern "system" fn Java_app_tether_Core_play(
     audio: jboolean,
     width: jint,
     height: jint,
+    second: jboolean,
 ) -> jboolean {
     let (Some(app), Ok(id)) = (APP.get(), text(&mut env, &id).parse()) else {
         return 0;
@@ -167,6 +168,7 @@ extern "system" fn Java_app_tether_Core_play(
     let Some(window) = window else {
         return 0;
     };
+    let size = Some((positive(width), positive(height))).filter(|s| s.0 > 0 && s.1 > 0);
     let wishes = Wishes {
         codec: if av1 != 0 {
             VideoCodec::Av1
@@ -177,7 +179,8 @@ extern "system" fn Java_app_tether_Core_play(
         max_fps: positive(fps).max(1),
         max_mbps: positive(mbps),
         audio: audio != 0,
-        match_display: Some((positive(width), positive(height))).filter(|s| s.0 > 0 && s.1 > 0),
+        second_monitor: size.filter(|_| second != 0),
+        match_display: size.filter(|_| second == 0),
     };
     app.play(id, window, wishes);
     1

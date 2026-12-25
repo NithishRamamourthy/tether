@@ -5,8 +5,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,7 +40,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,9 +56,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -69,7 +80,7 @@ import kotlinx.coroutines.withContext
 
 /** What was last on the PC's screen, or null. */
 @Composable
-private fun lastPicture(pc: Pc?): ImageBitmap? {
+fun lastPicture(pc: Pc?): ImageBitmap? {
     var picture by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(pc, Model.pictures) {
         picture = withContext(Dispatchers.IO) {
@@ -81,7 +92,7 @@ private fun lastPicture(pc: Pc?): ImageBitmap? {
 
 /** A dark frame, like the edge of a console's screen. */
 @Composable
-private fun Framed(picture: ImageBitmap?, modifier: Modifier) {
+fun Framed(picture: ImageBitmap?, modifier: Modifier) {
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier
@@ -200,11 +211,19 @@ private fun HomeWords(pc: Pc?, size: TextUnit) {
     }
 }
 
-private fun openPairing() {
+fun openPairing() {
     Model.problem = null
     Model.pairing = Pairing.Idle
     Model.screen = Screen.Pair
 }
+
+/**
+ * A page in the way of the device. Without a [title] it is one of the main pages of the TV. The
+ * ring begins at [start], or at the top.
+ */
+@Composable
+fun AnyPage(title: String?, brand: Brand, back: () -> Unit, start: FocusRequester? = null, content: @Composable ColumnScope.() -> Unit) =
+    if (Model.tv) TvPage(title, brand, back, start, content) else Page(title ?: "", back, content)
 
 /** A page with a title and a way back. */
 @Composable
@@ -236,6 +255,7 @@ private fun Field(
     done: () -> Unit,
     change: (String) -> Unit,
 ) {
+    if (Model.tv) return TvField(value, hint, modifier, options.keyboardType == KeyboardType.NumberPassword, done, change)
     BasicTextField(
         value,
         change,
@@ -256,8 +276,47 @@ private fun Field(
     }
 }
 
+/** A field for our own keyboard, since Android's is made for touch. */
 @Composable
-fun PairPage() {
+private fun TvField(value: String, hint: String, modifier: Modifier, digits: Boolean, done: () -> Unit, change: (String) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val now by rememberUpdatedState(Triple(value, change, done))
+    val sink = remember {
+        object : Board.Sink {
+            override val digits = digits
+            override fun type(text: String) = now.second(now.first + text)
+            override fun press(key: Key) {
+                when (key.name) {
+                    Keyboard.BACKSPACE.name -> now.second(now.first.dropLast(1))
+                    "Enter" -> {
+                        Board.close()
+                        now.third()
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { if (digits) Board.open(sink) }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(Look.deep, Look.corner)
+            .border(1.dp, Color(0xff8d5f7c), Look.corner)
+            .ring(focused)
+            .clickable(source, null, role = Role.Button) { Board.open(sink) }
+            .semantics { contentDescription = hint }
+            .padding(18.dp, 14.dp),
+    ) {
+        val typing = Board.sink === sink
+        if (value.isEmpty() && !typing) Words(hint, size = 18.sp, color = Look.quiet)
+        Words(value, size = 18.sp, lines = 1)
+        if (typing) Words("|", size = 18.sp, color = Look.accent)
+    }
+}
+
+@Composable
+fun PairPage(brand: Brand) {
     var target by remember { mutableStateOf<Pc?>(null) }
     var address by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -273,7 +332,7 @@ fun PairPage() {
     }
     val number = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done)
     if (chosen == null) {
-        Page("Pair a PC", back) {
+        AnyPage("Pair a PC", brand, back) {
             val new = Model.found.values.filter { pc -> Model.devices.none { it.id == pc.id } }
             if (new.isEmpty()) {
                 Words("Looking for PCs on this network. Tether has to be open on the PC, with \"Allow connections\" on.", color = Look.quiet)
@@ -292,15 +351,32 @@ fun PairPage() {
         }
         return
     }
-    Page(chosen.name, back) {
+    AnyPage(chosen.name, brand, back) {
         val field = remember { FocusRequester() }
-        LaunchedEffect(Unit) { field.requestFocus() }
+        LaunchedEffect(Unit) {
+            // Any earlier, and the ring would miss it.
+            withFrameNanos {}
+            field.requestFocus()
+        }
         Words("On the PC, choose \"Show a code\" next to \"Pairing code\", and type the six digits here.", Modifier.padding(bottom = 16.dp), color = Look.quiet)
         val busy = Model.pairing == Pairing.Busy
         val go = {
             if (code.length == 6 && !busy) {
                 Model.pairing = Pairing.Busy
                 Core.pair(chosen.id, code)
+            }
+        }
+        if (Model.tv) {
+            LaunchedEffect(code) {
+                if (code.length == 6) {
+                    Board.close()
+                    go()
+                }
+            }
+            // The ring stays with the field, whatever came of it.
+            LaunchedEffect(Board.open, busy) {
+                withFrameNanos {}
+                if (!Board.open && !busy) runCatching { field.requestFocus() }
             }
         }
         Field(code, "Six digits", Modifier.focusRequester(field), number, go) { new ->
@@ -321,7 +397,9 @@ fun PairPage() {
 }
 
 @Composable
-private fun Slider(name: String, shown: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) {
+fun Slider(name: String, shown: String, value: Float, range: ClosedFloatingPointRange<Float>, change: (Float) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
     val span = range.endInclusive - range.start
     Column(Modifier.padding(vertical = 10.dp)) {
         Row {
@@ -337,6 +415,17 @@ private fun Slider(name: String, shown: String, value: Float, range: ClosedFloat
                     progressBarRangeInfo = ProgressBarRangeInfo(value, range)
                     setProgress { change(it.coerceIn(range)); true }
                 }
+                .ring(focused)
+                .onKeyEvent {
+                    val by = when (it.key) {
+                        androidx.compose.ui.input.key.Key.DirectionLeft -> -span / 20
+                        androidx.compose.ui.input.key.Key.DirectionRight -> span / 20
+                        else -> return@onKeyEvent false
+                    }
+                    if (it.type == KeyEventType.KeyDown) change((value + by).coerceIn(range))
+                    true
+                }
+                .focusable(interactionSource = source)
                 .pointerInput(range) {
                     detectTapGestures { change(range.start + span * (it.x / size.width).coerceIn(0f, 1f)) }
                 }
@@ -345,6 +434,7 @@ private fun Slider(name: String, shown: String, value: Float, range: ClosedFloat
                         change(range.start + span * (point.position.x / size.width).coerceIn(0f, 1f))
                     }
                 }
+                .padding(horizontal = if (Model.tv) 10.dp else 0.dp)
                 .drawBehind {
                     val line = 5.dp.toPx()
                     val radius = 11.dp.toPx()
@@ -363,49 +453,68 @@ private fun Slider(name: String, shown: String, value: Float, range: ClosedFloat
 private fun Section(name: String) = Title(name, Modifier.padding(top = 26.dp, bottom = 4.dp), size = 24.sp)
 
 @Composable
-fun SettingsPage() {
+fun SettingsPage(brand: Brand) {
     val choices = Model.choices
-    Page("Settings", { Model.screen = Screen.Home }) {
-        Section("Gamepad")
-        Switch("On-screen gamepad", "It also hides by itself while a real controller is connected", choices.showPad) { choices.showPad = it }
-        if (choices.showPad) Switch("Joysticks", "Off leaves only the buttons on the screen", choices.sticks) { choices.sticks = it }
-        Choice("Buttons", listOf(false to "Around the game", true to "Over the game"), choices.over) { choices.over = it }
-        Slider("Size", "${(choices.padSize * 100).toInt()} %", choices.padSize, 0.75f..1.25f) { choices.padSize = it }
-        if (choices.over) {
-            Slider("See-through", "${100 - (choices.padSolid * 100).toInt()} %", 1 - choices.padSolid, 0.1f..0.9f) { choices.padSolid = 1 - it }
-        }
-        Switch("Vibration", "The phone buzzes with the buttons and the game", choices.vibrate) { choices.vibrate = it }
-        Raised("Move the buttons", Modifier.fillMaxWidth().padding(top = 10.dp)) { Model.screen = Screen.MoveButtons }
-
-        Section("Trackpad")
-        Slider("Speed", "${(choices.speed * 100).toInt()} %", choices.speed, 0.4f..2.5f) { choices.speed = it }
-
+    AnyPage(if (Model.tv) null else "Settings", brand, { Model.screen = Screen.Home }) {
+        if (!Model.tv) TouchSettings()
         Section("Picture and sound")
-        Choice(
-            "Most data per second",
-            listOf(0 to "Auto", 10 to "10", 20 to "20", 40 to "40", 80 to "80 Mbit"),
-            choices.mbps,
-        ) { choices.mbps = it }
-        Choice("Pictures per second", listOf(0 to "As the screen", 60 to "60", 30 to "30"), choices.fps) { choices.fps = it }
-        Switch("Sound", "Play the PC's sound here", choices.sound) { choices.sound = it }
-        Switch("Measurements", "Show the delay while you play", choices.measure) { choices.measure = it }
-        Switch("Last picture", "Keep what was on the PC's screen, on this device only", choices.keepPicture) {
-            choices.keepPicture = it
-            if (!it) Model.deletePictures()
+        if (Model.tv) {
+            Choice("The PC's screen", listOf(false to "As it is", true to "In this TV's size"), choices.match) { choices.match = it }
         }
-
+        PictureSettings()
         Section("Paired PCs")
-        Words("Away from home, a PC can still be woken if another PC with Tether is awake there and paired with both.", Modifier.padding(vertical = 6.dp), size = 14.sp, color = Look.quiet)
-        for (pc in Model.devices) {
-            var sure by remember(pc) { mutableStateOf(false) }
-            Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Words(pc.name, Modifier.weight(1f).padding(end = 12.dp), weight = 600, lines = 1)
-                Raised(if (sure) "Really forget" else "Forget") {
-                    if (sure) Model.forget(pc) else sure = true
-                }
-            }
-        }
-        Raised("Pair a PC", Modifier.fillMaxWidth().padding(top = 10.dp)) { openPairing() }
+        PairedPcs()
         Spacer(Modifier.height(40.dp))
     }
+}
+
+@Composable
+private fun TouchSettings() {
+    val choices = Model.choices
+    Section("Gamepad")
+    Switch("On-screen gamepad", "It also hides by itself while a real controller is connected", choices.showPad) { choices.showPad = it }
+    if (choices.showPad) Switch("Joysticks", "Off leaves only the buttons on the screen", choices.sticks) { choices.sticks = it }
+    Choice("Buttons", listOf(false to "Around the game", true to "Over the game"), choices.over) { choices.over = it }
+    Slider("Size", "${(choices.padSize * 100).toInt()} %", choices.padSize, 0.75f..1.25f) { choices.padSize = it }
+    if (choices.over) {
+        Slider("See-through", "${100 - (choices.padSolid * 100).toInt()} %", 1 - choices.padSolid, 0.1f..0.9f) { choices.padSolid = 1 - it }
+    }
+    Switch("Vibration", "The phone buzzes with the buttons and the game", choices.vibrate) { choices.vibrate = it }
+    Raised("Move the buttons", Modifier.fillMaxWidth().padding(top = 10.dp)) { Model.screen = Screen.MoveButtons }
+    Raised("Real controllers", Modifier.fillMaxWidth().padding(top = 14.dp)) { Model.screen = Screen.Controller }
+
+    Section("Trackpad")
+    Slider("Speed", "${(choices.speed * 100).toInt()} %", choices.speed, 0.4f..2.5f) { choices.speed = it }
+}
+
+@Composable
+private fun PictureSettings() {
+    val choices = Model.choices
+    Choice(
+        "Most data per second",
+        listOf(0 to "Auto", 10 to "10", 20 to "20", 40 to "40", 80 to "80 Mbit"),
+        choices.mbps,
+    ) { choices.mbps = it }
+    Choice("Pictures per second", listOf(0 to "As the screen", 60 to "60", 30 to "30"), choices.fps) { choices.fps = it }
+    Switch("Sound", "Play the PC's sound here", choices.sound) { choices.sound = it }
+    Switch("Measurements", "Show the delay while you play", choices.measure) { choices.measure = it }
+    Switch("Last picture", "Keep what was on the PC's screen, on this device only", choices.keepPicture) {
+        choices.keepPicture = it
+        if (!it) Model.deletePictures()
+    }
+}
+
+@Composable
+private fun PairedPcs() {
+    Words("Away from home, a PC can still be woken if another PC with Tether is awake there and paired with both.", Modifier.padding(vertical = 6.dp), size = 14.sp, color = Look.quiet)
+    for (pc in Model.devices) {
+        var sure by remember(pc) { mutableStateOf(false) }
+        Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Words(pc.name, Modifier.weight(1f).padding(end = 12.dp), weight = 600, lines = 1)
+            Raised(if (sure) "Really forget" else "Forget") {
+                if (sure) Model.forget(pc) else sure = true
+            }
+        }
+    }
+    Raised("Pair a PC", Modifier.fillMaxWidth().padding(top = 10.dp)) { openPairing() }
 }

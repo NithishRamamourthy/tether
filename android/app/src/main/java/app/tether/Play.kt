@@ -3,8 +3,9 @@ package app.tether
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement as Spread
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,7 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
@@ -46,18 +51,22 @@ private val STRIP = 52.dp
 
 /** What lies on top of the picture while playing. */
 @Composable
-fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, leave: () -> Unit) {
+fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: () -> Unit) {
     val choices = Model.choices
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val keyboard = WindowInsets.ime.getBottom(density)
     val cut = WindowInsets.displayCutout
-    val pad = Model.game && choices.showPad && !realPad && !Model.typing
+    val pad = Model.game && choices.showPad && !realPad && !Model.typing && !Board.open && !Model.tv
     val strip = with(density) { STRIP.roundToPx() }
     val arrangement = Arrangement(
         pad,
         choices.over,
-        if (Model.typing) keyboard + strip else 0,
+        when {
+            Model.typing -> keyboard + strip
+            Board.open -> with(density) { Board.HEIGHT.roundToPx() }
+            else -> 0
+        },
         cut.getLeft(density, direction),
         cut.getTop(density),
         cut.getRight(density, direction),
@@ -77,6 +86,10 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, leave: () -> Unit) {
     }
     LaunchedEffect(Model.typing) {
         if (Model.typing) view.typing.show() else view.typing.hide()
+    }
+    LaunchedEffect(Unit) {
+        // Nothing on the picture would show the way.
+        if (Model.tv) Model.note = if (realPad) "Hold ${nameOf(PadState.START, brand)} for the menu." else "Press Back for the menu."
     }
     // The user can also close the keyboard itself.
     var opened by remember { mutableStateOf(false) }
@@ -98,9 +111,9 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, leave: () -> Unit) {
             }
             Model.panel -> {
                 Model.panel = false
-                leave()
+                if (!Model.calmPanel) leave()
             }
-            else -> Model.panel = true
+            else -> Model.openPanel(false)
         }
     }
 
@@ -109,6 +122,9 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, leave: () -> Unit) {
         val inset = with(density) { maxOf(arrangement.cutLeft, arrangement.cutRight).toDp() }
         val unit = PadView.unit((maxWidth - inset * 2).value, maxHeight.value).dp
         when {
+            Board.open -> Unit
+            // Nothing there can be touched, and the menu has everything.
+            Model.tv -> Unit
             Model.typing -> KeyStrip(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -169,7 +185,7 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, leave: () -> Unit) {
                 size = 14.sp,
             )
         }
-        if (Model.panel) Panel(pc, view, leave)
+        if (Model.panel) Panel(pc, view, realPad, brand, leave)
     }
 }
 
@@ -182,7 +198,7 @@ private fun Tools(pad: Boolean, realPad: Boolean, size: Modifier, ground: Color,
         if (!pad) Model.game = true
     }
     IconButton(Icons.KEYS, "Keyboard", size, false, ground, icon.dp) { Model.typing = true }
-    IconButton(Icons.MORE, "Session", size, false, ground, icon.dp) { Model.panel = true }
+    IconButton(Icons.MORE, "Session", size, false, ground, icon.dp) { Model.openPanel(false) }
 }
 
 @Composable
@@ -235,14 +251,19 @@ private fun StripKey(name: String, on: Boolean = false, press: () -> Unit) {
 }
 
 @Composable
-private fun Panel(pc: Pc, view: PlayView, leave: () -> Unit) {
+private fun Panel(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: () -> Unit) {
     val choices = Model.choices
+    val first = remember { FocusRequester() }
+    val calm = Model.calmPanel
+    // The ring must not wander off to what lies behind.
+    val inside = Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+    if (calm) FirstFocus(first)
     val close = { Model.panel = false }
     Box(
         Modifier
             .fillMaxSize()
             .background(Color(0x801e0e22))
-            .clickable(remember { MutableInteractionSource() }, null, onClick = close),
+            .pointerInput(Unit) { detectTapGestures { close() } },
         Alignment.CenterEnd,
     ) {
         Column(
@@ -251,16 +272,55 @@ private fun Panel(pc: Pc, view: PlayView, leave: () -> Unit) {
                 .fillMaxHeight()
                 .background(Look.ground)
                 // Touches here must not close it.
-                .clickable(remember { MutableInteractionSource() }, null) {}
+                .pointerInput(Unit) { detectTapGestures {} }
                 .safeDrawingPadding()
+                .then(inside)
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp, 16.dp),
         ) {
             Title(pc.name, size = 26.sp)
-            Words("Go back once more to disconnect, or tap beside this panel to go on.", Modifier.padding(top = 6.dp, bottom = 14.dp), size = 14.sp, color = Look.quiet)
-            Raised("Disconnect", Modifier.fillMaxWidth().padding(bottom = 14.dp), main = true) {
+            val disconnect = {
                 close()
                 leave()
+            }
+            if (calm) {
+                Raised("Go on", Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 14.dp).focusRequester(first), main = true, onClick = close)
+            } else {
+                Words("Go back once more to disconnect, or tap beside this panel to go on.", Modifier.padding(top = 6.dp, bottom = 14.dp), size = 14.sp, color = Look.quiet)
+                Raised("Disconnect", Modifier.fillMaxWidth().padding(bottom = 14.dp), main = true, onClick = disconnect)
+            }
+            if (calm || realPad) {
+                Choice("The controller is for", listOf(false to "Games", true to "The desktop"), Model.desktop) { Model.desktop = it }
+                val pressing = Modifier.fillMaxWidth().padding(vertical = 7.dp)
+                Raised("Keyboard", pressing) {
+                    close()
+                    Board.open(Board.Pc)
+                }
+                Raised("Next window", pressing) {
+                    close()
+                    Keyboard.hold(Keyboard.held[1])
+                    Keyboard.press(Keyboard.first[1])
+                }
+                Raised("Task Manager", pressing) {
+                    close()
+                    Keyboard.hold(Keyboard.held[0])
+                    Keyboard.hold(Keyboard.held[2])
+                    Keyboard.press(Keyboard.first[0])
+                }
+                if (!Model.desktop) {
+                    Raised("Press the Xbox button", pressing) {
+                        close()
+                        view.pad.click(PadState.GUIDE)
+                    }
+                }
+            }
+            if (calm) {
+                Switch("Measurements", "", choices.measure) { choices.measure = it }
+                Raised("Disconnect", Modifier.fillMaxWidth().padding(vertical = 10.dp), onClick = disconnect)
+                if (Model.tv) {
+                    Hints(brand, listOf(PadState.A to "Choose", PadState.B to "Go on"), Modifier.padding(vertical = 8.dp))
+                    return@Column
+                }
             }
             Choice("Touch", listOf(false to "Trackpad", true to "Direct"), choices.direct) { choices.direct = it }
             Switch("On-screen gamepad", "", Model.game && choices.showPad) {
@@ -275,7 +335,7 @@ private fun Panel(pc: Pc, view: PlayView, leave: () -> Unit) {
                     view.pad.click(PadState.GUIDE)
                 }
             }
-            Switch("Measurements", "", choices.measure) { choices.measure = it }
+            if (!calm) Switch("Measurements", "", choices.measure) { choices.measure = it }
         }
     }
 }

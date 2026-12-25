@@ -42,7 +42,7 @@ Chosen by the user on 2026-12-25: "Your mix" in `design/android.html`; rules in 
   Guide. On and off with one tap; around or over the game; size, see-through, position; several fingers at once. *Check:*
   each control seen by the PC; a game played with it
 - [ ] **A6. Real controllers and rumble**, on phone and TV
-- [ ] **A7. TV interface:** everything by controller or remote, including pairing and settings.
+- [ ] **A7. TV interface** (steps in `tasks/tv.md`): everything by controller or remote, including pairing and settings.
   Holding Start opens a menu. Mouse mode: left stick moves, right stick scrolls, A and B click;
   a keyboard on the screen for text. *Check:* from a fresh install to playing without a phone,
   mouse or keyboard

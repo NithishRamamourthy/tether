@@ -122,8 +122,6 @@ class TypingView(context: Context) : View(context) {
     private var connection: Connection? = null
 
     init {
-        isFocusable = true
-        isFocusableInTouchMode = true
         // Later, because the keyboard may be in the middle of telling us something.
         Keyboard.onMoved = { post(::startAnew) }
     }
@@ -140,12 +138,15 @@ class TypingView(context: Context) : View(context) {
     }
 
     fun show() {
+        isFocusable = true
+        isFocusableInTouchMode = true
         requestFocus()
         manager().showSoftInput(this, 0)
     }
 
     fun hide() {
         manager().hideSoftInputFromWindow(windowToken, 0)
+        isFocusable = false
     }
 
     /** The PC's text cursor may be elsewhere now, so what was typed before no longer counts. */

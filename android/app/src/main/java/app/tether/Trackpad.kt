@@ -113,6 +113,14 @@ class Trackpad(private val out: Out, private val density: Float) {
         tapped = NEVER
     }
 
+    /** The touch is something else already, such as a press of the whole pad. */
+    fun noTap() {
+        if (fingers.isNotEmpty() && !dragging) {
+            moving = true
+            mayDrag = false
+        }
+    }
+
     /** Android took the fingers away. */
     fun cancel() {
         if (dragging) out.button(LEFT, false)
