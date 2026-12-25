@@ -4,6 +4,7 @@
 //! on the screen changes, and while the pointer is on another display.
 
 use crate::Result;
+use crate::desktop::Follower;
 use crate::shared::{Shared, lock};
 use input::cursor;
 use proto::wire::{Control, CursorShape, CursorState};
@@ -74,7 +75,9 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     let mut shapes = Shapes::default();
     let mut checked: Option<Instant> = None;
     let mut missing = 0;
+    let mut desktop = Follower::default();
     while !shared.stopping() {
+        desktop.follow();
         if checked.is_none_or(|at| at.elapsed() >= DISPLAY_INTERVAL) {
             checked = Some(Instant::now());
             // A program may have changed the image behind the same handle.

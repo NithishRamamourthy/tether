@@ -141,6 +141,8 @@ struct Viewer {
     error: Mutex<Option<ViewerError>>,
     stopping: AtomicBool,
     stop: Notify,
+    /// The user wants Ctrl+Alt+Del to be pressed on the host.
+    attention: Notify,
     say: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -237,6 +239,7 @@ pub fn run(
         error: Mutex::default(),
         stopping: AtomicBool::new(false),
         stop: Notify::new(),
+        attention: Notify::new(),
         say: Box::new(say),
         options,
     });
@@ -432,7 +435,8 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         }
     });
 
-    let result = watch(viewer, &link, &session.connection, &mut messages).await;
+    let to_host = &mut session.control.0;
+    let result = watch(viewer, &link, &session.connection, to_host, &mut messages).await;
     link.stop();
     reader.abort();
     *lock(&viewer.link) = None;
@@ -457,6 +461,7 @@ async fn watch(
     viewer: &Viewer,
     link: &Link,
     connection: &net::Connection,
+    to_host: &mut net::SendStream,
     messages: &mut mpsc::Receiver<Control>,
 ) -> Result<()> {
     let mut check = interval(Duration::from_millis(100));
@@ -473,6 +478,9 @@ async fn watch(
                 return Ok(());
             }
             () = viewer.stop.notified() => return Ok(()),
+            () = viewer.attention.notified() => {
+                control::send(to_host, &Control::SecureAttention).await?;
+            }
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(ViewerError::Host(reason)),
                 Some(Control::Removed) => {

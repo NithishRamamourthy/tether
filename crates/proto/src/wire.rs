@@ -459,6 +459,8 @@ pub enum Control {
     Preparing,
     /// Someone took the second monitor away on the host. Do not ask for it again.
     Removed,
+    /// Viewer to host: act as if Ctrl+Alt+Del was pressed there.
+    SecureAttention,
 }
 
 impl Control {
@@ -502,6 +504,7 @@ impl Control {
             }
             Self::Preparing => out.push(5),
             Self::Removed => out.push(6),
+            Self::SecureAttention => out.push(7),
         }
         out
     }
@@ -546,6 +549,7 @@ impl Control {
             }
             5 => Self::Preparing,
             6 => Self::Removed,
+            7 => Self::SecureAttention,
             _ => return Err(ProtoError::Malformed),
         };
         r.end()?;
@@ -692,6 +696,7 @@ mod tests {
             }),
             Control::Preparing,
             Control::Removed,
+            Control::SecureAttention,
             Control::Started { port: 5 },
             Control::CursorShape(shape.clone()),
             Control::Failed("no display".into()),
