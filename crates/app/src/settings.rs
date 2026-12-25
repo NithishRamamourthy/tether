@@ -16,12 +16,14 @@ pub struct Settings {
     pub vsync: bool,
     pub sound: bool,
     pub view_only: bool,
+    pub clipboard: bool,
     /// Let paired devices view this one.
     pub share: bool,
     pub share_display: u32,
     pub share_fps: Option<u32>,
     pub share_mbps: Option<u32>,
     pub share_view_only: bool,
+    pub share_clipboard: bool,
     pub tray: bool,
     /// Where each paired device was last found, for networks where discovery cannot reach.
     pub addresses: BTreeMap<String, Vec<SocketAddr>>,
@@ -36,11 +38,13 @@ impl Default for Settings {
             vsync: false,
             sound: true,
             view_only: false,
+            clipboard: true,
             share: true,
             share_display: 0,
             share_fps: None,
             share_mbps: None,
             share_view_only: false,
+            share_clipboard: true,
             tray: true,
             addresses: BTreeMap::new(),
         }
@@ -91,11 +95,13 @@ impl Settings {
                 "vsync" => read(value, &mut all.vsync),
                 "sound" => read(value, &mut all.sound),
                 "view_only" => read(value, &mut all.view_only),
+                "clipboard" => read(value, &mut all.clipboard),
                 "share" => read(value, &mut all.share),
                 "share_display" => read(value, &mut all.share_display),
                 "share_fps" => read_limit(value, &mut all.share_fps),
                 "share_mbps" => read_limit(value, &mut all.share_mbps),
                 "share_view_only" => read(value, &mut all.share_view_only),
+                "share_clipboard" => read(value, &mut all.share_clipboard),
                 "tray" => read(value, &mut all.tray),
                 _ => {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
@@ -112,7 +118,7 @@ impl Settings {
         let mut text = format!(
             "view_mbps = {}\nav1 = {}\nwindowed = {}\nvsync = {}\nsound = {}\nview_only = {}\n\
              share = {}\nshare_display = {}\nshare_fps = {}\nshare_mbps = {}\n\
-             share_view_only = {}\ntray = {}\n",
+             share_view_only = {}\ntray = {}\nclipboard = {}\nshare_clipboard = {}\n",
             limit(self.view_mbps),
             self.av1,
             self.windowed,
@@ -125,6 +131,8 @@ impl Settings {
             limit(self.share_mbps),
             self.share_view_only,
             self.tray,
+            self.clipboard,
+            self.share_clipboard,
         );
         for (id, addresses) in &self.addresses {
             let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
@@ -141,6 +149,7 @@ impl Settings {
             (self.vsync, "--vsync"),
             (!self.sound, "--no-sound"),
             (self.view_only, "--view-only"),
+            (!self.clipboard, "--no-clipboard"),
         ] {
             if on {
                 all.push(option.into());
@@ -169,11 +178,13 @@ mod tests {
             vsync: true,
             sound: false,
             view_only: true,
+            clipboard: false,
             share: false,
             share_display: 1,
             share_fps: Some(90),
             share_mbps: Some(20),
             share_view_only: true,
+            share_clipboard: false,
             tray: false,
             addresses: BTreeMap::new(),
         };
@@ -202,10 +213,11 @@ mod tests {
         let settings = Settings {
             av1: true,
             sound: false,
+            clipboard: false,
             view_mbps: Some(20),
             ..Settings::default()
         };
         let options = settings.view_options().join(" ");
-        assert_eq!(options, "--no-sound --codec av1 --mbps 20");
+        assert_eq!(options, "--no-sound --no-clipboard --codec av1 --mbps 20");
     }
 }
