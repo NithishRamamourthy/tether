@@ -5,6 +5,7 @@
 //! receive thread:  UDP -> frames in order -> Handoff
 //! report thread:   loss, delay and input -> host
 //! sound thread:    buffered sound -> output device
+//! gamepad thread:  gamepads -> host
 //! render thread:   Handoff -> decode -> present
 //! ```
 
@@ -12,6 +13,7 @@ pub mod assembler;
 mod controls;
 mod error;
 mod link;
+mod pads;
 mod render;
 pub mod simulate;
 pub mod stats;
@@ -19,6 +21,7 @@ pub mod sync;
 mod window;
 
 pub use error::{Result, ViewerError};
+pub use pads::NOTE;
 pub use simulate::Simulation;
 
 use audio::Sound;
@@ -69,6 +72,8 @@ pub struct Options {
     pub mute: bool,
     /// Do not send keyboard and mouse input.
     pub view_only: bool,
+    /// Send this machine's gamepads.
+    pub gamepads: bool,
     /// Extend the host's desktop onto this display, instead of showing what the host shows.
     pub second_monitor: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
@@ -93,6 +98,7 @@ impl Default for Options {
             audio: true,
             mute: false,
             view_only: false,
+            gamepads: true,
             second_monitor: false,
             wait_gpu: false,
             length: None,
@@ -136,6 +142,7 @@ struct Viewer {
     /// The host's pointer images by [`CursorShape::id`].
     shapes: Mutex<BTreeMap<u32, Cursor>>,
     link: Mutex<Option<Arc<Link>>>,
+    pads: pads::Pads,
     /// Totals of the links that have ended.
     ended: Mutex<Ended>,
     error: Mutex<Option<ViewerError>>,
@@ -233,6 +240,7 @@ pub fn run(
         host_cursor: Mutex::default(),
         shapes: Mutex::default(),
         link: Mutex::default(),
+        pads: Default::default(),
         ended: Mutex::default(),
         error: Mutex::default(),
         stopping: AtomicBool::new(false),
@@ -267,6 +275,14 @@ pub fn run(
             }
         }
     })?;
+    let pads = std::thread::Builder::new().name("gamepads".into()).spawn({
+        let viewer = viewer.clone();
+        move || {
+            if viewer.options.gamepads && !viewer.options.view_only {
+                pads::run(&viewer);
+            }
+        }
+    })?;
     let quit = runtime.spawn({
         let viewer = viewer.clone();
         async move {
@@ -285,6 +301,7 @@ pub fn run(
     // The swapchain must be gone before the window is.
     let _ = render.join();
     let _ = play.join();
+    let _ = pads.join();
     runtime.block_on(async {
         let _ = timeout(START_LIMIT, sessions).await;
         let _ = timeout(Duration::from_secs(1), node.shut_down()).await;
@@ -484,6 +501,14 @@ async fn watch(
                     return Ok(());
                 }
                 Some(Control::CursorShape(shape)) => viewer.add_shape(&shape),
+                Some(Control::Rumble { pad, large, small }) => {
+                    viewer.pads.rumble(pad, (large, small));
+                }
+                Some(Control::NoGamepad { installed }) => {
+                    if let Some(note) = viewer.pads.problem(installed) {
+                        (viewer.say)(note);
+                    }
+                }
                 Some(_) => {}
                 None => {
                     // The stream ended, so the connection is about to.
