@@ -13,9 +13,13 @@ media.workspace = true
 monitor.workspace = true
 net.workspace = true
 proto.workspace = true
+stream.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 windows.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true

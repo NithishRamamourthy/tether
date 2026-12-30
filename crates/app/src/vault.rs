@@ -13,16 +13,18 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::FOLDERID_ProgramData;
 
 const LOG: &str = "log.txt";
+const OLD_LOG: &str = "log.old.txt";
 /// The log starts again at this size, and one older part is kept.
 const MAX_LOG: u64 = 256 << 10;
 /// Everything that Tether puts there, apart from what a crash can leave behind.
-const FILES: [&str; 6] = [
+const FILES: [&str; 7] = [
     "identity.bin",
     "devices.bin",
     "settings.txt",
     "wake.bin",
+    "speaker.txt",
     LOG,
-    "log.old.txt",
+    OLD_LOG,
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -121,13 +123,20 @@ pub fn store(folder: &Path) -> Store {
     Store::for_machine(folder)
 }
 
-/// Notes what the service and the agent do. Never what is typed, copied or shown.
+/// All that is left of the log, oldest first.
+pub fn read_log(folder: &Path) -> Option<String> {
+    let parts = [OLD_LOG, LOG].map(|name| std::fs::read_to_string(folder.join(name)));
+    let text: String = parts.into_iter().flatten().collect();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Notes what Tether does. Never what is typed, copied or shown.
 pub fn log(folder: &Path, line: &str) {
     // Some lines contain a name from the network.
     let line = line.replace(char::is_control, " ");
     let path = folder.join(LOG);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG) {
-        let _ = std::fs::rename(&path, folder.join("log.old.txt"));
+        let _ = std::fs::rename(&path, folder.join(OLD_LOG));
     }
     // SAFETY: a plain call.
     let t = unsafe { GetLocalTime() };

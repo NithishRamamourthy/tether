@@ -2,11 +2,13 @@
 
 use media::opus::{CHANNELS, SAMPLE_RATE};
 use std::marker::PhantomData;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_NOT_FOUND, HANDLE, PROPERTYKEY, WAIT_OBJECT_0,
+};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Threading::*;
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{GUID, PCWSTR, Result, w};
 
 /// Prepares the current thread for work with sound devices.
 pub struct SoundThread {
@@ -85,6 +87,73 @@ pub fn id_of(device: &IMMDevice) -> Result<Vec<u16>> {
         let id = PCWSTR(raw.0).as_wide().to_vec();
         CoTaskMemFree(Some(raw.0.cast_const().cast()));
         Ok(id)
+    }
+}
+
+/// PKEY_DeviceInterface_FriendlyName: the name of the adapter, which people cannot change.
+const ADAPTER: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
+    pid: 2,
+};
+
+pub fn adapter_of(device: &IMMDevice) -> Result<String> {
+    // SAFETY: a live object.
+    let name = unsafe { device.OpenPropertyStore(STGM_READ)?.GetValue(&ADAPTER) }?;
+    Ok(name.to_string())
+}
+
+/// Where sound goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Wherever Windows plays everything else.
+    Usual,
+    /// The output of the adapter with this name, whether anything else uses it or not.
+    Adapter(&'static str),
+}
+
+pub enum Opened {
+    Usual(DefaultDevice),
+    Named(IMMDevice),
+}
+
+impl Place {
+    pub fn open(self) -> Result<Opened> {
+        let Self::Adapter(name) = self else {
+            return DefaultDevice::open().map(Opened::Usual);
+        };
+        // SAFETY: COM is ready on this thread, and the objects are live.
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+            for n in 0..devices.GetCount()? {
+                let device = devices.Item(n)?;
+                if adapter_of(&device).is_ok_and(|adapter| adapter == name) {
+                    return Ok(Opened::Named(device));
+                }
+            }
+        }
+        Err(ERROR_NOT_FOUND.into())
+    }
+}
+
+impl Opened {
+    pub fn device(&self) -> &IMMDevice {
+        match self {
+            Self::Usual(usual) => &usual.device,
+            Self::Named(device) => device,
+        }
+    }
+
+    pub fn has_changed(&self) -> bool {
+        match self {
+            Self::Usual(usual) => usual.has_changed(),
+            Self::Named(device) => {
+                // SAFETY: a live object.
+                let state = unsafe { device.GetState() };
+                !state.is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
+            }
+        }
     }
 }
 

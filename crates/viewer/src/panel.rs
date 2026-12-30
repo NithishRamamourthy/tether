@@ -6,6 +6,9 @@
 //! render thread:  draws the newest picture over the video
 //! ```
 //!
+//! While the panel is closed, a line about the connection can take its place for a while, because
+//! in full screen nothing else would show it.
+//!
 //! Nothing here makes the render thread wait. Without a new picture it uses the one it has.
 
 use crate::paint::{Artist, Content};
@@ -29,6 +32,10 @@ pub(crate) const WIDTH: f32 = 300.0;
 pub(crate) const HEIGHT: f32 = 350.0;
 pub(crate) const PADDING: f32 = 16.0;
 const MARGIN: f32 = 16.0;
+pub(crate) const NOTE_WIDTH: f32 = 460.0;
+/// For three lines.
+pub(crate) const NOTE_HEIGHT: f32 = 78.0;
+const NOTE_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Rect {
@@ -45,41 +52,34 @@ pub enum Button {
     Stop,
     /// Give the user this machine back, but stay connected.
     Pause,
+    /// Show the other device's next display.
+    Display,
 }
 
-pub(crate) const BUTTONS: [(Button, Rect); 3] = {
-    let (top, bottom) = (HEIGHT - PADDING - 44.0, HEIGHT - PADDING);
-    let middle = WIDTH / 2.0;
+/// Which display is shown and how many there are, if there is a choice.
+pub(crate) type Choice = Option<(u8, u8)>;
+
+pub(crate) fn buttons(choice: Choice) -> impl Iterator<Item = (Button, Rect)> {
+    let row = |up: f32| (HEIGHT - PADDING - 44.0 - up, HEIGHT - PADDING - up);
+    let place = |(top, bottom), left, right| Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let (first, last) = (PADDING, WIDTH - PADDING);
+    let (before, after) = (WIDTH / 2.0 - 4.0, WIDTH / 2.0 + 4.0);
+    let several = choice.is_some();
+    let end = if several { before } else { last };
     [
-        (
-            Button::Pause,
-            Rect {
-                left: PADDING,
-                top: top - 52.0,
-                right: WIDTH - PADDING,
-                bottom: bottom - 52.0,
-            },
-        ),
-        (
-            Button::Fullscreen,
-            Rect {
-                left: PADDING,
-                top,
-                right: middle - 4.0,
-                bottom,
-            },
-        ),
-        (
-            Button::Stop,
-            Rect {
-                left: middle + 4.0,
-                top,
-                right: WIDTH - PADDING,
-                bottom,
-            },
-        ),
+        Some((Button::Pause, place(row(52.0), first, end))),
+        several.then(|| (Button::Display, place(row(52.0), after, last))),
+        Some((Button::Fullscreen, place(row(0.0), first, before))),
+        Some((Button::Stop, place(row(0.0), after, last))),
     ]
-};
+    .into_iter()
+    .flatten()
+}
 
 /// Where the panel is in the window, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -92,13 +92,27 @@ pub(crate) struct Place {
 /// In the top left corner. In a small window the panel shrinks, so that its buttons stay in
 /// reach. `None` if there is no room at all, as in a minimised window.
 pub(crate) fn place(client: Size, dpi: u32) -> Option<Place> {
+    fit(client, dpi, WIDTH, HEIGHT)
+}
+
+/// In the middle of the upper edge, where a line about the connection goes.
+fn note_place(client: Size, dpi: u32) -> Option<Place> {
+    let place = fit(client, dpi, NOTE_WIDTH, NOTE_HEIGHT)?;
+    let left = client.width.saturating_sub(place.size.width) / 2;
+    Some(Place {
+        at: (left, place.at.1),
+        ..place
+    })
+}
+
+fn fit(client: Size, dpi: u32, width: f32, height: f32) -> Option<Place> {
     let scale = (dpi.max(96) as f32 / 96.0)
-        .min(client.width as f32 / (WIDTH + 2.0 * MARGIN))
-        .min(client.height as f32 / (HEIGHT + 2.0 * MARGIN));
+        .min(client.width as f32 / (width + 2.0 * MARGIN))
+        .min(client.height as f32 / (height + 2.0 * MARGIN));
     let pixels = |length: f32| (length * scale) as u32;
     let size = Size {
-        width: pixels(WIDTH),
-        height: pixels(HEIGHT),
+        width: pixels(width),
+        height: pixels(height),
     };
     let edge = pixels(MARGIN);
     (size.width > 0 && size.height > 0).then_some(Place {
@@ -108,23 +122,29 @@ pub(crate) fn place(client: Size, dpi: u32) -> Option<Place> {
     })
 }
 
+/// The size of what the window shows, and its display's scale.
+fn client(window: HWND) -> Option<(Size, u32)> {
+    let mut client = RECT::default();
+    // SAFETY: plain calls with a valid local; a window that is gone is an error.
+    let dpi = unsafe {
+        GetClientRect(window, &mut client).ok()?;
+        GetDpiForWindow(window)
+    };
+    let size = Size {
+        width: client.right.max(0) as u32,
+        height: client.bottom.max(0) as u32,
+    };
+    Some((size, dpi))
+}
+
 impl Place {
     pub(crate) fn of(window: HWND) -> Option<Self> {
-        let mut client = RECT::default();
-        // SAFETY: plain calls with a valid local; a window that is gone is an error.
-        let dpi = unsafe {
-            GetClientRect(window, &mut client).ok()?;
-            GetDpiForWindow(window)
-        };
-        let client = Size {
-            width: client.right.max(0) as u32,
-            height: client.bottom.max(0) as u32,
-        };
+        let (client, dpi) = client(window)?;
         place(client, dpi)
     }
 
     /// Whether a point in the window is on the panel, and on which button.
-    pub(crate) fn hit(&self, x: i32, y: i32) -> (bool, Option<Button>) {
+    pub(crate) fn hit(&self, x: i32, y: i32, choice: Choice) -> (bool, Option<Button>) {
         let unscaled = |at: i32, edge: u32| (at as f32 + 0.5 - edge as f32) / self.scale;
         let (x, y) = (unscaled(x, self.at.0), unscaled(y, self.at.1));
         let inside = |r: &Rect| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
@@ -134,8 +154,8 @@ impl Place {
             right: WIDTH,
             bottom: HEIGHT,
         };
-        let button = BUTTONS.iter().find(|(_, rect)| inside(rect));
-        (inside(&whole), button.map(|(button, _)| *button))
+        let button = buttons(choice).find(|(_, rect)| inside(rect));
+        (inside(&whole), button.map(|(button, _)| button))
     }
 }
 
@@ -178,6 +198,9 @@ struct Wanted {
     open: bool,
     buttons: bool,
     hovered: Option<Button>,
+    choice: Choice,
+    /// There is a line to show while the panel is closed.
+    noted: bool,
     /// The window has changed.
     outdated: bool,
     stop: bool,
@@ -188,6 +211,8 @@ struct Wanted {
 pub struct Panel {
     wanted: Mutex<Wanted>,
     changed: Condvar,
+    /// The line, and until when it is worth showing.
+    note: Mutex<Option<(String, Instant)>>,
     picture: Mutex<Option<Overlay>>,
     /// Counts the pictures, so that the render thread needs no lock to see that nothing is new.
     count: AtomicU64,
@@ -216,10 +241,39 @@ impl Panel {
         self.changed.notify_one();
     }
 
+    pub fn choice(&self) -> Choice {
+        lock(&self.wanted).choice
+    }
+
+    pub fn set_choice(&self, choice: Choice) {
+        let mut wanted = lock(&self.wanted);
+        if wanted.choice != choice {
+            wanted.choice = choice;
+            self.changed.notify_one();
+        }
+    }
+
+    /// Shows a line about the connection for a while, or takes the last one away.
+    pub fn note(&self, words: Option<&str>) {
+        *lock(&self.note) = words.map(|words| (words.into(), Instant::now() + NOTE_TIME));
+        let mut wanted = lock(&self.wanted);
+        if words.is_none() && !wanted.noted {
+            return;
+        }
+        wanted.noted = words.is_some();
+        wanted.outdated = true;
+        let is_gone = !wanted.noted && !wanted.open;
+        drop(wanted);
+        if is_gone {
+            self.publish(None);
+        }
+        self.changed.notify_one();
+    }
+
     /// The window has another size or is on another display.
     pub(crate) fn window_changed(&self) {
         let mut wanted = lock(&self.wanted);
-        if wanted.open {
+        if wanted.open || wanted.noted {
             wanted.outdated = true;
             self.changed.notify_one();
         }
@@ -293,12 +347,17 @@ fn run(gpu: &Gpu, window: HWND, panel: &Panel, mut measure: impl FnMut(bool) -> 
     loop {
         let wanted = panel
             .changed
-            .wait_while(lock(&panel.wanted), |w| !w.open && !w.stop)
+            .wait_while(lock(&panel.wanted), |w| !w.open && !w.noted && !w.stop)
             .unwrap_or_else(PoisonError::into_inner);
         if wanted.stop {
             return;
         }
+        let is_open = wanted.open;
         drop(wanted);
+        if !is_open {
+            show_note(gpu, window, panel, &mut artist);
+            continue;
+        }
         let mut numbers = measure(true);
         let mut due = Instant::now() + FIRST_INTERVAL;
         loop {
@@ -340,6 +399,52 @@ fn run(gpu: &Gpu, window: HWND, panel: &Panel, mut measure: impl FnMut(bool) -> 
     }
 }
 
+/// Shows the newest line until its time is over, or something else is wanted.
+fn show_note(gpu: &Gpu, window: HWND, panel: &Panel, artist: &mut Option<Artist>) {
+    lock(&panel.wanted).outdated = false;
+    let note = lock(&panel.note).clone();
+    let until = note.as_ref().map_or_else(Instant::now, |(_, until)| *until);
+    let picture = note
+        .filter(|(_, until)| *until > Instant::now())
+        .map(|(words, _)| draw_note(gpu, window, artist, &words));
+    let wanted = lock(&panel.wanted);
+    // It may have been taken away, or the panel opened, meanwhile.
+    if wanted.noted
+        && !wanted.open
+        && let Some(Ok(picture)) = picture
+    {
+        panel.publish(picture);
+    }
+    let left = until.saturating_duration_since(Instant::now());
+    let (mut wanted, waited) = panel
+        .changed
+        .wait_timeout_while(wanted, left, |w| {
+            w.noted && !w.open && !w.outdated && !w.stop
+        })
+        .unwrap_or_else(PoisonError::into_inner);
+    if waited.timed_out() {
+        wanted.noted = false;
+        panel.publish(None);
+    }
+}
+
+fn draw_note(
+    gpu: &Gpu,
+    window: HWND,
+    artist: &mut Option<Artist>,
+    words: &str,
+) -> Result<Option<Overlay>> {
+    let Some(place) = client(window).and_then(|(client, dpi)| note_place(client, dpi)) else {
+        return Ok(None);
+    };
+    let artist = match artist {
+        Some(artist) => artist,
+        None => artist.insert(Artist::new()?),
+    };
+    let pixels = artist.draw_note(&place, words)?;
+    Ok(Some(Overlay::new(gpu, &pixels, place.size, place.at)?))
+}
+
 /// `None` if the window has no room for it.
 fn draw(
     gpu: &Gpu,
@@ -359,6 +464,7 @@ fn draw(
         numbers,
         buttons: wanted.buttons,
         hovered: wanted.hovered,
+        choice: wanted.choice,
         fullscreen: window::is_fullscreen(window),
     };
     let pixels = artist.draw(&place, &content)?;
@@ -392,6 +498,44 @@ mod tests {
     }
 
     #[test]
+    fn a_line_is_in_the_middle_and_fits_into_every_window() {
+        let full = note_place(size(2880, 1800), 192).unwrap();
+        assert_eq!((full.at, full.size), ((980, 32), size(920, 156)));
+        for (width, height) in [(1280, 720), (333, 911), (801, 99), (60, 60)] {
+            let place = note_place(size(width, height), 120).unwrap();
+            assert!(place.at.0 + place.size.width <= width, "{place:?}");
+            assert!(place.at.1 + place.size.height <= height, "{place:?}");
+        }
+        assert!(note_place(size(0, 0), 96).is_none());
+    }
+
+    #[test]
+    fn a_line_comes_and_goes_and_the_panel_goes_first() {
+        let gpu = Gpu::for_display(0).unwrap();
+        let window = window(false);
+        let panel = Arc::new(Panel::default());
+        let painter = Painter::start(&gpu, window.0 as isize, panel.clone(), |_| {
+            Numbers::default()
+        })
+        .unwrap();
+        let mut latest = Latest::default();
+        panel.note(None);
+        assert!(!panel.update(&mut latest));
+        panel.note(Some("Locked"));
+        wait_for(&panel, &mut latest);
+        assert!(latest.overlay.is_some());
+        panel.set(true, true, None);
+        wait_for(&panel, &mut latest);
+        assert!(latest.overlay.is_some());
+        panel.set(false, true, None);
+        panel.note(None);
+        panel.update(&mut latest);
+        assert!(latest.overlay.is_none());
+        drop(painter);
+        close(window);
+    }
+
+    #[test]
     fn clicks_find_the_buttons_at_every_scale() {
         for (client, dpi) in [
             (size(2880, 1800), 192),
@@ -399,23 +543,23 @@ mod tests {
             (size(200, 180), 96),
         ] {
             let place = place(client, dpi).unwrap();
-            for (button, rect) in BUTTONS {
+            for (button, rect) in buttons(Some((0, 2))) {
                 let pixel = |at: f32, edge: u32| edge as i32 + (at * place.scale) as i32;
                 let (x, y) = (
                     (rect.left + rect.right) / 2.0,
                     (rect.top + rect.bottom) / 2.0,
                 );
-                let hit = place.hit(pixel(x, place.at.0), pixel(y, place.at.1));
+                let hit = place.hit(pixel(x, place.at.0), pixel(y, place.at.1), Some((0, 2)));
                 assert_eq!(hit, (true, Some(button)));
             }
             let (left, top) = (place.at.0 as i32, place.at.1 as i32);
-            assert_eq!(place.hit(left, top), (true, None));
-            assert_eq!(place.hit(left - 1, top), (false, None));
+            assert_eq!(place.hit(left, top, None), (true, None));
+            assert_eq!(place.hit(left - 1, top, None), (false, None));
             assert_eq!(
-                place.hit(left + place.size.width as i32 + 1, top + 9),
+                place.hit(left + place.size.width as i32 + 1, top + 9, None),
                 (false, None)
             );
-            assert_eq!(place.hit(-5, i32::MAX), (false, None));
+            assert_eq!(place.hit(-5, i32::MAX, None), (false, None));
         }
     }
 

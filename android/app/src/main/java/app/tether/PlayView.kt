@@ -23,6 +23,8 @@ import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
 import androidx.compose.ui.graphics.toArgb
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -61,6 +63,16 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     val pad = PadView(context, ::elsewhere)
     val typing = TypingView(context)
     private val picture = RectF()
+
+    /** The room for the picture, and its size there without any zoom. */
+    private val room = RectF()
+    private var plain = 0f to 0f
+    private val zoom = Zoom()
+
+    /** Fingers beside the controls, and how far apart two of them were at first. */
+    private val touches = LinkedHashMap<Int, Pair<Float, Float>>()
+    private var apart = 0f
+    private var pinching = false
     private val frame = Path()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var running = false
@@ -104,6 +116,9 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         set(value) {
             if (field != value) {
                 field = value
+                // Another screen, or it was turned.
+                zoom.reset()
+                Model.zoomed = false
                 requestLayout()
                 invalidate()
             }
@@ -154,6 +169,15 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
             val visible = h - now.covered
             val y = (visible / 2 - pointer.height() * high).coerceIn(visible - high, 0f)
             picture.set((w - wide) / 2, y, (w + wide) / 2, y + high)
+        }
+        plain = if (framed || now.covered > 0) 0f to 0f else picture.width() to picture.height()
+        room.set(0f, if (h > w) now.head.toFloat() else 0f, w, h)
+        if (zoom.on && plain.first > 0) {
+            val (wide, high) = plain
+            val x = zoom.left(room.left, room.right, wide)
+            // Upright, it grows down from its place at the top.
+            val y = if (high * zoom.scale <= room.height() && h > w) room.top else zoom.top(room.top, room.bottom, high)
+            picture.set(x, y, x + wide * zoom.scale, y + high * zoom.scale)
         }
         val at = android.graphics.Rect().also(picture::round)
         for (child in listOf(surface, pointer)) {
@@ -213,15 +237,37 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         running = false
+        inputAtOnce(false)
         Core.stop()
         Model.status = "Connecting"
     }
 
     override fun doFrame(time: Long) {
         if (!running) return
+        inputAtOnce(true)
+        // Later than that, a picture has to wait for the next one of the display.
+        val deadline = time - display.appVsyncOffsetNanos - display.presentationDeadlineNanos
+        Core.refreshed(System.nanoTime(), deadline, (1e9 / display.refreshRate).toLong())
         onFrame()
+        if (zoom.on && !pinching && !Model.choices.direct) {
+            pointer.at()?.let { (x, y) ->
+                if (zoom.follow(x, y, room.width() / picture.width(), room.height() / picture.height())) requestLayout()
+            }
+        }
         pointer.look(picture.width() / shape.first)
         Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    /**
+     * Android otherwise keeps movements of mice, controllers and their touchpads until the next
+     * picture. Fingers are the business of [PadView]. Asked before each picture, because Android
+     * forgets it when another view gets the focus. Costs nothing if it is so already.
+     */
+    private fun inputAtOnce(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val all = InputDevice.SOURCE_CLASS_JOYSTICK or InputDevice.SOURCE_CLASS_TRACKBALL or
+            InputDevice.SOURCE_CLASS_POSITION
+        rootView.requestUnbufferedDispatch(if (on) all else InputDevice.SOURCE_CLASS_NONE)
     }
 
     /** Keeps what is on the screen, and then goes on with [then]. */
@@ -269,6 +315,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val (x, y) = event.getX(index) to event.getY(index)
         trackpad.speed = Model.choices.speed
         val direct = Model.choices.direct
+        if (pinch(event, id, x, y)) return
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
                 if (direct) this.direct.down(id, x, y, event.eventTime) else trackpad.down(id, x, y, event.eventTime)
@@ -277,6 +324,61 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
                 if (direct) this.direct.up(id, event.eventTime) else trackpad.up(id, event.eventTime)
             MotionEvent.ACTION_CANCEL -> letGo()
         }
+    }
+
+    /** Two fingers that move apart or together. Returns whether the touch is no business of the PC. */
+    private fun pinch(event: MotionEvent, id: Int, x: Float, y: Float): Boolean {
+        val was = pinching
+        fun distance() = touches.values.toList().let { (a, b) -> hypot(a.first - b.first, a.second - b.second) }
+        fun middle() = touches.values.toList().let { (a, b) -> (a.first + b.first) / 2 to (a.second + b.second) / 2 }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) touches.clear()
+                if (touches.isEmpty()) pinching = false
+                touches[id] = x to y
+                if (touches.size == 2) apart = distance()
+                return pinching
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> {
+                touches.remove(id)
+                if (event.actionMasked == MotionEvent.ACTION_CANCEL) touches.clear()
+                if (touches.isEmpty()) pinching = false
+                // Those that began a pinch were taken from the PC already.
+                return was && event.actionMasked != MotionEvent.ACTION_CANCEL
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (id !in touches) return pinching
+                if (touches.size != 2 || plain.first == 0f) {
+                    touches[id] = x to y
+                    return pinching
+                }
+                val (fromX, fromY) = middle()
+                val before = distance()
+                touches[id] = x to y
+                val now = distance()
+                if (!pinching) {
+                    // Fingers that scroll never keep exactly the same distance.
+                    if (abs(now - apart) < PINCH * density) return false
+                    pinching = true
+                    letGo()
+                }
+                if (before < 1 || picture.width() < 1) return true
+                val (toX, toY) = middle()
+                zoom.pinch(
+                    now / before,
+                    (fromX - picture.left) / picture.width(),
+                    (fromY - picture.top) / picture.height(),
+                    toX - room.centerX(),
+                    toY - room.centerY(),
+                    plain.first,
+                    plain.second,
+                )
+                Model.zoomed = zoom.on
+                requestLayout()
+                return true
+            }
+        }
+        return pinching
     }
 
     fun letGo() {
@@ -377,6 +479,9 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     }
 
     private companion object {
+        /** How much closer or further apart two fingers are when they zoom and do not scroll. */
+        const val PINCH = 28f
+
         /** In the units of [Trackpad], times its density. */
         const val PAD_WIDTH = 1200f
     }
@@ -409,6 +514,9 @@ private class PointerView(context: Context) : View(context) {
         this.scale = scale
         invalidate()
     }
+
+    /** Where the pointer is, from 0 to 1. Null if it is not on this screen. */
+    fun at() = if (cursor == 0L) null else (cursor ushr 16 and 0xffff) / 65535f to (cursor and 0xffff) / 65535f
 
     /** How far down the pointer is, from 0 to 1. */
     fun height() = (cursor and 0xffff) / 65535f

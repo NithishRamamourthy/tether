@@ -9,6 +9,7 @@ use proto::wire::{Control, InputEvent};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
@@ -218,6 +219,28 @@ impl Driver {
     }
 }
 
+/// How many pads there are, for all viewers together. Programs see no more than four.
+struct Places(AtomicUsize);
+
+static PLACES: Places = Places(AtomicUsize::new(0));
+
+/// Free again when dropped.
+struct Place(&'static Places);
+
+impl Places {
+    fn take(&'static self) -> Option<Place> {
+        let more = |taken| (taken < InputEvent::PADS).then_some(taken + 1);
+        self.0.try_update(SeqCst, SeqCst, more).ok()?;
+        Some(Place(self))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, SeqCst);
+    }
+}
+
 /// Opens the driver when the first pad comes, and again if that failed.
 #[derive(Default)]
 pub struct ViGEm(Option<Arc<Driver>>);
@@ -230,7 +253,8 @@ impl Bus for ViGEm {
             Some(driver) => driver.clone(),
             None => self.0.insert(Arc::new(Driver::open()?)).clone(),
         };
-        let result = Pad::new(driver, number, say.clone());
+        let place = PLACES.take().ok_or(PadError::Full)?;
+        let result = Pad::new(driver, place, number, say.clone());
         if result.is_err() {
             // The driver may have been replaced since.
             self.0 = None;
@@ -244,10 +268,11 @@ pub struct Pad {
     serial: u32,
     stop: Arc<Owned>,
     rumble: Option<JoinHandle<()>>,
+    _place: Place,
 }
 
 impl Pad {
-    fn new(driver: Arc<Driver>, number: u8, say: Say) -> Result<Self, PadError> {
+    fn new(driver: Arc<Driver>, place: Place, number: u8, say: Say) -> Result<Self, PadError> {
         let stop = Arc::new(event(None)?);
         let mut serial = 1;
         loop {
@@ -271,6 +296,7 @@ impl Pad {
             serial,
             stop: stop.clone(),
             rumble: None,
+            _place: place,
         };
         // Older versions do not know this. States that come too early are sent again anyway.
         let _ = driver.short(WAIT_READY, serial, READY_LIMIT);
@@ -403,6 +429,16 @@ mod tests {
         assert_eq!(WAIT_READY, 0x2A_A010);
         assert_eq!(NEXT_RUMBLE, 0x2A_E804);
         assert_eq!(SHOW, 0x2A_A808);
+    }
+
+    #[test]
+    fn there_are_four_places_for_all() {
+        static PLACES: Places = Places(AtomicUsize::new(0));
+        let mut taken: Vec<_> = (0..4).map(|_| PLACES.take().unwrap()).collect();
+        assert!(PLACES.take().is_none());
+        taken.pop();
+        assert!(PLACES.take().is_some());
+        assert!(PLACES.take().is_some(), "it was free again at once");
     }
 
     #[test]

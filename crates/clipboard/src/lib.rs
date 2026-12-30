@@ -10,6 +10,7 @@
 //! paired device gets here.
 
 mod board;
+mod bridge;
 mod error;
 mod files;
 mod link;
@@ -22,6 +23,7 @@ mod tests;
 mod wire;
 
 use board::Board;
+pub use bridge::{Helper, Task};
 use error::{Error, Result};
 use net::Connection;
 use net::media::Role;
@@ -45,6 +47,39 @@ pub struct Clipboard {
 /// A clipboard that does not work is no reason to end the session, so there are no errors.
 /// Must be called inside a Tokio runtime.
 pub fn start(connection: &Connection, role: Role, view_only: bool) -> Clipboard {
+    share(connection, role, view_only, is_same_machine(connection))
+}
+
+/// The same, but the helper does the work. It calls [`start_as_helper`].
+pub fn start_through(
+    connection: &Connection,
+    role: Role,
+    view_only: bool,
+    helper: &Helper,
+) -> Clipboard {
+    let (connection, helper) = (connection.clone(), helper.clone());
+    let link = tokio::spawn(async move {
+        if !is_same_machine(&connection) {
+            bridge::run(connection, role, view_only, helper).await;
+        }
+    });
+    Clipboard { link, board: None }
+}
+
+/// For a process that [`Helper::new`] has started, with the connection from [`net::local::join`].
+pub fn start_as_helper(connection: &Connection, role: Role, view_only: bool) -> Clipboard {
+    // The helper hears only that the process between it and the other machine has everything.
+    read::ONLY_COPY.store(true, std::sync::atomic::Ordering::SeqCst);
+    share(connection, role, view_only, false)
+}
+
+/// Both ends on one machine have the same clipboard already.
+fn is_same_machine(connection: &Connection) -> bool {
+    let peer = connection.remote_address().ip();
+    peer.is_loopback() || connection.local_ip() == Some(peer)
+}
+
+fn share(connection: &Connection, role: Role, view_only: bool, same_machine: bool) -> Clipboard {
     let allow = match role {
         Role::Host => Hello {
             sends: true,
@@ -56,9 +91,6 @@ pub fn start(connection: &Connection, role: Role, view_only: bool) -> Clipboard 
         },
     };
     let (copied, copies) = unbounded_channel();
-    // Both ends on one machine have the same clipboard already.
-    let peer = connection.remote_address().ip();
-    let same_machine = peer.is_loopback() || connection.local_ip() == Some(peer);
     let board = if same_machine {
         None
     } else {

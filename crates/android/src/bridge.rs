@@ -290,6 +290,14 @@ extern "system" fn Java_app_tether_Core_releaseAll(_: JNIEnv, _: JClass) {
     send(InputEvent::ReleaseAll);
 }
 
+/// Asks for another display of the PC.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_show(_: JNIEnv, _: JClass, display: jint) {
+    if let (Some(app), Ok(display)) = (APP.get(), u8::try_from(display)) {
+        app.with_play(|play| play.show(display));
+    }
+}
+
 /// Buttons, triggers and sticks as XInput has them.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
@@ -321,6 +329,20 @@ extern "system" fn Java_app_tether_Core_pad(
 extern "system" fn Java_app_tether_Core_padGone(_: JNIEnv, _: JClass, index: jint) {
     if let (Some(app), Ok(index)) = (APP.get(), usize::try_from(index)) {
         app.with_play(|play| play.pad(index, None));
+    }
+}
+
+/// See [`Play::refreshed`](crate::play::Play::refreshed).
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_refreshed(
+    _: JNIEnv,
+    _: JClass,
+    now: jlong,
+    deadline: jlong,
+    period: jlong,
+) {
+    if let Some(app) = APP.get() {
+        app.with_play(|play| play.refreshed(now, deadline, period));
     }
 }
 

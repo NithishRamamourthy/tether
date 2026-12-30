@@ -120,6 +120,13 @@ impl Desk {
         Ok(pin)
     }
 
+    pub fn is_open(&self, now: Instant) -> bool {
+        let offer = &self.lock().offer;
+        offer
+            .as_ref()
+            .is_some_and(|o| now < o.expires && o.attempts > 0)
+    }
+
     pub fn close(&self) {
         self.lock().offer = None;
     }
@@ -389,8 +396,10 @@ mod tests {
         let (desk, now) = (Desk::default(), Instant::now());
         desk.open(now).unwrap();
         for _ in 0..ATTEMPTS {
+            assert!(desk.is_open(now));
             assert!(desk.attempt(now).is_ok());
         }
+        assert!(!desk.is_open(now));
         assert!(matches!(desk.attempt(now), Err(Error::NotPairing)));
     }
 

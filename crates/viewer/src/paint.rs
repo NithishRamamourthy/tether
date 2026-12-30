@@ -2,7 +2,9 @@
 //! own, so the graphics card and the video never wait for text.
 
 use crate::Result;
-use crate::panel::{BUTTONS, Button, HEIGHT, Numbers, PADDING, Place, Rect, WIDTH};
+use crate::panel::{
+    Button, Choice, HEIGHT, NOTE_HEIGHT, NOTE_WIDTH, Numbers, PADDING, Place, Rect, WIDTH, buttons,
+};
 use media::Size;
 use std::ffi::c_void;
 use windows::Win32::Foundation::RECT;
@@ -88,6 +90,7 @@ pub struct Content<'a> {
     /// Otherwise the mouse belongs to the host, and a line says how to get it.
     pub buttons: bool,
     pub hovered: Option<Button>,
+    pub choice: Choice,
     pub fullscreen: bool,
 }
 
@@ -145,6 +148,33 @@ impl Artist {
 
     /// Returns BGRA pixels with colors multiplied by their opacity.
     pub fn draw(&self, place: &Place, content: &Content) -> Result<Vec<u8>> {
+        self.paint(place, |page, look| self.fill(page, look, content))
+    }
+
+    /// The same for a line of text.
+    pub fn draw_note(&self, place: &Place, words: &str) -> Result<Vec<u8>> {
+        self.paint(place, |page, look| {
+            let all = Rect {
+                left: 0.0,
+                top: 0.0,
+                right: NOTE_WIDTH,
+                bottom: NOTE_HEIGHT,
+            };
+            page.pill(all, 16.0, color(look.ground))?;
+            let room = Rect {
+                left: PADDING,
+                right: NOTE_WIDTH - PADDING,
+                ..all
+            };
+            page.text(words, &self.button, room, color(look.text))
+        })
+    }
+
+    fn paint(
+        &self,
+        place: &Place,
+        fill: impl FnOnce(&Page, &Look) -> Result<()>,
+    ) -> Result<Vec<u8>> {
         let look = if wants_light() { &LIGHT } else { &DARK };
         let memory = Memory::new(place.size)?;
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
@@ -171,7 +201,7 @@ impl Artist {
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             target.BeginDraw();
             target.Clear(None);
-            let drawn = self.fill(&Page { target: &target }, look, content);
+            let drawn = fill(&Page { target: &target }, look);
             target.EndDraw(None, None)?;
             drawn?;
         }
@@ -205,16 +235,19 @@ impl Artist {
             top += height;
         }
         if !content.buttons {
-            let row = Rect {
-                left: PADDING,
-                right: WIDTH - PADDING,
-                ..BUTTONS[0].1
-            };
+            // In their place.
+            let (_, row) = buttons(None).next().expect("Pause is always there");
             let words = "Press Ctrl+Alt+Shift+Z\nto use the mouse here";
             return page.text(words, &self.note, row, color(look.quiet));
         }
-        for (button, rect) in BUTTONS {
+        for (button, rect) in buttons(content.choice) {
+            let screen;
             let (words, fill, ink) = match button {
+                Button::Display => {
+                    let (shown, count) = content.choice.unwrap_or_default();
+                    screen = format!("Screen {} of {count}", shown + 1);
+                    (screen.as_str(), look.soft, look.text)
+                }
                 Button::Fullscreen if content.fullscreen => ("Window", look.soft, look.text),
                 Button::Fullscreen => ("Full screen", look.soft, look.text),
                 Button::Pause => ("Pause", look.accent, look.on_accent),
@@ -410,6 +443,7 @@ mod tests {
             numbers: &numbers,
             buttons,
             hovered,
+            choice: None,
             fullscreen: true,
         };
         let pixels = Artist::new().unwrap().draw(&place, &content).unwrap();
@@ -449,7 +483,7 @@ mod tests {
         let height: f32 = lines(&Numbers::default())
             .map(|line| if line.small { 20.0 } else { 26.0 })
             .sum();
-        assert_eq!(PADDING + height + 12.0, BUTTONS[0].1.top);
+        assert_eq!(PADDING + height + 12.0, buttons(None).next().unwrap().1.top);
     }
 
     /// Writes the pictures into the folder in TETHER_PICTURES, to look at them.

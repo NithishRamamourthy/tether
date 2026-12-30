@@ -9,6 +9,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
@@ -24,6 +25,10 @@ pub struct Listing {
     pub entries: Vec<Entry>,
     /// Where each entry really is.
     places: Vec<PathBuf>,
+    /// The files that have arrived whole.
+    arrived: Mutex<HashSet<u32>>,
+    /// Whether links were left out.
+    has_links: bool,
 }
 
 impl Listing {
@@ -35,11 +40,14 @@ impl Listing {
             number,
             entries: Vec::new(),
             places: Vec::new(),
+            arrived: Mutex::default(),
+            has_links: false,
         };
         let end = Instant::now() + WALK_LIMIT;
         let mut taken = HashSet::new();
         for path in copied {
             if is_link(&fs::symlink_metadata(path)?) {
+                listing.has_links = true;
                 continue;
             }
             // The path up to here may well contain links, which the user has followed.
@@ -60,6 +68,7 @@ impl Listing {
         while let Some((path, place)) = waiting.pop() {
             let meta = fs::symlink_metadata(&place)?;
             if is_link(&meta) {
+                self.has_links = true;
                 continue;
             }
             if self.entries.len() >= MAX_ENTRIES || Instant::now() > end {
@@ -85,6 +94,21 @@ impl Listing {
             self.places.push(place);
         }
         Ok(())
+    }
+
+    /// Notes that a file has arrived. Returns whether it was the last one. Empty files do not count,
+    /// because nobody asks for them.
+    pub fn is_last(&self, index: u32) -> bool {
+        let mut arrived = self.arrived.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_new = arrived.insert(index);
+        let all = self.entries.iter().filter(|entry| entry.size > 0);
+        is_new && arrived.len() == all.count()
+    }
+
+    /// Whether this listing still has everything that is there, so that nothing is lost with the
+    /// originals.
+    pub fn is_whole(&self, copied: &[PathBuf]) -> bool {
+        !self.has_links && Self::make(0, copied).is_ok_and(|now| now.entries == self.entries)
     }
 
     /// Opens a file of this listing, and fails if it is no longer the one that was listed.
@@ -247,6 +271,12 @@ mod tests {
         fs::rename(folder.0.join("moved"), folder.0.join("top\\sub")).unwrap();
         assert!(listing.open(file, 0).is_ok());
         folder.write("top\\sub\\a", b"harmful!");
+        // Windows' clock for files is so coarse that all of this can happen in one moment.
+        let changed = File::options()
+            .write(true)
+            .open(folder.0.join("top\\sub\\a"));
+        let later = modified + Duration::from_secs(1);
+        changed.unwrap().set_modified(later).unwrap();
         assert!(listing.open(file, 0).is_err(), "it was changed");
     }
 
@@ -264,5 +294,16 @@ mod tests {
         let deep = format!("top\\{0}\\{0}\\{0}", "d".repeat(90));
         fs::create_dir_all(Path::new(r"\\?\").join(folder.0.join(deep))).unwrap();
         assert!(Listing::make(1, &[folder.0.join("top")]).is_err());
+    }
+
+    #[test]
+    fn a_cut_folder_with_something_new_is_not_whole() {
+        let folder = Folder::new();
+        folder.write("top\\a.txt", b"a");
+        let cut = [folder.0.join("top")];
+        let listing = Listing::make(1, &cut).unwrap();
+        assert!(listing.is_whole(&cut));
+        folder.write("top\\new.txt", b"b");
+        assert!(!listing.is_whole(&cut));
     }
 }

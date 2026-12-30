@@ -1,7 +1,7 @@
 //! Installs and removes Virtual Display Driver. Both need administrator rights.
 
 use crate::layout::{self, wait_until};
-use crate::{Mode, MonitorError, Result, settings};
+use crate::{Mode, MonitorError, Result, Snapshot, settings};
 use std::io::{Read, Write};
 use std::mem::size_of;
 use std::os::windows::fs::OpenOptionsExt;
@@ -12,6 +12,11 @@ use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
 use windows::core::{HSTRING, PCWSTR, w};
 
 const HARDWARE_ID: &str = r"Root\MttVDD";
+/// How long the driver may take until its first display is there, and then until all are.
+const START_LIMIT: Duration = Duration::from_secs(20);
+const COUNT_LIMIT: Duration = Duration::from_secs(10);
+/// How long Windows may take until it extends the desktop onto new displays.
+const EXTEND_LIMIT: Duration = Duration::from_secs(5);
 const PIPE: &str = r"\\.\pipe\MTTVirtualDisplayPipe";
 
 /// Release 26.12.3. The hashes catch a damaged or mixed-up folder. Windows itself checks the
@@ -50,14 +55,18 @@ fn checked(folder: &Path) -> Result<PathBuf> {
     Ok(folder.join(INF))
 }
 
-/// Installs the driver from `folder`, set up to offer `mode`. The display is not used yet.
+/// Installs the driver from `folder`, set up for several displays and to offer `mode`. None of them
+/// is used yet.
 pub fn install(folder: &Path, mode: Mode) -> Result<()> {
     if layout::is_installed() {
         return Ok(());
     }
     let inf = checked(folder)?;
     let original = String::from_utf8_lossy(&read(&folder.join("vdd_settings.xml"))?).into_owned();
-    settings::create(&original, mode)?;
+    let single =
+        settings::with_mode(&original, mode).ok_or_else(|| MonitorError::Settings(INF.into()))?;
+    settings::create(&settings::with_several(&single).unwrap_or_else(|| single.clone()))?;
+    let usual = Snapshot::take();
     // One that is there but not running would be in the way.
     remove_devices()?;
     create_device()?;
@@ -75,19 +84,58 @@ pub fn install(folder: &Path, mode: Mode) -> Result<()> {
         let _ = remove_devices();
         return Err(error.into());
     }
-    wait_until(Duration::from_secs(20), layout::is_installed)?;
-    // Windows usually extends the desktop onto a new display. Undoing that also saves the
-    // layout without it as the normal one.
-    if wait_until(Duration::from_secs(5), layout::is_attached).is_ok() {
-        layout::detach()?;
+    if wait_until(START_LIMIT, layout::is_installed).is_err() {
+        // One display is better than none.
+        settings::write(&single)?;
+        restart()?;
     }
-    Ok(())
+    settle(usual.ok().as_ref())
+}
+
+/// Waits until all displays are there, and takes them off the desktop. Windows usually extends it
+/// onto new ones. Undoing that also saves the layout without them as the normal one.
+fn settle(usual: Option<&Snapshot>) -> Result<()> {
+    let wanted = settings::displays().unwrap_or(1) as usize;
+    // If the driver has fewer, that is all right too.
+    let _ = wait_until(COUNT_LIMIT, || layout::count() >= wanted);
+    let _ = wait_until(EXTEND_LIMIT, layout::is_attached);
+    if usual.is_some_and(|usual| usual.make_usual().is_ok()) {
+        return Ok(());
+    }
+    crate::detach_all().map(|_| ())
+}
+
+/// Sets an installed driver up for several displays, and restarts it. Needs administrator rights.
+/// Returns how many there are afterwards.
+pub fn prepare() -> Result<usize> {
+    if !layout::is_installed() {
+        return Err(MonitorError::NotInstalled);
+    }
+    if layout::is_attached() {
+        return Err(MonitorError::InUse);
+    }
+    let usual = Snapshot::take()?;
+    let old = settings::prepare()?;
+    match restart() {
+        Ok(()) => {}
+        // It reads the new settings then.
+        Err(MonitorError::RestartWindows) => return Err(MonitorError::RestartWindows),
+        Err(error) => {
+            // It ran with the old settings, so it should do so again.
+            settings::write(&old)?;
+            let again = restart();
+            let _ = settle(Some(&usual));
+            return Err(again.err().unwrap_or(error));
+        }
+    }
+    settle(Some(&usual))?;
+    Ok(layout::count())
 }
 
 /// Removes the driver. The settings stay.
 pub fn uninstall(folder: &Path) -> Result<()> {
     let inf = checked(folder)?;
-    layout::detach()?;
+    crate::detach_all()?;
     remove_devices()?;
     // SAFETY: a string that outlives the call.
     unsafe {
@@ -166,8 +214,9 @@ fn create_device() -> Result<()> {
     Ok(())
 }
 
-/// Removes the driver's devices, also those that are not running.
-fn remove_devices() -> Result<()> {
+/// All of the driver's devices, also those that are not running.
+fn our_devices() -> Result<(Devices, Vec<SP_DEVINFO_DATA>)> {
+    let mut found = Vec::new();
     // SAFETY: the list is live, and the structure and buffer state their sizes.
     unsafe {
         let devices = Devices(SetupDiGetClassDevsW(
@@ -176,7 +225,6 @@ fn remove_devices() -> Result<()> {
             None,
             SETUP_DI_GET_CLASS_DEVS_FLAGS(0),
         )?);
-        let mut found = Vec::new();
         for index in 0.. {
             let mut device = empty();
             if SetupDiEnumDeviceInfo(devices.0, index, &mut device).is_err() {
@@ -195,11 +243,70 @@ fn remove_devices() -> Result<()> {
                 found.push(device);
             }
         }
-        for device in found {
-            SetupDiCallClassInstaller(DIF_REMOVE, devices.0, Some(&device))?;
-        }
+        Ok((devices, found))
+    }
+}
+
+fn remove_devices() -> Result<()> {
+    let (devices, found) = our_devices()?;
+    for device in found {
+        // SAFETY: the list is live, and the device is from it.
+        unsafe { SetupDiCallClassInstaller(DIF_REMOVE, devices.0, Some(&device)) }?;
     }
     Ok(())
+}
+
+/// Stops the driver and starts it again, so that it reads its settings. All its displays are
+/// unplugged meanwhile.
+fn restart() -> Result<()> {
+    let (devices, found) = our_devices()?;
+    let mut stopped: Result<bool> = Ok(true);
+    for device in &found {
+        stopped = stopped.and_then(|all| Ok(change(&devices, device, DICS_DISABLE)? && all));
+    }
+    let _ = wait_until(Duration::from_secs(5), || !layout::is_installed());
+    // Whatever went wrong, it must not stay switched off.
+    let mut started: Result<bool> = Ok(true);
+    for device in &found {
+        let result = change(&devices, device, DICS_ENABLE);
+        let result = result.or_else(|_| change(&devices, device, DICS_ENABLE));
+        started = started.and_then(|all| Ok(result? && all));
+    }
+    if !(stopped? && started?) {
+        return Err(MonitorError::RestartWindows);
+    }
+    wait_until(START_LIMIT, layout::is_installed)
+}
+
+/// Switches a device on or off. Returns whether that happened at once.
+fn change(devices: &Devices, device: &SP_DEVINFO_DATA, to: SETUP_DI_STATE_CHANGE) -> Result<bool> {
+    let parameters = SP_PROPCHANGE_PARAMS {
+        ClassInstallHeader: SP_CLASSINSTALL_HEADER {
+            cbSize: size_of::<SP_CLASSINSTALL_HEADER>() as u32,
+            InstallFunction: DIF_PROPERTYCHANGE,
+        },
+        StateChange: to,
+        Scope: DICS_FLAG_GLOBAL,
+        HwProfile: 0,
+    };
+    let mut after = SP_DEVINSTALL_PARAMS_W {
+        cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the list is live and the device is from it. The header is the first field of the
+    // structure whose whole size is given, and all structures state their sizes.
+    unsafe {
+        SetupDiSetClassInstallParamsW(
+            devices.0,
+            Some(device),
+            Some(&parameters.ClassInstallHeader),
+            size_of::<SP_PROPCHANGE_PARAMS>() as u32,
+        )?;
+        SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, devices.0, Some(device))?;
+        SetupDiGetDeviceInstallParamsW(devices.0, Some(device), &mut after)?;
+    }
+    let later = DI_NEEDREBOOT.0 | DI_NEEDRESTART.0;
+    Ok(after.Flags.0 & later == 0)
 }
 
 /// Whether the first hardware id in a list is the driver's.
@@ -231,5 +338,12 @@ mod tests {
     fn a_folder_without_the_driver_is_refused() {
         let result = checked(&std::env::temp_dir());
         assert!(matches!(result, Err(MonitorError::BadFile(_))));
+    }
+
+    /// Only reads. There may be none on this machine.
+    #[test]
+    fn our_devices_can_be_listed() {
+        let (_list, found) = our_devices().unwrap();
+        assert!(!found.is_empty() || !layout::is_installed());
     }
 }

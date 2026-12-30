@@ -1,16 +1,20 @@
 //! Captures and encodes the desktop.
 
-use crate::Result;
-use crate::desktop::Follower;
-use crate::rate::Steps;
+use crate::desktop::{self, Follower};
 use crate::shared::{Shared, lock};
-use media::capture::{CaptureEvent, Capturer};
-use media::clock::{self, Ns};
+use crate::{HostError, Result};
+use media::capture::CaptureEvent;
+use media::clock;
 use media::encode::{Encoder, EncoderConfig, default_bitrate_mbps};
-use media::{CapturedFrame, Codec, FrameTimes, Gpu, Size};
-use proto::wire::VideoCodec;
+use media::{CapturedFrame, FrameTimes, Gpu, MediaError, Size};
+use proto::wire::Control;
+use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
+use stream::pacing::{Debt, Pacer};
+use stream::rate::Steps;
+use tokio::sync::mpsc::UnboundedSender;
+use windows::Win32::Foundation::E_ACCESSDENIED;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(20);
 /// A still picture is sent a few more times, because one frame's share of the bitrate may not
@@ -21,19 +25,54 @@ const REFINE_INTERVAL: Duration = Duration::from_millis(16);
 const SILENCE_LIMIT: Duration = Duration::from_millis(1500);
 /// A keyframe is large, so do not answer a bad moment with many.
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(30);
-/// How far the encoder may overshoot before frames are skipped.
-const MAX_DEBT: Duration = Duration::from_millis(50);
 const RETRIES: u32 = 10;
 
-pub fn run(shared: &Shared) -> Result<()> {
-    media::process::stay_awake();
+/// Changes of the desktop and of the display's mode are over by then.
+const SHUT_OUT_LIMIT: Duration = Duration::from_millis(1500);
+/// A notice has room for 125 characters.
+const SHUT_OUT: &str = "The other device is locked or asks for permission. To see that too, turn \
+                        on \"Reach this device before sign-in\" there.";
+
+pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
+    media::process::run_ahead_of_games();
+    let _wifi = media::process::QuietWifi::start();
     let mut state = Stream::default();
+    let mut door = Door::default();
     let mut failures = 0;
     while !shared.stopping() {
         let started = Instant::now();
-        let Err(error) = stream(shared, &mut state) else {
-            break;
+        // On a thread of its own, because only a new one can always move to another desktop.
+        let result = thread::scope(|scope| {
+            let work = || {
+                media::process::raise_priority()?;
+                stream(shared, &mut state, &mut door, say)
+            };
+            let thread = thread::Builder::new().name("host picture".into());
+            match thread.spawn_scoped(scope, work)?.join() {
+                Ok(result) => result,
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        });
+        let error = match result {
+            Ok(End::Stopped) => break,
+            Ok(End::Moved) => continue,
+            Err(HostError::Media(MediaError::OtherRefresh)) => continue,
+            Err(error) => error,
         };
+        if matches!(error, HostError::Media(MediaError::WindowGone)) {
+            return Err(error);
+        }
+        if is_denied(&error) && desktop::is_out_of_reach() {
+            // That can last, and ends without us.
+            if door.look(true, Instant::now(), say) {
+                shared.options.shut_out.store(true, Relaxed);
+            }
+            // The thread above does this while there is a picture.
+            media::process::stay_awake(is_watched(shared));
+            thread::sleep(Duration::from_millis(300));
+            media::process::stay_awake(false);
+            continue;
+        }
         // A driver restart, or a display that went away, can pass.
         if started.elapsed() > Duration::from_secs(10) {
             failures = 0;
@@ -47,6 +86,39 @@ pub fn run(shared: &Shared) -> Result<()> {
     Ok(())
 }
 
+fn is_watched(shared: &Shared) -> bool {
+    shared.silence().is_some_and(|t| t <= SILENCE_LIMIT)
+}
+
+fn is_denied(error: &HostError) -> bool {
+    matches!(error, HostError::Media(MediaError::Windows(e)) if e.code() == E_ACCESSDENIED)
+}
+
+/// Tells the viewer once why the picture stands still while Windows shuts us out.
+#[derive(Default)]
+struct Door {
+    shut: Option<Instant>,
+    told: bool,
+}
+
+impl Door {
+    /// Returns whether it told the viewer just now.
+    fn look(&mut self, is_shut: bool, now: Instant, say: &UnboundedSender<Control>) -> bool {
+        if !is_shut {
+            *self = Self::default();
+            return false;
+        }
+        let since = *self.shut.get_or_insert(now);
+        // The service's agent gets in everywhere, so with it this has another cause.
+        let tell = !self.told && now - since >= SHUT_OUT_LIMIT && !desktop::is_system();
+        if tell {
+            self.told = true;
+            let _ = say.send(Control::Notice(SHUT_OUT.into()));
+        }
+        tell
+    }
+}
+
 /// What outlives a restart of the pipeline.
 #[derive(Default)]
 struct Stream {
@@ -55,26 +127,48 @@ struct Stream {
     last_keyframe: u32,
 }
 
+enum End {
+    Stopped,
+    /// Windows shows another desktop, and this thread cannot follow.
+    Moved,
+}
+
 /// Runs until the session ends (`Ok`) or something breaks.
-fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
+fn stream(
+    shared: &Shared,
+    state: &mut Stream,
+    door: &mut Door,
+    say: &UnboundedSender<Control>,
+) -> Result<End> {
     // The capture reopens by itself, but only this thread's desktop is open to it.
     let mut desktop = Follower::default();
-    desktop.follow();
-    let gpu = Gpu::of(&shared.source()?)?;
-    let mut capturer = Capturer::new(&gpu)?;
-    let refresh_hz = capturer.refresh_hz().max(1);
+    if !desktop.follow() {
+        // Rare, as nothing has used this thread yet. Do not try too often.
+        thread::sleep(Duration::from_millis(50));
+        return Ok(End::Moved);
+    }
+    let mut place = desktop.place();
+    desktop::news(&format!("showing {place}"));
+    let chosen = shared.chosen();
+    // Others may view the same display.
+    let mut view = shared.view()?;
+    let gpu = view.gpu().clone();
+    let refresh_hz = view.refresh_hz();
     let wanted = shared.options.max_fps.unwrap_or(u32::MAX);
     let fps = refresh_hz
         .min(wanted)
         .min(u32::from(shared.start.max_fps))
         .max(1);
-    let mut size = capturer.size();
+    let mut size = view.size();
     let mut max = limit(shared, size, fps);
     let mut steps = Steps::new(max, Instant::now());
     let mut encoder = Some(create(&gpu, shared, size, fps, steps.current())?);
+    let mut successor: Option<Successor> = None;
     let mut must_start_over = true;
     // At the refresh rate the display sets the pace. A timer would only drift against it.
     let mut pacer = (fps < refresh_hz).then(|| Pacer::new(fps));
+    let mut paced = fps;
+    let mut awake = false;
     let mut debt = Debt::default();
     let mut last: Option<CapturedFrame> = None;
     let mut refinements = 0;
@@ -82,13 +176,40 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
     let mut keyframe_at: Option<Instant> = None;
 
     while !shared.stopping() {
-        desktop.follow();
-        if shared.silence().is_none_or(|t| t > SILENCE_LIMIT) {
+        if shared.chosen() != chosen {
+            return Ok(End::Moved);
+        }
+        if !desktop.follow() {
+            desktop::news(&format!(
+                "this thread cannot leave {place}, so a new one takes over"
+            ));
+            return Ok(End::Moved);
+        }
+        if desktop::is_system() {
+            let now = desktop.place();
+            if now != place {
+                desktop::news(&format!("showing {now}"));
+                place = now;
+            }
+        }
+        let watched = is_watched(shared);
+        if watched != awake {
+            // While the viewer pauses, this machine may turn its screen off and sleep.
+            media::process::stay_awake(watched);
+            awake = watched;
+        }
+        if !watched {
             thread::sleep(Duration::from_millis(2));
             continue;
         }
+        let wanted = shared.frame_rate(fps);
+        if wanted != paced {
+            paced = wanted;
+            pacer = (wanted < refresh_hz).then(|| Pacer::new(wanted));
+        }
         // Wait first and capture second, so that a late frame is always the newest one.
-        if let Some(pacer) = &pacer {
+        if let Some(pacer) = &mut pacer {
+            pacer.shift(shared.shift.swap(0, Relaxed));
             thread::sleep(pacer.wait(clock::now()));
         }
         if shared.frames.wait_for_room().is_none() {
@@ -99,12 +220,26 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
             (rate.bitrate(), 100 + u64::from(rate.parity_percent()))
         };
         if let Some(bitrate) = steps.follow(bitrate, max, Instant::now())
+            && successor.is_none()
             && !encoder.as_mut().is_some_and(|e| e.set_bitrate(bitrate))
         {
-            // Free the old hardware session before opening another.
-            drop(encoder.take());
-            encoder = Some(create(&gpu, shared, size, fps, bitrate)?);
+            // Opening another takes a while, so the old one goes on until it is there.
+            successor = Some(Successor::open(&gpu, config(shared, size, fps, bitrate))?);
+        }
+        if let Some(next) = successor.take_if(|next| next.is_ready()) {
+            let bitrate = next.bitrate;
+            encoder = Some(match next.get(encoder.take()) {
+                Some(encoder) => encoder,
+                // The hardware may not have had room for both.
+                None => create(&gpu, shared, size, fps, steps.current())?,
+            });
             must_start_over = true;
+            if bitrate != steps.current() {
+                successor = Some(Successor::open(
+                    &gpu,
+                    config(shared, size, fps, steps.current()),
+                )?);
+            }
         }
         let excess = debt.excess(steps.current(), Instant::now());
         if !excess.is_zero() {
@@ -121,7 +256,11 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
         } else {
             CAPTURE_TIMEOUT
         };
-        let mut frame = match capturer.next_frame(timeout)? {
+        let event = view.next_frame(timeout)?;
+        if door.look(view.is_shut_out(), Instant::now(), say) {
+            shared.options.shut_out.store(true, Relaxed);
+        }
+        let mut frame = match event {
             CaptureEvent::Frame(frame) => {
                 refinements = REFINEMENTS;
                 frame
@@ -133,13 +272,12 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
                     refinements = refinements.saturating_sub(1);
                     let now = clock::now();
                     CapturedFrame {
-                        texture: last.texture.clone(),
                         times: FrameTimes {
                             composed: now,
                             captured: now,
                             ..Default::default()
                         },
-                        ..*last
+                        ..last.clone()
                     }
                 }
                 _ => continue,
@@ -148,6 +286,7 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
                 size = new_size;
                 last = None;
                 max = limit(shared, size, fps);
+                successor = None;
                 drop(encoder.take());
                 encoder = Some(create(&gpu, shared, size, fps, steps.current().min(max))?);
                 must_start_over = true;
@@ -175,81 +314,58 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
             break;
         }
     }
-    Ok(())
+    Ok(End::Stopped)
 }
 
 /// Sets and returns the most that the encoder may produce.
 fn limit(shared: &Shared, size: Size, fps: u32) -> u64 {
-    let own = shared.options.max_mbps;
-    let theirs = Some(u32::from(shared.start.max_mbps)).filter(|&mbps| mbps > 0);
-    let mbps = match (own, theirs) {
-        (Some(a), Some(b)) => a.min(b),
-        (Some(limit), None) | (None, Some(limit)) => limit,
-        (None, None) => default_bitrate_mbps(size, fps),
-    };
-    let max = u64::from(mbps.clamp(3, 500)) * 1_000_000;
+    let max = shared.limit(shared.options.max_mbps, default_bitrate_mbps(size, fps));
     lock(&shared.rate).set_max(max);
     max
 }
 
-fn create(gpu: &Gpu, shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> Result<Encoder> {
-    let config = EncoderConfig {
-        codec: match shared.start.codec {
-            VideoCodec::Hevc => Codec::Hevc,
-            VideoCodec::Av1 => Codec::Av1,
-        },
+fn config(shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> EncoderConfig {
+    EncoderConfig {
+        codec: shared.start.codec.into(),
         size,
         fps,
         bitrate_bps,
-    };
-    Ok(Encoder::new(gpu, &config)?)
+    }
 }
 
-/// Spaces captures when the wanted rate is below the refresh rate.
-struct Pacer {
-    period: Ns,
-    due: Ns,
+fn create(gpu: &Gpu, shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> Result<Encoder> {
+    Ok(Encoder::new(gpu, &config(shared, size, fps, bitrate_bps))?)
 }
 
-impl Pacer {
-    fn new(fps: u32) -> Self {
-        Self {
-            period: 1_000_000_000 / Ns::from(fps.max(1)),
-            due: 0,
+/// An encoder with another bitrate, which is opened beside the one in use. AMD's cannot change
+/// theirs.
+struct Successor {
+    bitrate: u64,
+    thread: thread::JoinHandle<media::Result<Encoder>>,
+}
+
+impl Successor {
+    fn open(gpu: &Gpu, config: EncoderConfig) -> Result<Self> {
+        let gpu = gpu.clone();
+        Ok(Self {
+            bitrate: config.bitrate_bps,
+            thread: thread::Builder::new()
+                .name("host next encoder".into())
+                .spawn(move || Encoder::new(&gpu, &config))?,
+        })
+    }
+
+    fn is_ready(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    /// Closes the old one on the way, elsewhere, because that can take a while too.
+    fn get(self, old: Option<Encoder>) -> Option<Encoder> {
+        let new = self.thread.join().ok()?.ok();
+        if new.is_some() {
+            thread::spawn(move || drop(old));
         }
-    }
-
-    fn wait(&self, now: Ns) -> Duration {
-        Duration::from_nanos(self.due.saturating_sub(now))
-    }
-
-    /// Keeps the average rate, but does not make up for time lost while the screen was still.
-    fn captured(&mut self, now: Ns) {
-        let next = self.due + self.period;
-        self.due = if next < now { now + self.period } else { next };
-    }
-}
-
-/// Bits sent ahead of the bitrate. Encoders overshoot, and a keyframe always does.
-#[derive(Default)]
-struct Debt {
-    bits: f64,
-    at: Option<Instant>,
-}
-
-impl Debt {
-    fn add(&mut self, bits: u64) {
-        self.bits += bits as f64;
-    }
-
-    /// How long to pause so that the debt is acceptable again.
-    fn excess(&mut self, bps: u64, now: Instant) -> Duration {
-        // Encoders miss their target by a tenth or so without harm.
-        let bps = bps as f64 * 1.25;
-        if let Some(at) = self.at.replace(now) {
-            self.bits = (self.bits - (now - at).as_secs_f64() * bps).max(0.0);
-        }
-        Duration::from_secs_f64(self.bits / bps.max(1.0)).saturating_sub(MAX_DEBT)
+        new
     }
 }
 
@@ -258,29 +374,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn debt_allows_a_keyframe_but_not_a_lasting_excess() {
-        let (mut debt, mut now) = (Debt::default(), Instant::now());
-        debt.excess(10_000_000, now);
-        debt.add(500_000); // 40 ms at 12.5 Mbit/s
-        assert_eq!(debt.excess(10_000_000, now), Duration::ZERO);
-        let mut paused = Duration::ZERO;
-        for _ in 0..90 {
-            debt.add(222_222); // 20 Mbit/s at 90 fps
-            let pause = debt.excess(10_000_000, now);
-            paused += pause;
-            now += pause + Duration::from_nanos(11_111_111);
+    fn a_locked_machine_is_told_once_and_a_passing_change_never() {
+        let (say, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let (mut door, mut now) = (Door::default(), Instant::now());
+        for _ in 0..3 {
+            door.look(true, now, &say);
+            door.look(true, now + SHUT_OUT_LIMIT / 2, &say);
+            door.look(false, now + SHUT_OUT_LIMIT, &say);
+            now += SHUT_OUT_LIMIT;
         }
-        assert!(paused > Duration::from_millis(500), "{paused:?}");
-    }
-
-    #[test]
-    fn the_pacer_keeps_the_average_and_does_not_catch_up() {
-        let mut pacer = Pacer::new(100);
-        pacer.captured(1_000_000_000);
-        assert_eq!(pacer.due, 1_010_000_000);
-        pacer.captured(1_012_000_000);
-        assert_eq!(pacer.due, 1_020_000_000);
-        pacer.captured(5_000_000_000);
-        assert_eq!(pacer.due, 5_010_000_000);
+        assert!(said.try_recv().is_err());
+        for look in 0..9 {
+            door.look(true, now + SHUT_OUT_LIMIT * look, &say);
+        }
+        assert_eq!(said.try_recv(), Ok(Control::Notice(SHUT_OUT.into())));
+        assert!(said.try_recv().is_err());
+        // It arrives whole.
+        let notice = Control::Notice(SHUT_OUT.into());
+        assert_eq!(Control::parse(&notice.encode()).unwrap(), notice);
     }
 }

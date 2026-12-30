@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/android", "crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/mouse", "crates/net", "crates/panel", "crates/proto", "crates/stream", "crates/viewer", "tools/bench"]
 
 [workspace.package]
-version = "0.4.1"
+version = "0.4.7"
 edition = "2024"
 publish = false
 license = "MIT"
@@ -55,6 +55,7 @@ features = [
   "Win32_Media_Audio_Endpoints",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
+  "Win32_NetworkManagement_WiFi",
   "Win32_NetworkManagement_WindowsFirewall",
   "Win32_Networking_WinHttp",
   "Win32_Networking_WinSock",

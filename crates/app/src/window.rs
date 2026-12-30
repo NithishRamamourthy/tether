@@ -6,7 +6,6 @@ mod reach;
 
 use crate::backend::{Backend, Message, Pairing, Target};
 use crate::scene::{self, Sky};
-use crate::service::State;
 use crate::settings::Settings;
 use crate::theme::{self, heading, main_button, palette, strong};
 use crate::{autostart, icon, system, tray};
@@ -27,6 +26,7 @@ pub fn run(folder: &Path, quiet: bool) -> crate::Result<()> {
     if quiet && tray::is_running(folder) || !quiet && tray::show_running(folder) {
         return Ok(());
     }
+    host::speaker::start(folder);
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("Tether")
@@ -112,6 +112,8 @@ struct App {
     forgetting: Option<DeviceId>,
     /// The device that gets another name, and what the user has typed.
     renaming: Option<(DeviceId, String)>,
+    /// The device whose rights are shown.
+    allowing: Option<DeviceId>,
     /// The displays of this machine, for the settings.
     displays: Vec<String>,
     is_laptop: bool,
@@ -122,6 +124,8 @@ struct App {
     title_bar: Option<(bool, bool)>,
     /// Hide the window as soon as the library has shown it.
     quiet: bool,
+    /// The user has read that another device has a newer version.
+    knows_of_newer: bool,
     /// Whether Tether starts with Windows, as of when the settings were opened.
     with_windows: bool,
 }
@@ -152,12 +156,14 @@ impl App {
             mistake: None,
             forgetting: None,
             renaming: None,
+            allowing: None,
             displays: displays(),
             is_laptop: system::is_laptop(),
             panel: panel::Draft::default(),
             jump: None,
             title_bar: None,
             quiet,
+            knows_of_newer: false,
             with_windows: false,
         }
     }
@@ -170,6 +176,7 @@ impl App {
         self.jump = None;
         self.forgetting = None;
         self.renaming = None;
+        self.allowing = None;
         if page == Page::Pair {
             self.chosen = None;
             self.pin.clear();
@@ -690,13 +697,15 @@ impl App {
         let before = settings.clone();
         let (explanation, can_pair, pin, monitor, gamepad_driver) = {
             let state = self.backend.state();
-            let explanation = match (&state.share_problem, &state.viewed_by) {
+            let explanation = match (&state.share_problem, &state.viewers[..]) {
                 _ if !settings.share => format!("Nobody can view {}.", self.this()),
                 (Some(problem), _) => problem.clone(),
-                (None, Some(device)) => {
-                    format!("{} is connected now.", settings.name(device))
+                (None, [device]) => format!("{} is connected now.", settings.name(device)),
+                (None, [_, ..]) => {
+                    let names: Vec<_> = state.viewers.iter().map(|d| settings.name(d)).collect();
+                    format!("Connected now: {}.", names.join(", "))
                 }
-                (None, None) => "Paired devices can view and control it.".into(),
+                (None, []) => "Paired devices can view and control it.".into(),
             };
             let can_pair = settings.share && state.share_problem.is_none() && !state.reach.busy;
             (
@@ -770,6 +779,18 @@ impl App {
                 }
             }
         });
+        if monitor.only_one {
+            let words = "The driver has one display, so one device at a time can have one.";
+            row(ui, "More second monitors", words, |ui| {
+                let ready = !monitor.in_use && !monitor.busy;
+                if ui
+                    .add_enabled(ready, Button::new("Allow several"))
+                    .clicked()
+                {
+                    self.backend.prepare_driver();
+                }
+            });
+        }
         let words = if monitor.speaker {
             "Installed. Carries this device's sound while another one controls it."
         } else {
@@ -797,7 +818,6 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        let has_service = self.backend.state().reach.service == State::Running;
         let mut settings: Settings = self.backend.settings();
         let before = settings.clone();
         let next_time = "Changes count from the next connection on.";
@@ -824,6 +844,13 @@ impl App {
             "Stays beside the clock, so that others can connect.",
             &mut settings.tray,
         );
+
+        let words = "Puts a file on your desktop that tells what has happened. It is not sent.";
+        row(ui, "Save a report", words, |ui| {
+            if ui.button("Save").clicked() {
+                self.backend.save_report();
+            }
+        });
 
         self.group(ui, MOUSE, "One mouse and keyboard for two computers.");
         switch(
@@ -967,18 +994,12 @@ impl App {
             "Others can look, but not control.",
             &mut settings.share_view_only,
         );
-        if has_service {
-            // The service's agent has too many rights to read files for others.
-            let words = "Not while this device can be reached before sign-in.";
-            row(ui, "Shared clipboard", words, |ui| note(ui, "Off"));
-        } else {
-            switch(
-                ui,
-                "Shared clipboard",
-                "Works if the other device has it on too.",
-                &mut settings.share_clipboard,
-            );
-        }
+        switch(
+            ui,
+            "Shared clipboard",
+            "Works if the other device has it on too.",
+            &mut settings.share_clipboard,
+        );
 
         self.group(
             ui,
@@ -992,6 +1013,7 @@ impl App {
             ),
             ("Show measurements", "Ctrl+Alt+Shift+S"),
             ("Full screen or window", "Ctrl+Alt+Shift+X"),
+            ("The other device's next screen", "Ctrl+Alt+Shift+D"),
             ("Pause, and go on", "Ctrl+Alt+Shift+Q"),
             ("Stop viewing", "Ctrl+Alt+Shift+W"),
         ] {

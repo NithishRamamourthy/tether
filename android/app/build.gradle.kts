@@ -12,13 +12,17 @@ android {
         applicationId = "app.tether"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.4.1"
+        versionCode = 14
+        versionName = "0.4.7"
+    }
+    // GitHub gets the key as a file. Elsewhere it is the usual debug.keystore of this computer. An app
+    // with another key cannot update an installed one.
+    System.getenv("TETHER_KEYSTORE_FILE")?.let { key ->
+        signingConfigs.getByName("debug") { storeFile = file(key) }
     }
     buildTypes {
         release {
             isMinifyEnabled = true
-            // Until there is a key of our own. An app with another key cannot update this one.
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro")
         }

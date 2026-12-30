@@ -4,13 +4,18 @@
 //! host:           notes the usual devices -> starts a guard -> switches -> restores -> stops it
 //! guard process:  waits for the host to end, in whatever way -> restores
 //! ```
+//!
+//! A power cut ends the guard as well. So the usual devices are also noted in a file, and the next
+//! start brings them back.
 
 use crate::second::{Result, SecondError, as_administrator, wait_for_end};
 use crate::shared::{Shared, lock};
 use audio::speaker::{self, Usual};
+use net::DeviceId;
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -18,16 +23,53 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 /// when the device changes, so change it seldom.
 const GRACE: Duration = Duration::from_secs(10);
 
+/// Exists while the virtual speaker is the usual one because of us.
+const FILE: &str = "speaker.txt";
+/// After Windows starts, a headset may take this long to appear.
+const LOOKS: u32 = 30;
+const LOOK_INTERVAL: Duration = Duration::from_secs(2);
+
+static NOTE: OnceLock<PathBuf> = OnceLock::new();
+
 /// Windows has one usual device, however many sessions there are.
 static STATE: Mutex<State> = Mutex::new(State {
     switched: None,
-    uses: 0,
+    listeners: Listeners {
+        all: Vec::new(),
+        uses: 0,
+    },
 });
 
 struct State {
     switched: Option<Switched>,
-    /// Counts the sessions, so that a waiting restoration notices a new one.
+    listeners: Listeners,
+}
+
+/// The devices that play this machine's sound.
+struct Listeners {
+    /// Each with whether it is a second monitor. Whoever has one sits here.
+    all: Vec<(DeviceId, bool)>,
+    /// Counts the arrivals, so that a waiting restoration notices a new one.
     uses: u64,
+}
+
+impl Listeners {
+    fn add(&mut self, id: DeviceId, is_monitor: bool) {
+        self.uses += 1;
+        self.all.retain(|(other, _)| *other != id);
+        self.all.push((id, is_monitor));
+    }
+
+    /// Returns whether this was the last one.
+    fn remove(&mut self, id: DeviceId) -> bool {
+        let before = self.all.len();
+        self.all.retain(|(other, _)| *other != id);
+        before > 0 && self.all.is_empty()
+    }
+
+    fn someone_sits_here(&self) -> bool {
+        self.all.iter().any(|(_, is_monitor)| *is_monitor)
+    }
 }
 
 struct Switched {
@@ -41,8 +83,50 @@ impl Drop for Switched {
         if speaker::restore(&self.original).is_ok() {
             let _ = self.guard.kill();
             let _ = self.guard.wait();
+            forget();
         }
     }
+}
+
+fn forget() {
+    if let Some(note) = NOTE.get() {
+        let _ = std::fs::remove_file(note);
+    }
+}
+
+/// Call it once, before anyone is served. From now on the usual devices are noted in `folder`. If
+/// a power cut has left the virtual speaker as the usual one, the old one returns.
+pub fn start(folder: &Path) {
+    let note = NOTE.get_or_init(|| folder.join(FILE));
+    let Ok(text) = std::fs::read_to_string(note) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let original = parse(&text);
+        for look in 1..=LOOKS {
+            // A session takes care of it from here on.
+            let state = lock(&STATE);
+            if state.switched.is_some() {
+                return;
+            }
+            let _ = speaker::restore(&original);
+            if look == LOOKS
+                && let Ok(other) = speaker::note()
+            {
+                let _ = speaker::restore(&other);
+            }
+            if speaker::is_usual().is_ok_and(|is_usual| !is_usual) {
+                return forget();
+            }
+            drop(state);
+            std::thread::sleep(LOOK_INTERVAL);
+        }
+    });
+}
+
+fn parse(text: &str) -> Usual {
+    let mut lines = text.lines();
+    std::array::from_fn(|_| lines.next().unwrap_or_default().into())
 }
 
 /// Switches to the virtual speaker if that is right for this session.
@@ -52,9 +136,10 @@ pub(crate) fn open(shared: &Shared) {
         return;
     }
     let mut state = lock(&STATE);
-    state.uses += 1;
-    // Whoever has a second monitor sits here, and wants to hear this machine's own speakers.
-    if shared.start.second_monitor.is_some() && speaker::has_output() {
+    let is_monitor = shared.start.second_monitor.is_some();
+    state.listeners.add(shared.device, is_monitor);
+    // Whoever has a second monitor wants to hear this machine's own speakers.
+    if state.listeners.someone_sits_here() && speaker::has_output() {
         state.switched = None;
         // Restoring may just have happened, so look again.
         if speaker::has_output() {
@@ -82,23 +167,34 @@ fn switch() -> Result<Switched> {
         .stdout(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()?;
+    if let Some(note) = NOTE.get() {
+        // Only for a power cut, so without it everything else still works.
+        let _ = net::store::replace(
+            &note.with_extension("tmp"),
+            note,
+            original.join("\n").as_bytes(),
+        );
+    }
     // From here on, dropping it undoes whatever has happened.
     let switched = Switched { original, guard };
     speaker::switch()?;
     Ok(switched)
 }
 
-/// Brings the usual device back now, or soon unless a viewer returns.
-pub(crate) fn release(now: bool) {
+/// Brings the usual device back if nobody else listens, now or soon unless a viewer returns.
+pub(crate) fn release(id: DeviceId, now: bool) {
     let mut state = lock(&STATE);
+    if !state.listeners.remove(id) {
+        return;
+    }
     if now {
         state.switched = None;
     } else if state.switched.is_some() {
-        let uses = state.uses;
+        let uses = state.listeners.uses;
         std::thread::spawn(move || {
             std::thread::sleep(GRACE);
             let mut state = lock(&STATE);
-            if state.uses == uses {
+            if state.listeners.uses == uses {
                 state.switched = None;
             }
         });
@@ -144,5 +240,36 @@ pub fn advice() -> &'static str {
     } else {
         "The controlled device has no virtual speaker. Its driver comes with Steam: install Steam \
          there, then the speaker on Tether's page for that device."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_one_who_leaves_ends_it() {
+        let [a, b] = ['a', 'b'].map(|d| d.to_string().repeat(64).parse().unwrap());
+        let mut listeners = Listeners {
+            all: Vec::new(),
+            uses: 0,
+        };
+        assert!(!listeners.remove(a), "it had no sound");
+        listeners.add(a, false);
+        listeners.add(b, true);
+        listeners.add(b, true);
+        assert!(listeners.someone_sits_here());
+        assert!(!listeners.remove(b));
+        assert!(!listeners.someone_sits_here());
+        assert!(!listeners.remove(b));
+        assert!(listeners.remove(a));
+    }
+
+    #[test]
+    fn noted_devices_are_read_back() {
+        let original: Usual = ["{0.0.0}.{a}".into(), String::new(), "{0.0.0}.{b}".into()];
+        assert_eq!(parse(&original.join("\n")), original);
+        assert_eq!(parse("{0.0.0}.{a}\r\n"), ["{0.0.0}.{a}", "", ""]);
+        assert_eq!(parse(""), ["", "", ""]);
     }
 }

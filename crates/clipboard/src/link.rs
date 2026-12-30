@@ -23,7 +23,7 @@ use tokio::time::{sleep, timeout};
 
 const CHUNK: usize = 64 * 1024;
 /// What is sent at once. Longer pieces would themselves hold up a slow network.
-const PIECE: usize = 16 * 1024;
+pub(crate) const PIECE: usize = 16 * 1024;
 /// Chunks that wait for the program that pastes.
 const MAX_WAITING: usize = 8;
 /// Without a sign of life for this long, a paste fails. The other side's disk may be asleep.
@@ -42,12 +42,16 @@ const MAX_ENDING: usize = 4;
 
 pub type Reader = Arc<dyn Fn(Format) -> Result<Vec<u8>> + Send + Sync>;
 
+pub type Finish = Arc<dyn Fn(&[PathBuf]) + Send + Sync>;
+
 /// What was copied on this machine.
 pub struct Copied {
     pub formats: Formats,
     /// The text, if it is short.
     pub text: Option<Vec<u8>>,
     pub files: Vec<PathBuf>,
+    /// What to do with the files here once all have arrived there, if they were cut and not copied.
+    pub cut: Option<Finish>,
     /// Reads the content, or fails if it is no longer there.
     pub read: Reader,
 }
@@ -167,6 +171,12 @@ struct Source {
 }
 
 impl Source {
+    fn listing(&self, number: u32) -> Option<Arc<Listing>> {
+        let listings = lock(&self.listings);
+        let mut recent = listings.recent.iter();
+        recent.find(|l| l.number == number).cloned()
+    }
+
     fn touch(&self) {
         *lock(&self.used) = Some(Instant::now());
     }
@@ -516,10 +526,27 @@ async fn answer(mut receive: RecvStream, current: &Current, to_peer: &mut Upload
             }
         }
     }
-    if let Some(source) = source.filter(|_| !matches!(request.wanted, Wanted::Content(_))) {
+    if let Some(source) = &source
+        && !matches!(request.wanted, Wanted::Content(_))
+    {
         source.touch();
     }
     let _ = to_peer.stream.finish();
+    if let (Some(source), Wanted::File { listing, index, offset: 0 }) = (source, request.wanted)
+        && let Some(finish) = source.copied.cut.clone()
+        // Everything has arrived.
+        && matches!(to_peer.stream.stopped().await, Ok(None))
+        && let Some(listing) = source.listing(listing)
+        && listing.is_last(index)
+    {
+        blocking(move || {
+            if listing.is_whole(&source.copied.files) {
+                finish(&source.copied.files);
+            }
+            Ok(())
+        })
+        .await?;
+    }
     Ok(())
 }
 
@@ -566,11 +593,7 @@ fn find(source: &Source, wanted: Wanted) -> Result<Content> {
             index,
             offset,
         } => {
-            let listing = {
-                let listings = lock(&source.listings);
-                let mut recent = listings.recent.iter();
-                recent.find(|l| l.number == listing).cloned()
-            };
+            let listing = source.listing(listing);
             let (file, size) = listing.ok_or(Error::Gone)?.open(index, offset)?;
             Ok(Content::File(file, size))
         }

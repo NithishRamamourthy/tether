@@ -124,6 +124,25 @@ fn find_output(
     Ok(None)
 }
 
+/// Keeps other threads off the device context, for several calls that belong together.
+pub struct Exclusive(ID3D11Multithread);
+
+impl Exclusive {
+    pub fn of(context: &ID3D11DeviceContext) -> Result<Self> {
+        let lock: ID3D11Multithread = context.cast()?;
+        // SAFETY: a live context whose protection `Gpu::create` has switched on. `drop` leaves.
+        unsafe { lock.Enter() };
+        Ok(Self(lock))
+    }
+}
+
+impl Drop for Exclusive {
+    fn drop(&mut self) {
+        // SAFETY: entered by this thread in `of`; the raw lock makes this type stay on it.
+        unsafe { self.0.Leave() };
+    }
+}
+
 impl Gpu {
     /// Opens the adapter that renders `display`.
     pub fn of(display: &Display) -> Result<Self> {
@@ -140,6 +159,12 @@ impl Gpu {
 
     pub fn display(&self) -> Result<Display> {
         Display::of(&self.output)
+    }
+
+    /// Fails once the driver has restarted. Nothing made with this one works from then on.
+    pub fn check(&self) -> Result<()> {
+        // SAFETY: a plain call on a live device.
+        unsafe { self.device.GetDeviceRemovedReason() }.map_err(Into::into)
     }
 
     /// Blocks until the GPU has finished everything submitted so far, and returns the time.

@@ -25,6 +25,9 @@ pub struct Capturer {
     display: DisplayId,
     /// `None` after Windows revoked access, until the display can be reopened.
     duplication: Option<IDXGIOutputDuplication>,
+    /// Holds the newest image, also for those who still have an older frame. The graphics driver
+    /// runs their commands in order, so they never see half of one. A texture for each frame was
+    /// 1 ms slower.
     texture: ID3D11Texture2D,
     /// `None` unless the display is rotated.
     rotator: Option<Rotator>,
@@ -83,6 +86,11 @@ impl Capturer {
         self.refresh_hz
     }
 
+    /// Whether Windows denies access now, as while it is locked or asks for permission.
+    pub fn is_shut_out(&self) -> bool {
+        self.duplication.is_none()
+    }
+
     /// Waits up to `timeout` for the desktop to change.
     ///
     /// Starting a capture makes Windows compose the desktop once, so the first frame arrives even
@@ -130,7 +138,10 @@ impl Capturer {
             self.size = opened.size;
         }
         self.rotator = opened.rotator;
-        self.refresh_hz = opened.refresh_hz;
+        if opened.refresh_hz != self.refresh_hz {
+            // The pace of everything that follows depends on it, so all of it begins again.
+            return Err(MediaError::OtherRefresh);
+        }
         self.duplication = Some(opened.duplication);
         Ok(resized.then_some(self.size))
     }
@@ -281,7 +292,7 @@ fn open(device: &ID3D11Device, output: &IDXGIOutput1) -> Result<Opened> {
     })
 }
 
-fn create_texture(device: &ID3D11Device, size: Size) -> Result<ID3D11Texture2D> {
+pub(crate) fn create_texture(device: &ID3D11Device, size: Size) -> Result<ID3D11Texture2D> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: size.width,
         Height: size.height,
@@ -316,7 +327,7 @@ fn is_device_lost(error: &windows::core::Error) -> bool {
 
 /// Rounds up, so a wait under a millisecond does not become a busy loop. Never returns
 /// `u32::MAX`, which means "wait forever".
-fn whole_ms(timeout: Duration) -> u32 {
+pub(crate) fn whole_ms(timeout: Duration) -> u32 {
     let ms = timeout.as_nanos().div_ceil(1_000_000);
     ms.min(u128::from(u32::MAX - 1)) as u32
 }

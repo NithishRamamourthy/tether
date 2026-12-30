@@ -8,9 +8,9 @@ pub mod why;
 
 use crate::deck::{Rights, User};
 use crate::mice::{self, Mice};
-use crate::settings::{Purpose, Settings};
+use crate::settings::{Purpose, Right, Settings};
 use crate::share::{self, Notice};
-use crate::{anywhere, own_name};
+use crate::{anywhere, own_name, report, vault};
 use away::Away;
 use mouse::Side;
 use net::discovery::{Change, Discovery, Found, Kind};
@@ -20,7 +20,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Runtime;
@@ -43,7 +43,8 @@ pub struct State {
     pub found: Vec<Found>,
     /// Why nobody can view this device, although the user allows it.
     pub share_problem: Option<String>,
-    pub viewed_by: Option<Device>,
+    /// Who views this device now.
+    pub viewers: Vec<Device>,
     pub pin: Option<(Pin, Instant)>,
     pub pairing: Pairing,
     pub viewing: Option<Viewing>,
@@ -73,6 +74,8 @@ pub enum Pairing {
 /// What the viewer reads from its input.
 pub const PAUSE: &str = "pause";
 pub const RESUME: &str = "resume";
+/// Its addresses follow, separated by commas.
+pub const MOVED: &str = "at ";
 
 pub struct Viewing {
     pub id: DeviceId,
@@ -86,6 +89,8 @@ pub struct Viewing {
     at: Option<IpAddr>,
     /// The number of its process.
     process: u32,
+    /// Where the viewer looks for the device when the connection breaks.
+    addresses: Vec<SocketAddr>,
     /// Dropping it asks the viewer to quit.
     input: Option<ChildStdin>,
 }
@@ -112,6 +117,11 @@ impl Viewing {
     }
 }
 
+fn list(addresses: &[SocketAddr]) -> String {
+    let texts: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+    texts.join(",")
+}
+
 /// The two numbers that matter most, if the line has the viewer's measurements.
 fn measurements(line: &str) -> Option<String> {
     let (rate, rest) = line.trim_start().split_once(" fps ")?;
@@ -123,6 +133,8 @@ fn measurements(line: &str) -> Option<String> {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Monitor {
     pub installed: bool,
+    /// The driver has one display, but could have one for each viewer.
+    pub only_one: bool,
     pub in_use: bool,
     /// The virtual speaker is installed.
     pub speaker: bool,
@@ -130,6 +142,7 @@ pub struct Monitor {
     pub busy: bool,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Message {
     pub text: String,
     pub is_error: bool,
@@ -150,7 +163,9 @@ struct Shared {
     /// The user is about to need fresh news from Tailscale.
     ask_tailscale: Notify,
     second: host::second::SecondMonitor,
-    dismiss: Arc<Notify>,
+    dismiss: host::Dismiss,
+    /// A viewer could not see the lock screen here.
+    shut_out: Arc<AtomicBool>,
     mice: Arc<Mice>,
     /// The user has stopped sharing the mouse, so it must not start by itself.
     mouse_is_over: AtomicBool,
@@ -171,14 +186,17 @@ impl Backend {
         };
         let settings = Settings::load(&folder)?;
         let shared = Arc::new_cyclic(|shared: &Weak<Shared>| Shared {
-            mice: Mice::new({
-                let shared = shared.clone();
-                move |news| {
-                    if let Some(shared) = shared.upgrade() {
-                        shared.hear_of_mouse(news);
+            mice: Mice::new(
+                {
+                    let shared = shared.clone();
+                    move |news| {
+                        if let Some(shared) = shared.upgrade() {
+                            shared.hear_of_mouse(news);
+                        }
                     }
-                }
-            }),
+                },
+                None,
+            ),
             mouse_is_over: AtomicBool::new(false),
             context,
             settings: Mutex::new(settings),
@@ -187,10 +205,12 @@ impl Backend {
             share_changed: Notify::new(),
             ask_tailscale: Notify::new(),
             second: Default::default(),
-            dismiss: Arc::default(),
+            dismiss: Default::default(),
+            shut_out: Arc::default(),
             changes: Changes::default(),
             installed_copy: reach::is_installed_copy(),
         });
+        shared.log(concat!("Tether ", env!("CARGO_PKG_VERSION"), " started"));
         let runtime = Runtime::new()?;
         runtime.spawn(shared.clone().stay_online());
         runtime.spawn(shared.clone().watch_monitor());
@@ -221,6 +241,16 @@ impl Backend {
             std::mem::replace(&mut *settings, new.clone())
         };
         self.shared.save(&new);
+        // What a device has lost must not go on until its session ends by itself.
+        for device in &self.state().viewers {
+            if new.takes_from(&old, device.id) {
+                self.shared.dismiss.ask(Some(device.id));
+            }
+        }
+        let mouse = self.shared.mice.now().map(|mouse| mouse.id);
+        if mouse.is_some_and(|id| new.takes_from(&old, id)) {
+            self.shared.mice.stop();
+        }
         if old.share_text() != new.share_text() && self.tell_agent() {
             return;
         }
@@ -323,18 +353,25 @@ impl Backend {
         self.forget(old);
     }
 
-    /// Ends the session of whoever views this device.
-    pub fn dismiss(&self) {
-        if !self.dismiss_at_agent() {
-            self.shared.dismiss.notify_waiters();
+    /// Whether a viewer could not see the lock screen here, and the user has not decided yet.
+    pub fn was_shut_out(&self) -> bool {
+        self.shared.shut_out.load(Ordering::Relaxed)
+    }
+
+    pub fn forget_shut_out(&self) {
+        self.shared.shut_out.store(false, Ordering::Relaxed);
+    }
+
+    /// Ends the session of a device that views this one.
+    pub fn dismiss(&self, id: DeviceId) {
+        if !self.dismiss_at_agent(id) {
+            self.shared.dismiss.ask(Some(id));
         }
     }
 
     pub fn forget(&self, id: DeviceId) {
         // The agent ends its sessions by itself then.
-        if self.state().viewed_by.as_ref().is_some_and(|d| d.id == id) {
-            self.shared.dismiss.notify_waiters();
-        }
+        self.shared.dismiss.ask(Some(id));
         if !self.forget_at_agent(id) {
             self.shared.forget(id);
         }
@@ -356,7 +393,6 @@ impl Backend {
         if addresses.is_empty() {
             return state.fail("This device was not found on the network.");
         }
-        let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
         let mut options = settings.view_options();
         if second_monitor {
             options.push("--second-monitor".into());
@@ -364,7 +400,7 @@ impl Backend {
         let started = std::env::current_exe().and_then(|program| {
             Command::new(program)
                 .args(["view", "--quit-with-input", "--device", &id.to_string()])
-                .args(["--at", &addresses.join(",")])
+                .args(["--at", &list(&addresses)])
                 .args(options)
                 .env("TETHER_FOLDER", &self.shared.folder)
                 .stdin(Stdio::piped())
@@ -385,6 +421,7 @@ impl Backend {
             paused: false,
             at: None,
             process: child.id(),
+            addresses,
             input: child.stdin.take(),
         });
         let (Some(output), Some(errors)) = (child.stdout.take(), child.stderr.take()) else {
@@ -439,6 +476,33 @@ impl Backend {
             let page = input::gamepad::DRIVER_PAGE;
             self.state().fail(format!("Could not open {page}."));
         }
+    }
+
+    /// Writes a report to the desktop.
+    pub fn save_report(&self) {
+        let shared = self.shared.clone();
+        self.runtime.spawn_blocking(move || {
+            let settings = lock(&shared.settings).clone();
+            let saved = report::save(&shared.folder, &settings).map_err(|error| error.to_string());
+            shared.update(|state| match saved {
+                Ok(path) => {
+                    let name = path.file_name().unwrap_or_default().display();
+                    state.tell(format!("\"{name}\" is on your desktop."));
+                }
+                Err(error) => state.fail(format!("The report was not saved: {error}.")),
+            });
+        });
+    }
+
+    /// Lets several devices have a second monitor here at once.
+    pub fn prepare_driver(&self) {
+        self.monitor_work(
+            "Several devices can have a second monitor here now.",
+            || match host::second::prepare()? {
+                monitor::Several::Yes(_) => Ok(()),
+                _ => Err("The driver still has one display. Restarting Windows may help.".into()),
+            },
+        );
     }
 
     pub fn uninstall_driver(&self) {
@@ -551,7 +615,7 @@ impl State {
         let mut all: Vec<_> = self.found.iter().map(|f| f.device.id).collect();
         all.extend(&self.away.awake);
         all.extend(viewing);
-        all.extend(self.viewed_by.as_ref().map(|d| d.id));
+        all.extend(self.viewers.iter().map(|d| d.id));
         all.retain(|&id| self.devices.iter().any(|d| d.id == id));
         all.sort_by_key(ToString::to_string);
         all.dedup();
@@ -566,18 +630,24 @@ impl State {
                 self.tell(format!("Paired with {}.", device.name));
             }
             Notice::PairingFailed(error) => {
-                // Whoever sits here decides whether there is another try.
-                self.hide_pin();
-                self.fail(format!("Pairing failed: {error}."));
+                // Anyone on the network can send a wrong code, so one does not end it.
+                if self.node.as_ref().is_some_and(Node::is_pairing) {
+                    self.fail(format!(
+                        "Pairing failed: {error}. The code can still be used."
+                    ));
+                } else {
+                    self.pin = None;
+                    self.fail(format!("Pairing failed: {error}."));
+                }
             }
-            Notice::Viewing(device, _) => self.viewed_by = Some(device),
-            Notice::Left(name, error) => {
-                self.viewed_by = None;
+            Notice::Viewing(device, _) => self.viewers.push(device),
+            Notice::Left(device, error) => {
+                self.viewers.retain(|other| other.id != device.id);
                 // Most sessions end with a closed connection. That is no problem.
                 if let Some(error) = error
                     && !matches!(error, host::HostError::Net(_))
                 {
-                    self.fail(format!("{name} was disconnected: {error}."));
+                    self.fail(format!("{} was disconnected: {error}.", device.name));
                 }
             }
         }
@@ -588,6 +658,7 @@ impl Monitor {
     fn look() -> Self {
         Self {
             installed: monitor::is_installed(),
+            only_one: monitor::several() == monitor::Several::No,
             in_use: monitor::is_attached(),
             speaker: audio::speaker::is_installed(),
             busy: false,
@@ -597,8 +668,24 @@ impl Monitor {
 
 impl Shared {
     fn update(&self, change: impl FnOnce(&mut State)) {
-        change(&mut lock(&self.state));
+        let news = {
+            let mut state = lock(&self.state);
+            let before = state.message.clone();
+            change(&mut state);
+            state
+                .message
+                .clone()
+                .filter(|now| before.as_ref() != Some(now))
+        };
+        if let Some(message) = news {
+            self.log(&message.text);
+        }
         self.context.request_repaint();
+    }
+
+    /// For the user's own report. Never what is typed, copied or shown.
+    fn log(&self, line: &str) {
+        vault::log(&self.folder, line);
     }
 
     fn save(&self, settings: &Settings) {
@@ -722,23 +809,26 @@ impl Shared {
             }
             state.read_wakeable();
         });
-        let options = || {
+        let options = |id| {
             let settings = lock(&self.settings);
-            host::Options {
+            settings.allows(id, Right::See).then(|| host::Options {
                 display: settings.share_display,
                 max_fps: settings.share_fps,
                 max_mbps: settings.share_mbps,
-                view_only: settings.share_view_only,
-                clipboard: settings.share_clipboard,
+                view_only: !settings.allows(id, Right::Control),
+                clipboard: settings.allows(id, Right::Clipboard),
+                clipboard_helper: None,
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
-            }
+                shut_out: self.shut_out.clone(),
+            })
         };
         let rights = {
             let shared = self.clone();
             move |id| {
                 let settings = lock(&shared.settings);
-                let (allowed, view_only) = (settings.share_panel, settings.share_view_only);
+                let allowed = settings.allows(id, Right::Panel);
+                let view_only = !settings.allows(id, Right::Control);
                 drop(settings);
                 let known = lock(&shared.state).devices.iter().any(|d| d.id == id);
                 (allowed && known).then_some(Rights { view_only })
@@ -747,16 +837,26 @@ impl Shared {
         let user = User::Own(self.folder.clone());
         let tell = {
             let shared = self.clone();
-            move |notice| shared.update(|state| state.notice(notice))
+            move |notice| {
+                match &notice {
+                    Notice::Viewing(device, address) => {
+                        shared.log(&format!("{} is viewing, from {address}", device.name));
+                    }
+                    Notice::Left(device, _) => shared.log(&format!("{} has left", device.name)),
+                    _ => {}
+                }
+                shared.update(|state| state.notice(notice));
+            }
         };
         let share_mouse = {
             let (shared, own) = (self.clone(), node.id());
             move |link: net::Mouse| {
-                let settings = shared.clone();
+                let (settings, id) = (shared.clone(), link.device.id);
                 let options = move || {
                     let settings = lock(&settings.settings);
-                    let clipboard = settings.share_clipboard;
-                    (!settings.share_view_only).then(|| (settings.mouse_options(), clipboard))
+                    let clipboard = settings.allows(id, Right::Clipboard);
+                    let allowed = settings.allows(id, Right::Control);
+                    allowed.then(|| (settings.mouse_options(), clipboard))
                 };
                 // Whoever looks at the other device from here has its mouse already.
                 if lock(&shared.state).viewing.is_some() {
@@ -801,6 +901,7 @@ impl Shared {
                             .found
                             .sort_by(|a, b| a.device.name.cmp(&b.device.name));
                     });
+                    self.tell_viewer_where();
                 }
                 Change::Lost(id) => self.update(|state| {
                     state.found.retain(|f| f.device.id != id);
@@ -809,6 +910,28 @@ impl Shared {
                     state.read_wakeable();
                 }),
             }
+        }
+    }
+
+    /// A device that was asleep or changed networks can come back with another address, so the
+    /// viewer has to know the newest ones.
+    fn tell_viewer_where(&self) {
+        use std::io::Write;
+        let settings = lock(&self.settings).clone();
+        let mut state = lock(&self.state);
+        let Some(id) = state.viewing.as_ref().map(|viewing| viewing.id) else {
+            return;
+        };
+        let device = state.devices.iter().find(|d| d.id == id);
+        let new = device.map_or(vec![], |device| state.anywhere(&settings, device));
+        if let Some(viewing) = &mut state.viewing
+            && !new.is_empty()
+            && viewing.addresses != new
+            && let Some(input) = &mut viewing.input
+        {
+            // If it is gone, that is about to be noticed anyway.
+            let _ = writeln!(input, "{MOVED}{}", list(&new));
+            viewing.addresses = new;
         }
     }
 
@@ -837,24 +960,38 @@ impl Shared {
     /// Follows what the viewer prints.
     fn read_status(&self, output: impl std::io::Read) {
         use std::io::BufRead;
+        let mut last = String::new();
         for line in std::io::BufReader::new(output).lines() {
-            let Ok(line) = line else { return };
             // The summary at the end starts with an empty line.
-            if line.is_empty() {
-                return;
+            let Some(line) = line.ok().filter(|line| !line.is_empty()) else {
+                break;
+            };
+            if measurements(&line).is_some() {
+                last.clone_from(&line);
+            } else {
+                // How it went until then tells more than each second would.
+                for line in [std::mem::take(&mut last), line.clone()] {
+                    if !line.is_empty() {
+                        self.log(&format!("viewer: {line}"));
+                    }
+                }
             }
             self.update(|state| {
                 // It is no news about the connection, and should stay until it has been read.
                 if let Some(note) = line.strip_prefix(viewer::NOTE) {
                     state.tell(note);
                 } else if let Some(viewing) = &mut state.viewing {
-                    if away::connected_to(&line).is_some() {
+                    let was_connected = viewing.connected;
+                    let is_new = away::connected_to(&line).is_some();
+                    viewing.hear(line);
+                    if is_new || was_connected && !viewing.connected {
                         self.ask_tailscale.notify_one();
                     }
-                    viewing.hear(line);
                 }
             });
+            self.tell_viewer_where();
         }
+        self.log(&format!("viewer: ended. {last}"));
     }
 }
 
@@ -878,7 +1015,7 @@ impl Drop for Offline<'_> {
             state.node = None;
             state.pin = None;
             state.found.clear();
-            state.viewed_by = None;
+            state.viewers.clear();
             state.away.awake.clear();
         });
     }

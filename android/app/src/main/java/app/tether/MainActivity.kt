@@ -73,11 +73,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        Lock.arrive(this)
+        // The list of apps would show what is on the PC's screen.
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!Model.choices.lock || !Lock.isPossible(this))
         hearing.acquire()
     }
 
     override fun onStop() {
         super.onStop()
+        Lock.leave()
         hearing.release()
         if (Model.waking != null) Model.stopWaking()
     }
@@ -101,6 +105,16 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Interface() {
+        if (Lock.closed) {
+            // Ends a session, too.
+            LaunchedEffect(Unit) {
+                Model.screen = Screen.Home
+                stageFor(Screen.Home)
+                window(Screen.Home, true)
+            }
+            LockPage { Lock.open(this) }
+            return
+        }
         val screen = Model.screen
         val stage = stageFor(screen)
         val size = LocalConfiguration.current

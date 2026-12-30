@@ -77,10 +77,19 @@ impl Config {
     }
 
     pub fn save(&self, folder: &Path) -> io::Result<()> {
-        let temporary = folder.join("panel.tmp");
-        std::fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(temporary, folder.join(FILE))
+        let bytes = serde_json::to_vec_pretty(self)?;
+        replace(&folder.join("panel.tmp"), &folder.join(FILE), &bytes)
     }
+}
+
+/// Writes `temporary` and gives it the name of `file`. The bytes go to the disk first, or a power
+/// cut could leave the name without them.
+pub(crate) fn replace(temporary: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut new = std::fs::File::create(temporary)?;
+    io::Write::write_all(&mut new, bytes)?;
+    new.sync_all()?;
+    drop(new);
+    std::fs::rename(temporary, file)
 }
 
 /// The configuration as it is now, for all sources.

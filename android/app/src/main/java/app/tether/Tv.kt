@@ -201,6 +201,7 @@ fun TvHome(brand: Brand, controllers: Int) {
                     else -> "${stateOf(pc)}. $pads"
                 }
                 Words(words, Modifier.padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, size = 17.sp, align = TextAlign.Center, lines = 2)
+                Model.newer?.let { Words("This app is older than Tether $it on your PC, so update it soon.", size = 15.sp, align = TextAlign.Center) }
                 BothPictures(
                     pc?.name ?: "A PC", lastPicture(pc), asleep, if (pc == null) Shows.NOTHING else shows,
                     Modifier.weight(1f).padding(top = 10.dp).fillMaxWidth(0.55f),

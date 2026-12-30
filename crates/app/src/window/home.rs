@@ -1,12 +1,12 @@
 //! The first page: the other device in the middle, and what to do with it below. The landscape
 //! around it says how that device is, and stays there while another page is open.
 
-use super::{App, Page, centered, note, row};
+use super::{App, Page, centered, note, row, switch};
 use crate::backend::unix_time;
 use crate::backend::why::Why;
 use crate::mice::Shared;
 use crate::scene::{self, Desk, Link, Sky};
-use crate::settings::{Purpose, Settings};
+use crate::settings::{Purpose, Right, Settings};
 use crate::system;
 use crate::tailscale::Route;
 use crate::theme::{self, Icon, heading, main_button, palette, strong, title};
@@ -15,10 +15,10 @@ use eframe::egui::{
     Spinner, Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
 use mouse::Side;
-use net::discovery::Kind;
+use net::discovery::{Kind, Version};
 use net::{Device, DeviceId};
 
-const CONTROLS: f32 = 250.0;
+const CONTROLS: f32 = 330.0;
 /// Below the menu.
 pub(super) const TOP: f32 = 76.0;
 const DOCK_RADIUS: u8 = 28;
@@ -35,8 +35,10 @@ pub(super) struct Now {
     wakeable: Vec<DeviceId>,
     waking: Option<DeviceId>,
     route: Option<Route>,
-    pub viewed_by: Option<Device>,
+    pub viewers: Vec<Device>,
     twins: Option<(DeviceId, DeviceId)>,
+    /// A paired device with a newer version, by its name.
+    newer: Option<(String, Version)>,
 }
 
 struct Viewing {
@@ -66,6 +68,10 @@ impl Now {
         !self.is_online(id) && self.viewing.is_none() && self.wakeable.contains(&id)
     }
 
+    fn is_viewer(&self, id: DeviceId) -> bool {
+        self.viewers.iter().any(|d| d.id == id)
+    }
+
     pub fn device(&self, id: DeviceId) -> Option<&Device> {
         self.devices.iter().find(|d| d.id == id)
     }
@@ -78,7 +84,7 @@ impl Now {
     /// The few words that fit below a device's name on Home.
     fn short(&self, device: &Device) -> String {
         let id = device.id;
-        if self.viewed_by.as_ref().is_some_and(|d| d.id == id) || self.shares_mouse(id) {
+        if self.is_viewer(id) || self.shares_mouse(id) {
             "Connected now".into()
         } else if self.is_online(id) {
             "Online".into()
@@ -132,7 +138,7 @@ impl Now {
     fn words(&self, device: &Device, this: &str) -> String {
         let id = device.id;
         let seen = self.last_seen(id);
-        let is_viewer = self.viewed_by.as_ref().is_some_and(|d| d.id == id);
+        let is_viewer = self.is_viewer(id);
         let mut words = if is_viewer {
             "Connected now".to_string()
         } else if !self.is_viewable(id) {
@@ -188,7 +194,13 @@ impl App {
             .map(|d| d.id)
             .collect();
         online.extend(&away);
+        let paired = |id| state.devices.iter().find(|d| d.id == id);
+        let newer = state.found.iter().find_map(|found| {
+            let version = found.version.filter(|version| version.is_newer())?;
+            Some((settings.name(paired(found.device.id)?), version))
+        });
         Now {
+            newer,
             devices: state.devices.clone(),
             online,
             away,
@@ -203,7 +215,7 @@ impl App {
             wakeable: state.away.wakeable.clone(),
             waking: state.away.waking.map(|(id, _)| id),
             route: state.route(),
-            viewed_by: state.viewed_by.clone(),
+            viewers: state.viewers.clone(),
             twins: state.twins,
             settings,
         }
@@ -546,11 +558,7 @@ impl App {
             let width = match device {
                 Some(device) => {
                     let name = now.settings.name(device);
-                    let more = if now.viewed_by.as_ref().is_some_and(|d| d.id == device.id) {
-                        120.0
-                    } else {
-                        0.0
-                    };
+                    let more = if now.is_viewer(device.id) { 120.0 } else { 0.0 };
                     theme::chip_width(ui, &name, &now.short(device)) + more
                 }
                 None => theme::chip_width(ui, PAIR, ""),
@@ -586,9 +594,9 @@ impl App {
                             self.shown = Some(id);
                         }
                     }
-                    let is_viewer = now.viewed_by.as_ref().is_some_and(|d| d.id == id);
+                    let is_viewer = now.is_viewer(id);
                     if is_viewer && ui.button(dismiss).clicked() {
-                        self.backend.dismiss();
+                        self.backend.dismiss(id);
                     }
                 }
             });
@@ -597,6 +605,33 @@ impl App {
 
     /// What the user should decide, above everything else.
     fn news(&mut self, ui: &mut Ui, now: &Now) {
+        if self.backend.was_shut_out() {
+            let name = format!("Locked, so {} could not be used from afar", self.this());
+            let words = "Let paired devices unlock it too? Windows asks you first.";
+            row(ui, &name, words, |ui| {
+                if ui.button("Turn on").clicked() {
+                    self.backend.forget_shut_out();
+                    if self.backend.state().reach.installed_copy {
+                        self.backend.turn_reach_on();
+                    } else {
+                        self.open(Page::ThisDevice);
+                    }
+                }
+                if ui.button("Not now").clicked() {
+                    self.backend.forget_shut_out();
+                }
+            });
+        }
+        if let Some((name, version)) = &now.newer
+            && !self.knows_of_newer
+        {
+            let own = env!("CARGO_PKG_VERSION");
+            let title = format!("{name} has a newer Tether");
+            let words = format!("It has {version}, and this {} has {own}.", self.kind_word());
+            row(ui, &title, &words, |ui| {
+                self.knows_of_newer |= ui.button("OK").clicked();
+            });
+        }
         if let Some((new, old)) = now.twins
             && let Some(device) = now.device(new)
         {
@@ -717,9 +752,53 @@ impl App {
                     self.renaming = Some((id, name.clone()));
                     self.forgetting = None;
                 }
+                if quiet_button(ui, "Rights") {
+                    let is_shown = self.allowing == Some(id);
+                    self.allowing = (!is_shown).then_some(id);
+                }
             });
         });
         ui.separator();
+        if self.allowing == Some(id) {
+            self.rights(ui, now, device);
+        }
+    }
+
+    /// What one device may do here.
+    fn rights(&mut self, ui: &mut Ui, now: &Now, device: &Device) {
+        let (id, this) = (device.id, self.this());
+        let mut settings = now.settings.clone();
+        for (right, name, words) in [
+            (Right::See, format!("See {this}"), "Its screen, with sound."),
+            (
+                Right::Control,
+                format!("Control {this}"),
+                "Mouse, keyboard, gamepads and the buttons of the panel.",
+            ),
+            (
+                Right::Clipboard,
+                "Share the clipboard".into(),
+                "Copy on one, paste on the other.",
+            ),
+            (
+                Right::Panel,
+                "Open the panel".into(),
+                "On a phone: load, music, games and more.",
+            ),
+        ] {
+            let mut on = !settings.forbids(id, right);
+            // It is off for all of them, so this switch alone would change nothing.
+            let words = if on && !settings.allows(id, right) {
+                "Off for every device, in the settings."
+            } else {
+                words
+            };
+            switch(ui, &name, words, &mut on);
+            settings.set_right(id, right, on);
+        }
+        if settings != now.settings {
+            self.backend.change_settings(settings);
+        }
     }
 }
 
@@ -848,8 +927,9 @@ mod tests {
             wakeable: vec![],
             waking: None,
             route: None,
-            viewed_by: Some(phone.clone()),
+            viewers: vec![phone.clone()],
             twins: None,
+            newer: None,
         };
         let words = |now: &Now, device| now.words(device, "this laptop");
         assert_eq!(words(&now, &pc), "Not seen yet");

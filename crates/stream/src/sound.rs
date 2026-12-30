@@ -1,6 +1,7 @@
 //! The viewer's side: packets in, sound out.
 
 use crate::clock::Ns;
+pub use crate::jitter::Buffer;
 use crate::jitter::Jitter;
 use crate::{SLICE_FRAMES, Sample};
 use proto::wire::AudioPacket;
@@ -76,6 +77,16 @@ impl Sound {
                 .jitter
                 .push(std::iter::repeat_n([0.0; 2], SLICE_FRAMES)),
         }
+    }
+
+    /// Adds sound that needs no decoder and comes without gaps.
+    pub fn add(&mut self, samples: &[Sample]) {
+        self.jitter.take_ran_dry();
+        self.jitter.push(samples.iter().copied());
+    }
+
+    pub fn set_buffer(&mut self, buffer: Buffer) {
+        self.jitter.buffer = buffer;
     }
 
     pub fn pull(&mut self, out: &mut [Sample]) {

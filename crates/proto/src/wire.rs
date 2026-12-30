@@ -164,6 +164,30 @@ impl Report {
     }
 }
 
+/// Viewer to host: how many nanoseconds later pictures should be captured, so that they are ready
+/// just before the viewer's display takes them. Negative is earlier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shift(pub i32);
+
+impl Shift {
+    /// Longer than the period of any display worth the effort.
+    const MAX: i32 = 25_000_000;
+
+    pub fn write(self, out: &mut Vec<u8>) {
+        out.extend(self.0.to_be_bytes());
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut r = Reader(bytes);
+        let shift = i32::from_be_bytes(r.array()?);
+        r.end()?;
+        if !(-Self::MAX..=Self::MAX).contains(&shift) {
+            return Err(ProtoError::Malformed);
+        }
+        Ok(Self(shift))
+    }
+}
+
 /// Where the host's cursor is and how it looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CursorState {
@@ -580,6 +604,15 @@ pub enum Control {
     Notice(String),
     /// Viewer to host: act as if Ctrl+Alt+Del was pressed there.
     SecureAttention,
+    /// The sizes of the displays that the viewer can choose from, and which one it sees.
+    Displays {
+        shown: u8,
+        sizes: Vec<(u16, u16)>,
+    },
+    /// Viewer to host: show this one of them.
+    Show(u8),
+    /// From a newer version. Ignore it.
+    Unknown,
 }
 
 impl Control {
@@ -587,6 +620,7 @@ impl Control {
     const NO_GAMEPAD: u8 = 255;
     pub const MAX_LEN: usize = 512 << 10;
     const MAX_REASON: usize = 500;
+    pub const MAX_DISPLAYS: usize = 16;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -636,6 +670,15 @@ impl Control {
                 out.extend([8, Self::NO_GAMEPAD, (*installed).into()]);
             }
             Self::SecureAttention => out.push(7),
+            Self::Displays { shown, sizes } => {
+                out.extend([10, *shown]);
+                for (width, height) in sizes.iter().take(Self::MAX_DISPLAYS) {
+                    out.extend(width.to_be_bytes());
+                    out.extend(height.to_be_bytes());
+                }
+            }
+            Self::Show(index) => out.extend([11, *index]),
+            Self::Unknown => out.push(0),
         }
         out
     }
@@ -703,7 +746,19 @@ impl Control {
                 },
             },
             7 => Self::SecureAttention,
-            _ => return Err(ProtoError::Malformed),
+            10 => {
+                let shown = r.u8()?;
+                let mut sizes = Vec::new();
+                while !r.0.is_empty() && sizes.len() < Self::MAX_DISPLAYS {
+                    sizes.push((r.u16()?, r.u16()?));
+                }
+                if usize::from(shown) >= sizes.len() {
+                    return Err(ProtoError::Malformed);
+                }
+                Self::Displays { shown, sizes }
+            }
+            11 => Self::Show(r.u8()?),
+            _ => return Ok(Self::Unknown),
         };
         r.end()?;
         Ok(message)
@@ -719,6 +774,17 @@ mod tests {
         let mut out = Vec::new();
         write(&mut out);
         out
+    }
+
+    #[test]
+    fn a_shift_arrives_and_a_senseless_one_does_not() {
+        for shift in [0, -4_000_000, 25_000_000] {
+            let bytes = written(|out| Shift(shift).write(out));
+            assert_eq!(Shift::parse(&bytes), Ok(Shift(shift)));
+        }
+        let bytes = written(|out| Shift(i32::MIN).write(out));
+        assert!(Shift::parse(&bytes).is_err());
+        assert!(Shift::parse(&[0; 5]).is_err());
     }
 
     fn event() -> impl Strategy<Value = InputEvent> {
@@ -925,6 +991,11 @@ mod tests {
             }),
             Control::Preparing,
             Control::Removed,
+            Control::Displays {
+                shown: 1,
+                sizes: vec![(2560, 1440), (1920, 1080)],
+            },
+            Control::Show(1),
             Control::Rumble {
                 pad: 3,
                 large: 255,

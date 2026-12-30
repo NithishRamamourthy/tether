@@ -3,6 +3,7 @@
 use crate::assembler::Assembler;
 use crate::assembler::Frame;
 use crate::clock::{self, Ns};
+use crate::keep_up::KeepUp;
 use crate::lock;
 use crate::order::Outbox;
 use crate::simulate::{Incoming, Simulation};
@@ -10,7 +11,7 @@ use crate::sync::HostClock;
 use net::Result;
 use net::media::{MediaReceiver, MediaSender};
 use proto::packet::{Kind, MAX_DATAGRAM};
-use proto::wire::{AudioPacket, CursorState, InputEvent, Report, Status};
+use proto::wire::{AudioPacket, CursorState, InputEvent, Report, Shift, Status};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread;
@@ -42,6 +43,7 @@ pub struct Link {
     stop: AtomicBool,
     paused: AtomicBool,
     input: Mutex<Outbox>,
+    keep_up: Mutex<KeepUp>,
     /// The time of the newest status, to ignore ones that were overtaken.
     status_time: AtomicU64,
 }
@@ -64,6 +66,7 @@ impl Link {
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             input: Mutex::default(),
+            keep_up: Mutex::new(KeepUp::new(Instant::now())),
             status_time: AtomicU64::new(0),
         }
     }
@@ -128,6 +131,16 @@ impl Link {
     pub fn rejected(&self, id: u64) {
         lock(&self.assembler).rejected(id as u32);
         self.report();
+    }
+
+    /// Asks the host to capture a little later or earlier. If it is lost, the next one will do.
+    pub fn shift(&self, nanoseconds: i64) {
+        let Ok(shift) = i32::try_from(nanoseconds) else {
+            return;
+        };
+        let mut payload = Vec::with_capacity(4);
+        Shift(shift).write(&mut payload);
+        let _ = self.sender.send(Kind::Shift, &payload);
     }
 
     fn report(&self) {
@@ -221,6 +234,9 @@ impl Link {
         }
         let received = clock::now();
         for frame in frames {
+            if let Some(limit) = lock(&self.keep_up).arrived(sink.waiting(), Instant::now()) {
+                let _ = self.sender.send(Kind::Limit, &[limit]);
+            }
             if sink.waiting() > MAX_WAITING && !frame.header.keyframe {
                 // Showing old frames one by one would only keep the delay.
                 self.rejected(frame.id.into());
