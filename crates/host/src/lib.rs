@@ -1,9 +1,10 @@
 //! Streams this machine's screen to a paired viewer.
 //!
 //! ```text
-//! video thread:    capture -> encode -> Handoff
+//! video thread:    capture, shared with other viewers -> encode -> Handoff
 //! send thread:     Handoff -> packets and parity -> UDP
-//! sound thread:    capture -> encode -> UDP
+//! recording:       one for all viewers -> each one's sound thread
+//! sound thread:    encode -> UDP
 //! receive thread:  UDP -> reports -> bitrate, parity, keyframes
 //!                      -> input -> Windows, or the gamepad driver on a thread of its own
 //! cursor thread:   the pointer's position and visibility -> UDP, its image -> QUIC
@@ -11,18 +12,23 @@
 
 mod cursor;
 pub mod desktop;
+mod dismiss;
 mod error;
+mod held;
 pub mod matching;
-pub mod rate;
 mod receive;
+mod recording;
+mod screens;
 pub mod second;
-mod send;
 mod shared;
 mod sound;
 pub mod speaker;
 mod video;
+pub mod window;
 
+pub use dismiss::Dismiss;
 pub use error::{HostError, Result};
+pub use window::WindowShare;
 
 use media::Display;
 use monitor::Mode;
@@ -30,17 +36,13 @@ use net::media::Role;
 use net::{ConnectionError, Session, control};
 use proto::wire::{Control, Start};
 use second::{SecondError, SecondMonitor};
-use shared::Shared;
+use shared::{Shared, Shown};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
-use std::time::Duration;
-use tokio::sync::Notify;
+use stream::serve::{FAREWELL, START_LIMIT, start_of};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
-
-const START_LIMIT: Duration = Duration::from_secs(5);
-const FAREWELL: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -55,8 +57,8 @@ pub struct Options {
     pub clipboard: bool,
     /// Pass the same one to every session.
     pub second: SecondMonitor,
-    /// Wake its waiters to end the session, because the person at this machine wants that.
-    pub dismiss: Arc<Notify>,
+    /// Pass the same one to every session.
+    pub dismiss: Dismiss,
     /// Becomes true when a viewer could not see the lock screen or a permission prompt here.
     pub shut_out: Arc<AtomicBool>,
 }
@@ -75,7 +77,8 @@ pub async fn refuse(mut session: Session, why: &str) {
     let answer = async {
         // Before it has said what it wants, it does not listen.
         control::receive(&mut session.control.1).await?;
-        control::send(&mut session.control.0, &Control::Failed(why.into())).await
+        let reason = Control::Failed(why.into());
+        control::send(&mut session.control.0, &reason).await
     };
     if let Ok(Ok(())) = timeout(START_LIMIT, answer).await {
         let _ = timeout(FAREWELL, session.connection.closed()).await;
@@ -83,26 +86,23 @@ pub async fn refuse(mut session: Session, why: &str) {
     session.connection.close(0u32.into(), b"");
 }
 
-/// Serves one viewer until either side closes the connection.
-///
-/// Windows allows one capture of a display per process, so wait for this to return before
-/// serving another viewer. To end it early, close the session's connection, and the viewer comes
-/// back. After `replaced` it does not.
-pub async fn serve(mut session: Session, options: Options, replaced: Arc<Notify>) -> Result<()> {
-    let first = timeout(START_LIMIT, control::receive(&mut session.control.1))
-        .await
-        .map_err(|_| net::Error::Unreachable)??;
-    let Control::Start(start) = first else {
-        return Err(net::Error::Protocol.into());
-    };
+/// Serves one viewer until either side closes the connection. There may be several at once, but
+/// only one from each device. To end it early, close the session's connection.
+pub async fn serve(mut session: Session, options: Options) -> Result<()> {
+    let start = start_of(&mut session).await?;
     let second = options.second.clone();
+    let id = session.device.id;
     let displays = async {
         let display = open_second(&mut session, &second, &start).await?;
         let matched = matching::open(&mut session, &second, &options, &start).await?;
-        Ok::<_, HostError>((display, matched))
+        Ok::<_, HostError>(Shown {
+            second: display,
+            stands_in: matched,
+            window: None,
+        })
     };
     let result = match displays.await {
-        Ok(displays) => stream(&mut session, options, start, displays, &replaced).await,
+        Ok(shown) => stream(&mut session, options, start, shown).await,
         Err(error) => {
             // The viewer shows the reason, and then closes.
             let reason = Control::Failed(error.to_string());
@@ -118,34 +118,72 @@ pub async fn serve(mut session: Session, options: Options, replaced: Arc<Notify>
     session.connection.close(0u32.into(), b"");
     let removed = matches!(result, Ok(End::Removed));
     let _ = tokio::task::spawn_blocking(move || {
-        speaker::release(ended || removed);
-        second.release(ended || removed);
+        speaker::release(id, ended || removed);
+        second.release(id, ended || removed);
     })
     .await;
     // A lost connection is how every session ends.
     result.map(|_| ())
 }
 
-/// Prepares the virtual display if the viewer wants one, and otherwise removes it.
+/// Like [`serve`], but shows only one window and lets the viewer use only that. The clipboard is
+/// not shared, and no display changes.
+///
+/// The caller has checked that this device may have this window.
+pub async fn serve_window(
+    mut session: Session,
+    options: Options,
+    share: WindowShare,
+) -> Result<()> {
+    let start = Start {
+        second_monitor: None,
+        match_display: None,
+        ..start_of(&mut session).await?
+    };
+    let start = Start {
+        audio: start.audio && share.sound,
+        ..start
+    };
+    let options = Options {
+        clipboard: false,
+        ..options
+    };
+    let id = session.device.id;
+    window::restore(share.window);
+    let shown = Shown {
+        window: Some(share.window),
+        ..Default::default()
+    };
+    let result = stream(&mut session, options, start, shown).await;
+    session.connection.close(0u32.into(), b"");
+    let _ = tokio::task::spawn_blocking(move || speaker::release(id, true)).await;
+    result.map(|_| ())
+}
+
+/// Prepares the virtual display if the viewer wants one, and otherwise removes the one that it
+/// had before.
 async fn open_second(
     session: &mut Session,
     second: &SecondMonitor,
     start: &Start,
 ) -> Result<Option<Display>> {
-    let second = second.clone();
+    let (second, device) = (second.clone(), session.device.clone());
     let Some((width, height)) = start.second_monitor else {
         if start.match_display.is_none() {
-            let _ = tokio::task::spawn_blocking(move || second.release(true)).await;
+            let _ = tokio::task::spawn_blocking(move || second.release(device.id, true)).await;
         }
         return Ok(None);
     };
     let mode =
         Mode::new(width.into(), height.into(), start.max_fps.into()).ok_or(SecondError::Mode)?;
     control::send(&mut session.control.0, &Control::Preparing).await?;
-    let name = tokio::task::spawn_blocking(move || second.open(mode))
+    let opened = tokio::task::spawn_blocking(move || second.open(&device, mode))
         .await
         .map_err(std::io::Error::other)??;
-    Ok(Some(Display::named(name)))
+    if let Some(notice) = opened.notice {
+        control::send(&mut session.control.0, &Control::Notice(notice)).await?;
+    }
+    Ok(Some(Display::named(opened.name)))
 }
 
 enum End {
@@ -158,17 +196,16 @@ async fn stream(
     session: &mut Session,
     options: Options,
     start: Start,
-    (second, matched): (Option<Display>, Option<Display>),
-    replaced: &Notify,
+    shown: Shown,
 ) -> Result<End> {
     let address = session.connection.remote_address().ip();
     let same_machine = address.is_loopback() || session.connection.local_ip() == Some(address);
     let (sender, receiver) = net::media::open(session, Role::Host, None)?;
     let port = sender.port()?;
     let shared = Arc::new(Shared::new(
+        session.device.id,
         options,
-        second,
-        matched,
+        shown,
         start,
         sender,
         same_machine,
@@ -181,7 +218,7 @@ async fn stream(
             let say = say.clone();
             move |s| receive::run(s, receiver, say)
         })?,
-        spawn("send", &shared, &say, send::run)?,
+        spawn("send", &shared, &say, |s| Ok(stream::send::run(s)?))?,
         spawn("sound", &shared, &say, {
             let say = say.clone();
             move |s| sound::run(s, &say)
@@ -201,19 +238,27 @@ async fn stream(
         .then(|| clipboard::start(&session.connection, Role::Host, shared.options.view_only));
     let started = Control::Started { port };
     let mut result = control::send(&mut session.control.0, &started).await;
+    let allowed = !shared.options.view_only && shared.shown.window.is_none();
     // Reading a message must not be cut short, so this one future lives as long as the stream.
-    let requests = listen(&mut session.control.1, !shared.options.view_only);
+    let requests = listen(&mut session.control.1, allowed);
     tokio::pin!(requests);
-    let dismiss = shared.options.dismiss.clone();
-    let dismissed = dismiss.notified();
+    let mut asked = shared.options.dismiss.listen();
+    let dismissed = dismiss::wait(&mut asked, shared.device);
     tokio::pin!(dismissed);
     let mut end = End::Closed;
     while result.is_ok() {
-        let why = tokio::select! {
+        tokio::select! {
             _ = session.connection.closed() => break,
             () = &mut requests => break,
-            () = &mut dismissed => "The other device ended the connection.",
-            () = replaced.notified() => "Another device took over the connection.",
+            () = &mut dismissed => {
+                // After a mere failure, a viewer would try again.
+                let why = Control::Notice("The other device ended the connection.".into());
+                let _ = control::send(&mut session.control.0, &why).await;
+                let _ = control::send(&mut session.control.0, &Control::Removed).await;
+                let _ = timeout(FAREWELL, session.connection.closed()).await;
+                end = End::Removed;
+                break;
+            }
             Some(message) = to_say.recv() => {
                 result = control::send(&mut session.control.0, &message).await;
                 if let Control::Failed(_) | Control::Removed = message {
@@ -224,16 +269,8 @@ async fn stream(
                     let _ = timeout(FAREWELL, session.connection.closed()).await;
                     break;
                 }
-                continue;
             }
-        };
-        // After a mere failure, a viewer would try again.
-        let why = Control::Notice(why.into());
-        let _ = control::send(&mut session.control.0, &why).await;
-        let _ = control::send(&mut session.control.0, &Control::Removed).await;
-        let _ = timeout(FAREWELL, session.connection.closed()).await;
-        end = End::Removed;
-        break;
+        }
     }
     drop(stop);
     if let Some(clipboard) = clipboard {

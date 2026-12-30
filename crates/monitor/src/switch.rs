@@ -4,6 +4,7 @@
 //! [`Snapshot`] brings it back sooner.
 
 use crate::layout::{self, Layout, PATIENCE, is_active, wait_until};
+use crate::plan::Screens;
 use crate::{Mode, MonitorError, Name, Result};
 use std::mem::size_of;
 use std::time::Duration;
@@ -54,10 +55,13 @@ fn shown(layout: &Layout) -> Vec<Shown> {
     all
 }
 
-/// The layout at one moment, to return to later.
+/// The real displays at one moment, to return to later. Virtual ones come and go meanwhile, with
+/// their viewers.
 pub struct Snapshot {
     layout: Layout,
     shown: Vec<Shown>,
+    /// The virtual ones that were part of the desktop.
+    virtuals: Vec<Name>,
 }
 
 impl std::fmt::Debug for Snapshot {
@@ -68,31 +72,62 @@ impl std::fmt::Debug for Snapshot {
 
 impl Snapshot {
     pub fn take() -> Result<Self> {
-        let layout = Layout::read(QDC_ONLY_ACTIVE_PATHS)?;
+        let screens = Screens::read()?;
+        let layout = screens.usual(&screens.active, &[]);
         let shown = shown(&layout);
-        Ok(Self { layout, shown })
+        if shown.is_empty() {
+            return Err(MonitorError::OnlyDisplay);
+        }
+        let virtuals = screens.attached();
+        Ok(Self {
+            layout,
+            shown,
+            virtuals,
+        })
     }
 
-    fn is_current(&self) -> bool {
-        Self::take().is_ok_and(|now| now.shown == self.shown)
+    /// Whether the real displays are like that, with no virtual one but those in `keep`. One of
+    /// these that Windows has dropped comes back by itself.
+    fn is_current(&self, keep: &[Name]) -> bool {
+        Self::take().is_ok_and(|now| {
+            now.shown == self.shown && now.virtuals.iter().all(|name| keep.contains(name))
+        })
     }
 
-    /// Brings this layout back, without saving it. Does nothing if it is there already.
-    pub fn restore(&self) -> Result<()> {
-        if self.is_current() {
+    /// Brings the real displays back, and leaves of the virtual ones only those in `keep`. Does
+    /// not save anything. Does nothing if all is like that already.
+    pub fn restore(&self, keep: &[Name]) -> Result<()> {
+        if self.is_current(keep) {
             return Ok(());
+        }
+        let attached = layout::attached();
+        if attached.iter().any(|name| keep.contains(name)) {
+            // The saved layout does not have those that stay.
+            let layout = Screens::read()?.usual(&self.layout, keep);
+            if layout.apply(SET_DISPLAY_CONFIG_FLAGS(0)).is_ok()
+                && wait_until(PATIENCE, || self.is_current(keep)).is_ok()
+            {
+                return Ok(());
+            }
+            // The real displays matter more. The viewers of the others bring theirs back.
         }
         // Nearly always this is the same one, and it also has what a snapshot cannot hold.
         let saved = layout::apply_saved();
-        if wait_until(SETTLE, || self.is_current()).is_ok() {
+        if wait_until(SETTLE, || self.is_current(keep)).is_ok() {
             return Ok(());
         }
         match self.layout.apply(SET_DISPLAY_CONFIG_FLAGS(0)) {
-            Ok(()) => wait_until(PATIENCE, || self.is_current()),
+            Ok(()) => wait_until(PATIENCE, || self.is_current(keep)),
             // A display was unplugged meanwhile. For the rest, the saved layout is the right one.
             Err(_) if saved.is_ok() => Ok(()),
             Err(error) => Err(error),
         }
+    }
+
+    /// Makes this the layout that Windows returns to, without any virtual display.
+    pub(crate) fn make_usual(&self) -> Result<()> {
+        self.layout.apply(SDC_SAVE_TO_DATABASE)?;
+        wait_until(PATIENCE, || self.is_current(&[]))
     }
 }
 
@@ -153,13 +188,23 @@ pub fn switch(name: &Name, mode: Mode) -> Result<()> {
         .map_err(|_| MonitorError::Refused(mode))
 }
 
-/// Moves the whole desktop onto the virtual display and turns the others off. Whoever calls this
-/// needs a [`Snapshot`] from before, and restores it also after an error.
-pub fn attach_alone(mode: Mode) -> Result<Name> {
-    let name = crate::attach(mode)?;
-    layout::leave_only_virtual()?;
-    wait_until(PATIENCE, || layout::current_mode(&name) == Some(mode))
-        .map_err(|_| MonitorError::NoSuchMode(mode))?;
+/// Moves the desktop onto a virtual display and turns the real ones off. Those of other viewers
+/// stay. Whoever calls this needs a [`Snapshot`] from before, and restores it also after an error.
+/// `taken` as in [`crate::attach_beside`]. Only the exact mode is good enough here, because the
+/// real displays would show the viewer's picture just as badly as another one.
+pub fn attach_alone(mode: Mode, taken: &[Name]) -> Result<Name> {
+    let name = crate::attach_beside(mode, taken, |_| Ok::<_, MonitorError>(()))?;
+    let fits = || {
+        layout::current_mode(&name).is_some_and(|now| {
+            (now.width, now.height) == (mode.width, mode.height) && now.hz.abs_diff(mode.hz) <= 1
+        })
+    };
+    if !fits() {
+        layout::detach(&[name])?;
+        return Err(MonitorError::NoSuchMode(mode));
+    }
+    layout::leave_only_virtual(&name)?;
+    wait_until(PATIENCE, fits).map_err(|_| MonitorError::NoSuchMode(mode))?;
     Ok(name)
 }
 
@@ -172,11 +217,12 @@ mod tests {
     fn a_fresh_snapshot_is_current() {
         let snapshot = Snapshot::take().unwrap();
         assert!(!snapshot.shown.is_empty());
-        assert!(snapshot.is_current());
-        snapshot.restore().unwrap();
+        let here = snapshot.virtuals.clone();
+        assert!(snapshot.is_current(&here));
+        snapshot.restore(&here).unwrap();
         let mut other = Snapshot::take().unwrap();
         other.shown[0].size.0 += 1;
-        assert!(!other.is_current());
+        assert!(!other.is_current(&here));
     }
 
     #[test]

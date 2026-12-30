@@ -4,6 +4,7 @@
 
 mod host;
 mod vigem;
+pub mod watch;
 pub mod xinput;
 
 pub use host::Pads;

@@ -1,5 +1,6 @@
 //! BGRA to NV12 on the GPU, drawn straight into the encoder's input texture.
 
+use crate::gpu::Exclusive;
 use crate::{Gpu, MediaError, Result, Size};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, ID3DBlob};
@@ -86,6 +87,8 @@ impl Converter {
             self.device
                 .CreateShaderResourceView(source, None, Some(&mut view))?;
             let context = &self.context;
+            // Other viewers' encoders draw with the same context.
+            let _alone = Exclusive::of(context)?;
             context.ClearState();
             context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(&self.vertex, None);

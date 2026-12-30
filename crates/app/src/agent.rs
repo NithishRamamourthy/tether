@@ -43,14 +43,14 @@ struct Agent {
     /// Go offline, and come back with the settings and devices as they are now.
     restart: Notify,
     second: host::second::SecondMonitor,
-    dismiss: Arc<Notify>,
+    dismiss: host::Dismiss,
     mice: Arc<Mice>,
 }
 
 #[derive(Default)]
 struct State {
     node: Option<Node>,
-    viewed_by: Option<Device>,
+    viewers: Vec<Device>,
     problem: Option<String>,
     paired: Paired,
 }
@@ -159,8 +159,8 @@ impl Agent {
                 self.restart.notify_one();
                 Answer::Done
             }),
-            Request::Disconnect => {
-                self.dismiss.notify_waiters();
+            Request::Disconnect(id) => {
+                self.dismiss.ask(Some(id));
                 Ok(Answer::Done)
             }
             Request::PauseMouse(paused) => {
@@ -196,7 +196,7 @@ impl Agent {
         Ok(Answer::Status(Box::new(Status {
             id,
             devices,
-            viewed_by: state.viewed_by.clone(),
+            viewers: state.viewers.clone(),
             problem: state.problem.clone(),
             paired: state.paired.clone(),
             settings,
@@ -218,9 +218,10 @@ impl Agent {
                 self.restart.notify_one();
             }
             // What a device has lost must not go on until its session ends by itself.
-            let viewer = lock(&self.state).viewed_by.as_ref().map(|d| d.id);
-            if viewer.is_some_and(|id| settings.takes_from(&old, id)) {
-                self.dismiss.notify_waiters();
+            for device in &lock(&self.state).viewers {
+                if settings.takes_from(&old, device.id) {
+                    self.dismiss.ask(Some(device.id));
+                }
             }
             let mouse = self.mice.now().map(|mouse| mouse.id);
             if mouse.is_some_and(|id| settings.takes_from(&old, id)) {
@@ -319,7 +320,7 @@ impl Agent {
         {
             let mut state = lock(&self.state);
             state.node = None;
-            state.viewed_by = None;
+            state.viewers.clear();
         }
         let _ = timeout(GOODBYE_LIMIT, node.shut_down()).await;
         Ok(())
@@ -347,11 +348,12 @@ impl Agent {
                 }
                 Notice::Viewing(device, address) => {
                     let line = format!("{} is viewing, from {address}", device.name);
-                    state.viewed_by = Some(device);
+                    state.viewers.push(device);
                     line
                 }
-                Notice::Left(name, error) => {
-                    state.viewed_by = None;
+                Notice::Left(device, error) => {
+                    state.viewers.retain(|other| other.id != device.id);
+                    let name = device.name;
                     match error {
                         Some(error) => format!("{name} left: {error}"),
                         None => format!("{name} left"),

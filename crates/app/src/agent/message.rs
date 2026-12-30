@@ -6,10 +6,11 @@
 use net::{Device, DeviceId};
 
 /// Raise it with every change. The two sides can differ while an update is under way.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 pub const MAX_LEN: usize = 64 << 10;
 const MAX_TEXT: usize = 8 << 10;
 const MAX_DEVICES: usize = 100;
+const MAX_VIEWERS: usize = 8;
 
 #[derive(Debug, PartialEq, thiserror::Error)]
 #[error("the other part of Tether has another version or sent nonsense")]
@@ -26,8 +27,8 @@ pub enum Request {
     /// Needs administrator rights, because it lets a new device in.
     ShowPin,
     HidePin,
-    /// Ends the session of whoever views this machine now.
-    Disconnect,
+    /// Ends the session of this device, if it views this machine now.
+    Disconnect(DeviceId),
     /// Pauses the shared mouse, or goes on.
     PauseMouse(bool),
     StopMouse,
@@ -46,7 +47,7 @@ pub struct Paired {
 pub struct Status {
     pub id: DeviceId,
     pub devices: Vec<Device>,
-    pub viewed_by: Option<Device>,
+    pub viewers: Vec<Device>,
     pub problem: Option<String>,
     pub paired: Paired,
     pub settings: String,
@@ -123,12 +124,29 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn devices(&mut self, max: usize) -> Result<Vec<Device>> {
+        let count = usize::from(self.u8()?);
+        if count > max {
+            return Err(Malformed);
+        }
+        (0..count).map(|_| self.device()).collect()
+    }
+
     fn end(self) -> Result<()> {
         if self.0.is_empty() {
             Ok(())
         } else {
             Err(Malformed)
         }
+    }
+}
+
+fn write_devices(out: &mut Vec<u8>, devices: &[Device], max: usize) {
+    let devices = &devices[..devices.len().min(max)];
+    out.push(devices.len() as u8);
+    for device in devices {
+        write_text(out, &device.id.to_string());
+        write_text(out, &device.name);
     }
 }
 
@@ -171,7 +189,10 @@ impl Request {
             }
             Self::ShowPin => out.push(4),
             Self::HidePin => out.push(5),
-            Self::Disconnect => out.push(6),
+            Self::Disconnect(id) => {
+                out.push(6);
+                write_text(&mut out, &id.to_string());
+            }
             Self::PauseMouse(paused) => out.extend([7, (*paused).into()]),
             Self::StopMouse => out.push(8),
         }
@@ -186,7 +207,7 @@ impl Request {
             3 => Self::Forget(r.id()?),
             4 => Self::ShowPin,
             5 => Self::HidePin,
-            6 => Self::Disconnect,
+            6 => Self::Disconnect(r.id()?),
             7 => Self::PauseMouse(r.bool()?),
             8 => Self::StopMouse,
             _ => return Err(Malformed),
@@ -203,7 +224,7 @@ impl Request {
             Self::Status
             | Self::Settings(_)
             | Self::Forget(_)
-            | Self::Disconnect
+            | Self::Disconnect(_)
             | Self::PauseMouse(_)
             | Self::StopMouse => false,
         }
@@ -217,17 +238,8 @@ impl Answer {
             Self::Status(status) => {
                 out.push(1);
                 write_text(&mut out, &status.id.to_string());
-                let devices = &status.devices[..status.devices.len().min(MAX_DEVICES)];
-                out.push(devices.len() as u8);
-                for device in devices {
-                    write_text(&mut out, &device.id.to_string());
-                    write_text(&mut out, &device.name);
-                }
-                out.push(status.viewed_by.is_some().into());
-                if let Some(device) = &status.viewed_by {
-                    write_text(&mut out, &device.id.to_string());
-                    write_text(&mut out, &device.name);
-                }
+                write_devices(&mut out, &status.devices, MAX_DEVICES);
+                write_devices(&mut out, &status.viewers, MAX_VIEWERS);
                 write_optional(&mut out, status.problem.as_deref());
                 out.extend(status.paired.number.to_be_bytes());
                 out.push(status.paired.worked.into());
@@ -259,18 +271,10 @@ impl Answer {
         let answer = match tag {
             1 => {
                 let id = r.id()?;
-                let count = usize::from(r.u8()?);
-                if count > MAX_DEVICES {
-                    return Err(Malformed);
-                }
-                let mut devices = Vec::with_capacity(count);
-                for _ in 0..count {
-                    devices.push(r.device()?);
-                }
                 Self::Status(Box::new(Status {
                     id,
-                    devices,
-                    viewed_by: if r.bool()? { Some(r.device()?) } else { None },
+                    devices: r.devices(MAX_DEVICES)?,
+                    viewers: r.devices(MAX_VIEWERS)?,
                     problem: r.optional()?,
                     paired: Paired {
                         number: (r.u16()? as u32) << 16 | r.u16()? as u32,
@@ -318,10 +322,16 @@ mod tests {
                 id: id('b'),
                 name: "PC é".into(),
             }],
-            viewed_by: Some(Device {
-                id: id('b'),
-                name: "PC é".into(),
-            }),
+            viewers: vec![
+                Device {
+                    id: id('b'),
+                    name: "PC é".into(),
+                },
+                Device {
+                    id: id('c'),
+                    name: "TV".into(),
+                },
+            ],
             problem: None,
             paired: Paired {
                 number: 0x0102_0304,
@@ -345,7 +355,7 @@ mod tests {
             Request::Forget(id('c')),
             Request::ShowPin,
             Request::HidePin,
-            Request::Disconnect,
+            Request::Disconnect(id('b')),
             Request::PauseMouse(true),
             Request::StopMouse,
         ] {

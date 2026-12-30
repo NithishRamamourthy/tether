@@ -3,6 +3,7 @@
 use crate::Result;
 use crate::desktop::Follower;
 use crate::shared::{Shared, lock};
+use crate::window::Gate;
 use input::{Inbox, Injector, Pads};
 use net::media::MediaReceiver;
 use proto::packet::Kind;
@@ -27,6 +28,7 @@ pub fn run(
     let mut pads = Pads::new(move |message| {
         let _ = say.send(message);
     });
+    let mut gate = shared.shown.window.map(Gate::new);
     let mut desktop = Follower::default();
     while !shared.stopping() {
         let Some(packet) = receiver.receive()? else {
@@ -61,6 +63,8 @@ pub fn run(
                     for &event in inbox.accept(&packet) {
                         match event {
                             _ if shared.options.view_only => {}
+                            // What would land elsewhere is dropped.
+                            _ if gate.as_mut().is_some_and(|g| !g.lets(event, display)) => {}
                             InputEvent::Pad { pad, change } => pads.apply(pad, change),
                             _ => injector.apply(event, display),
                         }

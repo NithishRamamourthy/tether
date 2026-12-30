@@ -190,7 +190,8 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - The panel does not work while Tether runs as administrator.
 - Sharing the mouse has been tried with a stand-in for the second machine, not between two real ones yet. It works between Windows machines only, and not while one views the other. Files cannot be dragged across.
 - While a program with administrator rights is in front, the shared mouse and keyboard may not reach it, or may not leave it.
-- One viewer at a time, and one display of the other machine. When a second device connects, the first one ends and says why.
+- Up to four devices can use one machine at once, each with its own quality. They share its one mouse and keyboard. A fifth is turned away. Each sees one display of that machine.
+- A display driver installed by version 0.4.4 or older has one display, so only one device at a time can have a second monitor. **Allow several** on the page about that machine changes this.
 - Cut (`Ctrl+X`) only copies, and files cannot be dragged into the viewer.
 - Without access before sign-in, a locked machine shows its wallpaper at most: the picture stands still when Windows asks for the PIN or password, and Tether then says so. Turn on **Reach this device before sign-in** on that machine to unlock it from afar.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.

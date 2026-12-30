@@ -22,6 +22,8 @@ const RETRY_LIMIT: Duration = Duration::from_secs(20);
 pub enum PadError {
     #[error("the gamepad driver is not installed")]
     NoDriver,
+    #[error("this machine has as many gamepads as programs can see")]
+    Full,
     #[error("the gamepad driver failed: {0}")]
     Driver(#[from] windows::core::Error),
 }
@@ -240,8 +242,12 @@ impl<B: Bus> Slots<B> {
 }
 
 fn refuse(say: &Say, error: &PadError) {
-    say(Control::NoGamepad {
-        installed: !matches!(error, PadError::NoDriver),
+    say(match error {
+        PadError::Full => Control::Notice(
+            "Four gamepads are in use on the other device already. This one does nothing.".into(),
+        ),
+        PadError::NoDriver => Control::NoGamepad { installed: false },
+        PadError::Driver(_) => Control::NoGamepad { installed: true },
     });
 }
 

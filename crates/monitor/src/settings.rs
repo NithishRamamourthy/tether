@@ -1,57 +1,129 @@
-//! The driver's settings file, which lists the modes that the display offers.
+//! The driver's settings file, which says how many displays there are and what they offer.
 
+use crate::folder::Folder;
+use crate::modes::{RATES, SIZES};
 use crate::{Mode, MonitorError, Result};
 use std::path::{Path, PathBuf};
 
 /// The driver looks here. The installer creates the folder.
 const FOLDER: &str = r"C:\VirtualDisplayDriver";
+/// One for each viewer that this machine serves at once.
+pub const DISPLAYS: u32 = 4;
+/// The sizes come from other machines, and must not fill the file without end.
+const MOST_SIZES: usize = 100;
 
-pub fn path() -> PathBuf {
-    Path::new(FOLDER).join("vdd_settings.xml")
+const FILE: &str = "vdd_settings.xml";
+
+fn failed(error: std::io::Error) -> MonitorError {
+    MonitorError::File(path().display().to_string(), error)
 }
 
-/// Makes the display offer `mode`. Returns whether the file had to change.
+fn path() -> PathBuf {
+    Path::new(FOLDER).join(FILE)
+}
+
+fn unusable() -> MonitorError {
+    MonitorError::Settings(path().display().to_string())
+}
+
+fn folder() -> Result<Folder> {
+    Folder::open(Path::new(FOLDER)).map_err(failed)
+}
+
+/// Makes the displays offer `mode` when the driver reads its settings again. Returns whether the
+/// file had to change.
 pub fn add(mode: Mode) -> Result<bool> {
-    let path = path();
-    let failed = |e| MonitorError::File(path.display().to_string(), e);
-    let text = std::fs::read_to_string(&path).map_err(failed)?;
-    let new =
-        with_mode(&text, mode).ok_or_else(|| MonitorError::Settings(path.display().to_string()))?;
+    let folder = folder()?;
+    let text = folder.read(FILE).map_err(failed)?;
+    if blocks(&without_comments(&text), "resolution").count() >= MOST_SIZES {
+        return Ok(false);
+    }
+    let new = with_mode(&text, mode).ok_or_else(unusable)?;
     if new == text {
         return Ok(false);
     }
-    write(&new)?;
+    folder.replace(FILE, &new).map_err(failed)?;
     Ok(true)
 }
 
 /// Starts from the settings that come with the driver. Older ones are kept beside it.
-pub fn create(original: &str, mode: Mode) -> Result<()> {
-    let path = path();
-    let failed = |e| MonitorError::File(path.display().to_string(), e);
+pub fn create(text: &str) -> Result<()> {
     std::fs::create_dir_all(FOLDER).map_err(failed)?;
-    if path.exists() {
-        std::fs::copy(&path, path.with_extension("before-tether.xml")).map_err(failed)?;
+    let folder = folder()?;
+    if folder.has(FILE) {
+        let old = folder.read(FILE).map_err(failed)?;
+        folder
+            .replace("vdd_settings.before-tether.xml", &old)
+            .map_err(failed)?;
     }
-    let text = with_mode(original, mode)
-        .ok_or_else(|| MonitorError::Settings(path.display().to_string()))?;
-    write(&text)
+    folder.replace(FILE, text).map_err(failed)
 }
 
-fn write(text: &str) -> Result<()> {
-    let path = path();
-    let failed = |e| MonitorError::File(path.display().to_string(), e);
-    // The driver must never read half a file.
-    let temporary = path.with_extension("tether.tmp");
-    std::fs::write(&temporary, text).map_err(failed)?;
-    std::fs::rename(&temporary, &path).map_err(failed)
+/// Sets the file up for several displays, and keeps the old one beside it. Returns the old text.
+pub fn prepare() -> Result<String> {
+    let folder = folder()?;
+    let text = folder.read(FILE).map_err(failed)?;
+    let new = with_several(&text).ok_or_else(unusable)?;
+    if new != text {
+        folder
+            .replace("vdd_settings.before-several.xml", &text)
+            .and_then(|()| folder.replace(FILE, &new))
+            .map_err(failed)?;
+    }
+    Ok(text)
+}
+
+/// How many displays the driver should have after its next start.
+pub fn displays() -> Option<u32> {
+    count(&folder().ok()?.read(FILE).ok()?)
+}
+
+pub fn write(text: &str) -> Result<()> {
+    folder()?.replace(FILE, text).map_err(failed)
+}
+
+fn number(text: Option<&str>) -> Option<f64> {
+    text?.trim().parse().ok()
+}
+
+fn count(text: &str) -> Option<u32> {
+    let bare = without_comments(text);
+    let monitors = blocks(&bare, "monitors").next()?;
+    blocks(monitors, "count").next()?.trim().parse().ok()
+}
+
+/// Returns the settings for [`DISPLAYS`] displays with all the usual modes, or `None` if they
+/// make no sense. Keeps what is there already.
+pub fn with_several(text: &str) -> Option<String> {
+    let mut text = text.to_owned();
+    if count(&text)? < DISPLAYS {
+        let bare = without_comments(&text);
+        let start = bare.find("<monitors>")?;
+        let start = start + bare[start..].find("<count>")? + "<count>".len();
+        let end = start + bare[start..].find("</count>")?;
+        text.replace_range(start..end, &DISPLAYS.to_string());
+    }
+    for hz in RATES {
+        let bare = without_comments(&text);
+        if !blocks(&bare, "g_refresh_rate").any(|rate| number(Some(rate)) == Some(hz.into())) {
+            let end = bare.rfind("</global>")?;
+            text.insert_str(
+                end,
+                &format!("    <g_refresh_rate>{hz}</g_refresh_rate>\n    "),
+            );
+        }
+    }
+    for (width, height) in SIZES {
+        let hz = RATES[0];
+        text = with_mode(&text, Mode { width, height, hz })?;
+    }
+    Some(text)
 }
 
 /// Returns the settings with `mode` in them, or `None` if they make no sense.
-fn with_mode(text: &str, mode: Mode) -> Option<String> {
+pub fn with_mode(text: &str, mode: Mode) -> Option<String> {
     let bare = without_comments(text);
-    let same = |text: Option<&str>, wanted: u32| {
-        text.and_then(|t| t.trim().parse::<f64>().ok()) == Some(f64::from(wanted))
-    };
+    let same = |text: Option<&str>, wanted: u32| number(text) == Some(f64::from(wanted));
     // These rates apply to every size.
     let everywhere = blocks(&bare, "g_refresh_rate").any(|rate| same(Some(rate), mode.hz));
     let known = blocks(&bare, "resolution").any(|block| {
@@ -60,32 +132,36 @@ fn with_mode(text: &str, mode: Mode) -> Option<String> {
             && same(field("height"), mode.height)
             && (everywhere || same(field("refresh_rate"), mode.hz))
     });
+    let mut text = text.to_owned();
+    if !known {
+        let end = bare.rfind("</resolutions>")?;
+        let Mode { width, height, hz } = mode;
+        text.insert_str(
+            end,
+            &format!(
+                "    <resolution><width>{width}</width><height>{height}</height>\
+                 <refresh_rate>{hz}</refresh_rate></resolution>\n    "
+            ),
+        );
+    }
     // Without this the driver paints the pointer into the picture, where it would lag.
-    let text = text.replace(
+    Some(text.replace(
         "<HardwareCursor>false</HardwareCursor>",
         "<HardwareCursor>true</HardwareCursor>",
-    );
-    if known {
-        return Some(text);
-    }
-    let end = text.rfind("</resolutions>")?;
-    let Mode { width, height, hz } = mode;
-    Some(format!(
-        "{}    <resolution><width>{width}</width><height>{height}</height>\
-         <refresh_rate>{hz}</refresh_rate></resolution>\n    {}",
-        &text[..end],
-        &text[end..]
     ))
 }
 
+/// Blanks the comments out, so that everything else stays where it is.
 fn without_comments(text: &str) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("<!--") {
-        out.push_str(&rest[..start]);
-        rest = rest[start..]
+        let end = rest[start..]
             .find("-->")
-            .map_or("", |end| &rest[start + end + 3..]);
+            .map_or(rest.len(), |end| start + end + 3);
+        out.push_str(&rest[..start]);
+        out.extend(std::iter::repeat_n(' ', end - start));
+        rest = &rest[end..];
     }
     out + rest
 }
@@ -139,6 +215,47 @@ mod tests {
         assert!(with_mode("", mode(1920, 1080, 60)).is_none());
         assert!(Mode::new(0, 1080, 60).is_none());
         assert!(Mode::new(1920, 1080, 0).is_none());
-        assert_eq!(without_comments("a<!-- b"), "a");
+        assert_eq!(without_comments("a<!-- b"), "a      ");
+        assert_eq!(without_comments("a<!--ä-->b"), "a         b");
+    }
+
+    /// The start of the file that comes with the driver.
+    const SHIPPED: &str = "<?xml version='1.0' encoding='utf-8'?>
+        <!-- Größe: <monitors><count>9</count></monitors> </resolutions> -->
+        <vdd_settings><monitors>
+        <count>1</count>
+        </monitors><global>
+        <g_refresh_rate>60</g_refresh_rate>
+        <g_refresh_rate>144</g_refresh_rate>
+        </global><resolutions>
+        <resolution><width>1720</width><height>1080</height><refresh_rate>75</refresh_rate></resolution>
+        </resolutions><!-- </resolutions> --></vdd_settings>";
+
+    #[test]
+    fn several_displays_get_all_modes_once() {
+        assert_eq!(count(SHIPPED), Some(1));
+        let new = with_several(SHIPPED).unwrap();
+        assert_eq!(count(&new), Some(DISPLAYS));
+        // What the comment says stays as it is, and so does what was there.
+        assert!(new.contains("Größe: <monitors><count>9</count>"));
+        assert!(new.contains("<width>1720</width>"));
+        for (width, height) in SIZES {
+            for hz in RATES {
+                assert_eq!(with_mode(&new, mode(width, height, hz)).unwrap(), new);
+            }
+        }
+        let bare = without_comments(&new);
+        assert_eq!(blocks(&bare, "g_refresh_rate").count(), RATES.len());
+        assert_eq!(blocks(&bare, "resolution").count(), SIZES.len() + 1);
+        assert!(bare.trim_end().ends_with("</vdd_settings>"));
+        assert_eq!(with_several(&new).unwrap(), new);
+    }
+
+    #[test]
+    fn more_displays_than_we_need_are_left_alone() {
+        let more = SHIPPED.replace("<count>1<", "<count>6<");
+        assert_eq!(count(&with_several(&more).unwrap()), Some(6));
+        assert!(with_several("<vdd_settings></vdd_settings>").is_none());
+        assert!(with_several(TEXT).is_none());
     }
 }
