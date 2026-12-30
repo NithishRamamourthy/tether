@@ -3,7 +3,7 @@
 use mouse::Side;
 use net::discovery::Kind;
 use net::{Device, DeviceId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -75,7 +75,7 @@ pub struct Settings {
     /// Share the mouse again whenever the device is there with which it was shared last.
     pub mouse_by_itself: bool,
     /// The id of that device.
-    pub mouse_with: Option<String>,
+    pub mouse_with: BTreeSet<String>,
     pub view_mbps: Option<u16>,
     pub view_fps: Option<u16>,
     pub av1: bool,
@@ -108,6 +108,10 @@ pub struct Settings {
     pub share_mouse_push: bool,
     /// The shared mouse stays in a game that fills the screen.
     pub share_mouse_games: bool,
+    /// Files that are dragged against the edge can go along with the shared mouse.
+    pub share_mouse_files: bool,
+    /// Gamepads go along with the mouse.
+    pub share_mouse_pads: bool,
     /// What single devices may not do, although others may.
     pub share_not: BTreeMap<String, Vec<Right>>,
     pub tray: bool,
@@ -126,7 +130,7 @@ impl Default for Settings {
         Self {
             purpose: Purpose::default(),
             mouse_by_itself: true,
-            mouse_with: None,
+            mouse_with: BTreeSet::new(),
             view_mbps: None,
             view_fps: None,
             av1: false,
@@ -153,6 +157,8 @@ impl Default for Settings {
             share_panel: true,
             share_mouse_push: true,
             share_mouse_games: true,
+            share_mouse_files: true,
+            share_mouse_pads: true,
             share_not: BTreeMap::new(),
             tray: true,
             addresses: BTreeMap::new(),
@@ -208,7 +214,7 @@ impl Settings {
                 "purpose" => all.purpose = meaning(&PURPOSES, value).unwrap_or_default(),
                 "mouse_by_itself" => read(value, &mut all.mouse_by_itself),
                 "mouse_with" => {
-                    all.mouse_with = Some(value.into()).filter(|id: &String| !id.is_empty())
+                    all.mouse_with = value.split_whitespace().map(Into::into).collect();
                 }
                 "view_mbps" => read_limit(value, &mut all.view_mbps),
                 "view_fps" => read_limit(value, &mut all.view_fps),
@@ -236,6 +242,8 @@ impl Settings {
                 "share_panel" => read(value, &mut all.share_panel),
                 "share_mouse_push" => read(value, &mut all.share_mouse_push),
                 "share_mouse_games" => read(value, &mut all.share_mouse_games),
+                "share_mouse_files" => read(value, &mut all.share_mouse_files),
+                "share_mouse_pads" => read(value, &mut all.share_mouse_pads),
                 "tray" => read(value, &mut all.tray),
                 _ => {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
@@ -269,11 +277,12 @@ impl Settings {
 
     fn to_text(&self) -> String {
         let on = |on: bool| on.to_string();
+        let with: Vec<_> = self.mouse_with.iter().map(String::as_str).collect();
         let mut text = String::new();
         for (key, value) in [
             ("purpose", word(&PURPOSES, &self.purpose)),
             ("mouse_by_itself", on(self.mouse_by_itself)),
-            ("mouse_with", self.mouse_with.clone().unwrap_or_default()),
+            ("mouse_with", with.join(" ")),
             ("view_mbps", limit(self.view_mbps)),
             ("view_fps", limit(self.view_fps)),
             ("av1", on(self.av1)),
@@ -300,6 +309,8 @@ impl Settings {
             ("share_panel", on(self.share_panel)),
             ("share_mouse_push", on(self.share_mouse_push)),
             ("share_mouse_games", on(self.share_mouse_games)),
+            ("share_mouse_files", on(self.share_mouse_files)),
+            ("share_mouse_pads", on(self.share_mouse_pads)),
             ("tray", on(self.tray)),
         ] {
             text += &format!("{key} = {value}\n");
@@ -387,6 +398,8 @@ impl Settings {
         mouse::Options {
             push: self.share_mouse_push,
             stay_in_games: self.share_mouse_games,
+            files: self.share_mouse_files,
+            pads: self.share_mouse_pads,
         }
     }
 
@@ -394,6 +407,19 @@ impl Settings {
     pub fn side(&self, id: DeviceId) -> Side {
         let side = self.sides.get(&id.to_string()).copied();
         side.unwrap_or(Side::Right)
+    }
+
+    /// Finds a place for a device whose own one is taken by one of `others`. `None` if there is
+    /// one at every side already.
+    pub fn free_side(&self, id: DeviceId, others: &[DeviceId]) -> Option<Side> {
+        let taken: Vec<_> = others
+            .iter()
+            .filter(|&&other| other != id)
+            .map(|&other| self.side(other))
+            .collect();
+        let all = [Side::Left, Side::Right, Side::Below, Side::Above];
+        let mut wanted = std::iter::once(self.side(id)).chain(all);
+        wanted.find(|side| !taken.contains(side))
     }
 
     /// Whether the device was ever seen to offer its screen. Phones never do.
@@ -411,9 +437,7 @@ impl Settings {
         self.kinds.remove(&id);
         self.sides.remove(&id);
         self.share_not.remove(&id);
-        if self.mouse_with.as_ref() == Some(&id) {
-            self.mouse_with = None;
-        }
+        self.mouse_with.remove(&id);
     }
 
     /// Takes over what is known about devices, which changes while a page shows older settings.
@@ -493,11 +517,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_new_neighbour_gets_a_free_side() {
+        let id = |digit: &str| digit.repeat(64).parse::<DeviceId>().unwrap();
+        let mut all = Settings::default();
+        let mut others = Vec::new();
+        for (digit, side) in [
+            ("a", Side::Right),
+            ("b", Side::Left),
+            ("c", Side::Below),
+            ("d", Side::Above),
+        ] {
+            assert_eq!(all.free_side(id(digit), &others), Some(side));
+            all.sides.insert(id(digit).to_string(), side);
+            others.push(id(digit));
+        }
+        assert_eq!(all.free_side(id("e"), &others), None);
+        assert_eq!(all.free_side(id("b"), &others), Some(Side::Left));
+    }
+
+    #[test]
     fn settings_survive_saving() {
         let mut settings = Settings {
             purpose: Purpose::Mouse,
             mouse_by_itself: false,
-            mouse_with: Some("ab".into()),
+            mouse_with: ["ab".into(), "cd".into()].into(),
             view_mbps: Some(60),
             view_fps: Some(120),
             av1: true,
@@ -524,6 +567,8 @@ mod tests {
             share_panel: false,
             share_mouse_push: false,
             share_mouse_games: false,
+            share_mouse_files: false,
+            share_mouse_pads: false,
             share_not: [("ab".into(), vec![Right::Control, Right::Panel])].into(),
             tray: false,
             addresses: BTreeMap::new(),

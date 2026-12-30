@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+clipboard.workspace = true
 host.workspace = true
 input.workspace = true
 media.workspace = true

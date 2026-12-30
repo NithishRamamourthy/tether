@@ -1,7 +1,10 @@
-//! The shared mouse of this computer, for the window and the service's agent alike. There is one
-//! at a time, whichever side has started it.
+//! The shared mouse of this computer, for the window and the service's agent alike. Several others
+//! can share it, whichever side has started that.
+//!
+//! Somebody who shares already lets nobody else in, and only goes to others. So the computers never
+//! stand in a ring, where the mouse would have two ways to go.
 
-use mouse::{End, Options, Request};
+use mouse::{End, Options, Request, Table};
 use net::media::Role;
 use net::{DeviceId, Error};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -18,7 +21,7 @@ pub struct Shared {
     pub id: DeviceId,
     pub connected: bool,
     pub paused: bool,
-    /// Whether the mouse is on the other device. `None` until it has crossed once.
+    /// Whether the mouse is on that device. `None` until it has crossed once.
     pub there: Option<bool>,
     /// What is going on while it is not connected.
     pub status: &'static str,
@@ -37,17 +40,18 @@ struct Current {
 
 /// What the owner should do about it.
 pub enum News {
-    /// [`Mice::now`] has changed.
+    /// [`Mice::all`] has changed.
     Changed,
     /// The other device has said where this one stands.
     Placed(DeviceId, mouse::Side),
-    /// A person has ended it at the other device, or it cannot work at all, for this reason. So it
+    /// A person has ended it at that device, or it cannot work at all, for this reason. So it
     /// should not start by itself.
-    Over(Option<String>),
+    Over(DeviceId, Option<String>),
 }
 
 pub struct Mice {
-    current: Mutex<Option<Current>>,
+    current: Mutex<Vec<Current>>,
+    table: Table,
     count: Mutex<u64>,
     tell: Box<dyn Fn(News) + Send + Sync>,
     /// Does the clipboard's work if this process has too many rights for it.
@@ -66,61 +70,81 @@ impl Mice {
     ) -> Arc<Self> {
         Arc::new(Self {
             current: Mutex::default(),
+            table: Table::default(),
             count: Mutex::default(),
             tell: Box::new(tell),
             helper,
         })
     }
 
-    pub fn now(&self) -> Option<Shared> {
-        lock(&self.current).as_ref().map(|c| c.shared.clone())
-    }
-
-    /// Returns whether there is one to ask.
-    pub fn ask(&self, request: Request) -> bool {
+    pub fn all(&self) -> Vec<Shared> {
         let current = lock(&self.current);
-        let requests = current.as_ref().and_then(|c| c.requests.as_ref());
-        requests.is_some_and(|requests| requests.send(request).is_ok())
+        current.iter().map(|c| c.shared.clone()).collect()
     }
 
-    /// Ends it. The other device hears that this is no accident.
-    pub fn stop(&self) {
-        if let Some(current) = lock(&self.current).as_mut() {
-            current.is_stopping = true;
+    /// `None` asks all of them. Returns whether there is one to ask.
+    pub fn ask(&self, id: Option<DeviceId>, request: Request) -> bool {
+        let current = lock(&self.current);
+        let mut asked = false;
+        for one in current
+            .iter()
+            .filter(|c| id.is_none_or(|id| c.shared.id == id))
+        {
+            let requests = one.requests.as_ref();
+            asked |= requests.is_some_and(|requests| requests.send(request).is_ok());
         }
-        if !self.ask(Request::Stop) {
-            self.give_up();
+        asked
+    }
+
+    /// Ends it. The other device hears that this is no accident. `None` ends all of them.
+    pub fn stop(&self, id: Option<DeviceId>) {
+        let mut waiting = Vec::new();
+        for one in &mut *lock(&self.current) {
+            if id.is_none_or(|id| one.shared.id == id) {
+                one.is_stopping = true;
+                let requests = one.requests.as_ref();
+                if !requests.is_some_and(|requests| requests.send(Request::Stop).is_ok()) {
+                    waiting.push(one.shared.id);
+                }
+            }
+        }
+        for id in waiting {
+            self.give_up(id);
         }
     }
 
     /// Ends it as if the connection had broken.
-    pub fn give_up(&self) {
-        let old = lock(&self.current).take();
-        if let Some(task) = old.and_then(|old| old.task) {
-            task.abort();
-        }
+    pub fn give_up(&self, id: DeviceId) {
+        self.remove(|c| c.shared.id == id);
         (self.tell)(News::Changed);
     }
 
+    fn remove(&self, which: impl Fn(&Current) -> bool) {
+        let old: Vec<_> = lock(&self.current).extract_if(.., |c| which(c)).collect();
+        for task in old.into_iter().filter_map(|old| old.task) {
+            task.abort();
+        }
+    }
+
     fn stopped(&self, number: u64) {
-        let by_us = {
+        let by_them = {
             let current = lock(&self.current);
-            let current = current.as_ref().filter(|c| c.number == number);
-            current.is_none_or(|c| c.is_stopping)
+            let current = current.iter().find(|c| c.number == number);
+            current.filter(|c| !c.is_stopping).map(|c| c.shared.id)
         };
-        if !by_us {
-            (self.tell)(News::Over(None));
+        if let Some(id) = by_them {
+            (self.tell)(News::Over(id, None));
         }
     }
 
     fn change(&self, number: u64, change: impl FnOnce(&mut Current)) {
-        if let Some(current) = lock(&self.current).as_mut().filter(|c| c.number == number) {
+        if let Some(current) = lock(&self.current).iter_mut().find(|c| c.number == number) {
             change(current);
         }
         (self.tell)(News::Changed);
     }
 
-    /// Puts a new one in the place of the old one, which ends.
+    /// Puts a new one in the place of the old one for the same device, which ends.
     fn begin<F: Future<Output = ()> + Send + 'static>(
         self: &Arc<Self>,
         id: DeviceId,
@@ -132,7 +156,8 @@ impl Mice {
             *count += 1;
             *count
         };
-        let new = Current {
+        self.remove(|c| c.shared.id == id);
+        lock(&self.current).push(Current {
             number,
             shared: Shared {
                 id,
@@ -145,23 +170,15 @@ impl Mice {
             requests: None,
             is_stopping: false,
             task: None,
-        };
-        let old = lock(&self.current).replace(new);
-        if let Some(task) = old.and_then(|old| old.task) {
-            task.abort();
-        }
+        });
         let mice = self.clone();
         let work = work(number);
         let task = tokio::spawn(async move {
             work.await;
-            let mut current = lock(&mice.current);
-            if current.as_ref().is_some_and(|c| c.number == number) {
-                *current = None;
-            }
-            drop(current);
+            lock(&mice.current).retain(|c| c.number != number);
             (mice.tell)(News::Changed);
         });
-        if let Some(current) = lock(&self.current).as_mut().filter(|c| c.number == number) {
+        if let Some(current) = lock(&self.current).iter_mut().find(|c| c.number == number) {
             current.task = Some(task);
         }
     }
@@ -192,14 +209,14 @@ impl Mice {
                             End::Failed(error) => {
                                 let why =
                                     format!("Windows does not let the mouse be shared: {error}");
-                                return (mice.tell)(News::Over(Some(why)));
+                                return (mice.tell)(News::Over(id, Some(why)));
                             }
                             End::Lost => {}
                         }
                     }
                     Err(error @ (Error::TooOld | Error::NotPaired)) => {
                         let why = format!("The mouse is not shared: {error}.");
-                        return (mice.tell)(News::Over(Some(why)));
+                        return (mice.tell)(News::Over(id, Some(why)));
                     }
                     Err(Error::NoMouse) => status = "The other device does not allow it now",
                     Err(_) => {}
@@ -219,7 +236,7 @@ impl Mice {
         options: impl Fn() -> Option<(Options, bool)> + Clone + Send + Sync + 'static,
     ) {
         let id = link.device.id;
-        let is_busy = lock(&self.current).as_ref().is_some_and(|c| {
+        let is_busy = lock(&self.current).iter().any(|c| {
             // If both have started it, both must keep the same one of the two connections.
             let is_ours_better = c.started_here && own.to_string() < id.to_string();
             c.shared.connected && (c.shared.id != id || is_ours_better)
@@ -256,11 +273,17 @@ impl Mice {
             Some(helper) => clipboard::start_through(&link.connection, role, false, helper),
             None => clipboard::start(&link.connection, role, false),
         });
+        let has_clipboard = clipboard.is_some();
         let placed = Mutex::new(place);
         let end = mouse::run(
+            &self.table,
             link,
             place,
-            || options().0,
+            || {
+                let (options, clipboard) = options();
+                let files = options.files && clipboard && has_clipboard;
+                Options { files, ..options }
+            },
             requests,
             |now| {
                 self.change(number, |current| {
@@ -300,6 +323,8 @@ mod tests {
         let options = Options {
             push: true,
             stay_in_games: true,
+            files: false,
+            pads: false,
         };
         (options, false)
     }
@@ -311,7 +336,7 @@ mod tests {
             {
                 let over = over.clone();
                 move |news| {
-                    if let News::Over(why) = news {
+                    if let News::Over(_, why) = news {
                         *lock(&over) = why;
                     }
                 }
@@ -320,22 +345,33 @@ mod tests {
         );
         let old = || async { Err(Error::TooOld) };
         mice.start(id("a"), old, || mouse::Side::Right, options);
-        assert_eq!(mice.now().map(|now| now.id), Some(id("a")));
-        while mice.now().is_some() {
+        assert_eq!(mice.all().len(), 1);
+        while !mice.all().is_empty() {
             tokio::task::yield_now().await;
         }
         assert!(lock(&over).take().is_some_and(|why| why.contains("older")));
 
         let away = || async { Err(Error::Unreachable) };
-        mice.start(id("a"), away, || mouse::Side::Right, options);
+        for one in ["a", "b", "a"] {
+            mice.start(id(one), away, || mouse::Side::Right, options);
+        }
         for _ in 0..10 {
             tokio::task::yield_now().await;
         }
-        let now = mice.now().unwrap();
-        assert!(!now.connected && now.status.starts_with("Waiting"));
-        assert!(!mice.ask(Request::Pause(true)));
-        mice.stop();
-        assert_eq!(mice.now(), None);
+        let all = mice.all();
+        assert_eq!(
+            all.iter().map(|m| m.id).collect::<Vec<_>>(),
+            [id("b"), id("a")]
+        );
+        assert!(
+            all.iter()
+                .all(|m| !m.connected && m.status.starts_with("Waiting"))
+        );
+        assert!(!mice.ask(None, Request::Pause(true)));
+        mice.stop(Some(id("a")));
+        assert_eq!(mice.all().len(), 1);
+        mice.stop(None);
+        assert_eq!(mice.all(), []);
         assert_eq!(*lock(&over), None);
     }
 }

@@ -1,4 +1,4 @@
-//! Files that are dropped on the picture. They go to the clipboard, which both machines share, and
+//! Files that are dropped on a window of ours, to go to the other machine. They go to the clipboard, which both machines share, and
 //! are pasted at that place on the other one.
 
 use std::time::Duration;
@@ -58,5 +58,63 @@ unsafe fn offer(window: HWND, files: HGLOBAL) -> Result<()> {
             .and_then(|()| SetClipboardData(CF_HDROP.0.into(), Some(HANDLE(files.0))));
         let _ = CloseClipboard();
         result.map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::DataExchange::GetClipboardData;
+    use windows::Win32::UI::Shell::DragQueryFileW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_POPUP,
+    };
+    use windows::core::w;
+
+    #[test]
+    #[ignore = "changes the clipboard"]
+    fn dropped_files_go_to_the_clipboard() {
+        // A header of 20 bytes, where the names begin, and that they are in UTF-16.
+        let mut list = vec![
+            20u8, 0, 0, 0, 7, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+        ];
+        list.extend(
+            "C:\\a.txt\0C:\\b\0\0"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        // SAFETY: the block is as large as what is copied into it, and the window is ours.
+        unsafe {
+            let window = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                None,
+                WS_POPUP,
+                0,
+                0,
+                9,
+                9,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let block = GlobalAlloc(GMEM_MOVEABLE, list.len()).unwrap();
+            let start = GlobalLock(block).cast::<u8>();
+            start.copy_from_nonoverlapping(list.as_ptr(), list.len());
+            let _ = GlobalUnlock(block);
+            let at = take(window, HDROP(block.0)).unwrap();
+            assert_eq!((at.x, at.y), (7, 9));
+            OpenClipboard(Some(window)).unwrap();
+            let files = HDROP(GetClipboardData(CF_HDROP.0.into()).unwrap().0);
+            assert_eq!(DragQueryFileW(files, u32::MAX, None), 2);
+            let mut name = [0; 20];
+            let len = DragQueryFileW(files, 1, Some(&mut name)) as usize;
+            assert_eq!(String::from_utf16_lossy(&name[..len]), r"C:\b");
+            EmptyClipboard().unwrap();
+            CloseClipboard().unwrap();
+            DestroyWindow(window).unwrap();
+        }
     }
 }

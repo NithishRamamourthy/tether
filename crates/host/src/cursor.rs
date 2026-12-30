@@ -82,7 +82,7 @@ impl Shapes {
 pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     let mut shapes = Shapes::default();
     let mut checked: Option<Instant> = None;
-    let mut chosen = shared.chosen();
+    let mut chosen = (shared.chosen(), shared.window());
     let mut missing = 0;
     let mut returns = 0;
     let mut returned = Instant::now();
@@ -91,12 +91,12 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
         desktop.follow();
         let interval = if missing > 0 {
             MISSING_INTERVAL
-        } else if shared.shown.window.is_some() {
+        } else if shared.window().is_some() {
             WINDOW_INTERVAL
         } else {
             DISPLAY_INTERVAL
         };
-        let now_chosen = shared.chosen();
+        let now_chosen = (shared.chosen(), shared.window());
         if now_chosen != chosen || checked.is_none_or(|at| at.elapsed() >= interval) {
             chosen = now_chosen;
             checked = Some(Instant::now());

@@ -47,6 +47,7 @@ object Keyboard {
         Key("PgDn", 0x51, true),
     ) + (1..10).map { Key("F$it", 0x3A + it) } + Key("F11", 0x57) + Key("F12", 0x58)
     val first = listOf(Key("Esc", 0x01), Key("Tab", 0x0F))
+    val ENTER = Key("Enter", 0x1C)
 
     /** Keys that stay down until the next other key. */
     var waiting by mutableStateOf(setOf<Key>())

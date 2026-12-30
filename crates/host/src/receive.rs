@@ -29,7 +29,7 @@ pub fn run(
     let mut pads = Pads::new(move |message| {
         let _ = say.send(message);
     });
-    let mut gate = shared.shown.window.map(Gate::new);
+    let mut gate: Option<Gate> = None;
     let mut desktop = Follower::default();
     let mut hearing = Hearing::default();
     while !shared.stopping() {
@@ -46,7 +46,7 @@ pub fn run(
         pads.let_go(false);
         // The peer is paired, but a malformed message is still only ignored.
         match packet.kind {
-            Kind::Audio if !shared.options.view_only && shared.shown.window.is_none() => {
+            Kind::Audio if !shared.options.view_only => {
                 if let Ok(packet) = AudioPacket::parse(packet.payload) {
                     hearing.push(&packet);
                 }
@@ -70,12 +70,16 @@ pub fn run(
                     && let Some(display) = *lock(&shared.display)
                 {
                     desktop.follow();
+                    let window = shared.window();
+                    if gate.as_ref().map(Gate::window) != window {
+                        gate = window.map(Gate::new);
+                    }
                     for &event in inbox.accept(&packet) {
                         match event {
                             _ if shared.options.view_only => {}
+                            InputEvent::Pad { pad, change } => pads.apply(pad, change),
                             // What would land elsewhere is dropped.
                             _ if gate.as_mut().is_some_and(|g| !g.lets(event, display)) => {}
-                            InputEvent::Pad { pad, change } => pads.apply(pad, change),
                             _ => injector.apply(event, display),
                         }
                     }

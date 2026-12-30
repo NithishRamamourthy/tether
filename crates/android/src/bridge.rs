@@ -5,13 +5,16 @@
 
 use crate::app::{App, SEPARATOR};
 use crate::play::{Pad, Wishes};
+use clipboard::Content;
 use jni::JNIEnv;
-use jni::objects::{JByteArray, JClass, JObject, JString};
-use jni::sys::{jboolean, jfloatArray, jint, jintArray, jlong, jstring};
+use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString};
+use jni::sys::{jboolean, jfloatArray, jint, jintArray, jlong, jobject, jstring};
 use ndk::native_window::NativeWindow;
+use net::discovery::Kind;
 use proto::wire::{InputEvent, MouseButton, Pen, Phase, VideoCodec};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
+use stream::picture::Size;
 
 static APP: OnceLock<App> = OnceLock::new();
 
@@ -27,7 +30,7 @@ fn give(env: &JNIEnv, value: Option<String>) -> jstring {
 
 fn send(event: InputEvent) {
     if let Some(app) = APP.get() {
-        app.with_play(|play| play.send(&[event]));
+        app.send(&[event]);
     }
 }
 
@@ -184,6 +187,7 @@ extern "system" fn Java_app_tether_Core_play(
     height: jint,
     second: jboolean,
     hdr: jboolean,
+    clipboard: JString,
 ) -> jboolean {
     let (Some(app), Ok(id)) = (APP.get(), text(&mut env, &id).parse()) else {
         return 0;
@@ -207,6 +211,9 @@ extern "system" fn Java_app_tether_Core_play(
         second_monitor: size.filter(|_| second != 0),
         match_display: size.filter(|_| second == 0),
         hdr: hdr != 0,
+        clipboard: Some(text(&mut env, &clipboard))
+            .filter(|folder| !folder.is_empty())
+            .map(Into::into),
     };
     app.play(id, window, wishes);
     1
@@ -243,8 +250,11 @@ extern "system" fn Java_app_tether_Core_text(
     shortcut: jboolean,
 ) {
     let value = text(&mut env, &value);
-    if let Some(app) = APP.get() {
-        app.with_play(|play| play.text(&value, shortcut != 0));
+    if let Some(app) = APP.get()
+        && let None = app.with_play(|play| play.text(&value, shortcut != 0))
+    {
+        let events: Vec<_> = value.chars().map(InputEvent::Text).collect();
+        app.send(&events);
     }
 }
 
@@ -353,6 +363,33 @@ extern "system" fn Java_app_tether_Core_speak(_: JNIEnv, _: JClass, on: jboolean
     }
 }
 
+/// Offers a text to the PC. An empty one says that nothing new was copied here.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_copyText(mut env: JNIEnv, _: JClass, value: JString) {
+    let value = text(&mut env, &value);
+    let content = Some(value).filter(|v| !v.is_empty()).map(Content::Text);
+    if let Some(app) = APP.get() {
+        app.with_play(|play| play.copy(content));
+    }
+}
+
+/// The path of a PNG file, which is no longer needed afterwards.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_copyPicture(mut env: JNIEnv, _: JClass, path: JString) {
+    let file = std::fs::read(text(&mut env, &path));
+    if let (Some(app), Ok(file)) = (APP.get(), file) {
+        app.with_play(|play| play.copy(Some(Content::Png(file))));
+    }
+}
+
+/// Shows only the window that is in front on the PC, or the whole screen again.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_oneWindow(_: JNIEnv, _: JClass, on: jboolean) {
+    if let Some(app) = APP.get() {
+        app.with_play(|play| play.show_one_window(on != 0));
+    }
+}
+
 /// Asks for another display of the PC.
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_tether_Core_show(_: JNIEnv, _: JClass, display: jint) {
@@ -457,5 +494,128 @@ extern "system" fn Java_app_tether_Core_stats(env: JNIEnv, _: JClass) -> jfloatA
     match env.set_float_array_region(&array, 0, &stats.unwrap_or_default()) {
         Ok(()) => array.into_raw(),
         Err(_) => null_mut(),
+    }
+}
+
+/// Shows six digits for another device to pair with this one, or nothing if that is not possible.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_showPin(env: JNIEnv, _: JClass) -> jstring {
+    let pin = APP.get().and_then(|app| app.node.show_pin().ok());
+    give(&env, pin.map(|pin| pin.to_string()))
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_hidePin(_: JNIEnv, _: JClass) {
+    if let Some(app) = APP.get() {
+        app.node.hide_pin();
+    }
+}
+
+/// `kind` is `phone` or `tv`, or anything else for not being seen.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_announce(mut env: JNIEnv, _: JClass, kind: JString) {
+    let kind = Kind::parse(&text(&mut env, &kind));
+    if let Some(app) = APP.get() {
+        app.announce(kind);
+    }
+}
+
+/// The ids of those that may use this device's screen, with commas in between.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_mayControl(mut env: JNIEnv, _: JClass, ids: JString) {
+    let ids = text(&mut env, &ids);
+    if let Some(app) = APP.get() {
+        let ids = ids.split(',').filter_map(|id| id.parse().ok());
+        app.others.may_control(ids.collect());
+    }
+}
+
+/// The size of the screen, while Kotlin can carry out what others do. Otherwise zero.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_hands(_: JNIEnv, _: JClass, width: jint, height: jint) {
+    let size = (positive(width).into(), positive(height).into());
+    if let Some(app) = APP.get() {
+        app.others.see(Some(size).filter(|(w, h)| *w > 0 && *h > 0));
+    }
+}
+
+/// Makes this device the remote of another one. An empty id ends that.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_remote(mut env: JNIEnv, _: JClass, id: JString) {
+    let id = text(&mut env, &id).parse();
+    if let Some(app) = APP.get() {
+        match id {
+            Ok(id) => app.open_remote(id),
+            Err(_) => app.close_remote(),
+        }
+    }
+}
+
+/// Shows this device's own screen to a paired one, until [`Java_app_tether_Core_hideScreen`].
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_showScreen(
+    mut env: JNIEnv,
+    _: JClass,
+    to: JString,
+    width: jint,
+    height: jint,
+) {
+    if let (Some(app), Ok(id)) = (APP.get(), text(&mut env, &to).parse()) {
+        app.shown.begin(id, size(width, height));
+    }
+}
+
+fn size(width: jint, height: jint) -> Size {
+    Size {
+        width: positive(width).into(),
+        height: positive(height).into(),
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_screenTurned(
+    _: JNIEnv,
+    _: JClass,
+    width: jint,
+    height: jint,
+) {
+    if let Some(app) = APP.get() {
+        app.shown.turned(size(width, height));
+    }
+}
+
+/// `why` is for the user of the PC. Empty if the user here has ended it.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_hideScreen(mut env: JNIEnv, _: JClass, why: JString) {
+    let why = text(&mut env, &why);
+    if let Some(app) = APP.get() {
+        app.shown
+            .end(Some(why.as_str()).filter(|why| !why.is_empty()));
+    }
+}
+
+/// Where to draw the screen, once for each `draw` in the news. Null if that is over.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_screenSurface(env: JNIEnv, _: JClass) -> jobject {
+    match APP.get().and_then(|app| app.shown.surface()) {
+        // SAFETY: the environment is that of the running JNI call.
+        Some(window) => unsafe { window.to_surface(env.get_raw()) },
+        None => null_mut(),
+    }
+}
+
+/// The first `count` samples: 16 bits, 48 kHz, left and right in turn.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_screenSound(
+    env: JNIEnv,
+    _: JClass,
+    samples: JShortArray,
+    count: jint,
+) {
+    let Some(app) = APP.get() else { return };
+    let length = env.get_array_length(&samples).unwrap_or(0);
+    let mut taken = vec![0; count.clamp(0, length.max(0)) as usize];
+    if env.get_short_array_region(&samples, 0, &mut taken).is_ok() {
+        app.shown.sound(&taken);
     }
 }

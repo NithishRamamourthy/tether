@@ -9,6 +9,8 @@ license.workspace = true
 net.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
   "Win32_System_DataExchange",
   "Win32_System_Memory",
@@ -21,6 +23,8 @@ windows-core = "0.101"
 [dev-dependencies]
 ring.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[target.'cfg(windows)'.dev-dependencies]
 windows = { workspace = true, features = [
   "Win32_System_StationsAndDesktops",
   "Win32_System_SystemServices",

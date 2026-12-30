@@ -29,7 +29,6 @@ pub mod window;
 
 pub use dismiss::Dismiss;
 pub use error::{HostError, Result};
-pub use window::WindowShare;
 
 use media::{Display, Look};
 use monitor::Mode;
@@ -114,7 +113,6 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
         Ok::<_, HostError>(Shown {
             second: display,
             stands_in: matched,
-            window: None,
         })
     };
     let result = match displays.await {
@@ -139,40 +137,6 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
     })
     .await;
     // A lost connection is how every session ends.
-    result.map(|_| ())
-}
-
-/// Like [`serve`], but shows only one window and lets the viewer use only that. The clipboard is
-/// not shared, and no display changes.
-///
-/// The caller has checked that this device may have this window.
-pub async fn serve_window(
-    mut session: Session,
-    options: Options,
-    share: WindowShare,
-) -> Result<()> {
-    let start = Start {
-        second_monitor: None,
-        match_display: None,
-        ..start_of(&mut session).await?
-    };
-    let start = Start {
-        audio: start.audio && share.sound,
-        ..start
-    };
-    let options = Options {
-        clipboard: false,
-        ..options
-    };
-    let id = session.device.id;
-    window::restore(share.window);
-    let shown = Shown {
-        window: Some(share.window),
-        ..Default::default()
-    };
-    let result = stream(&mut session, options, start, shown).await;
-    session.connection.close(0u32.into(), b"");
-    let _ = tokio::task::spawn_blocking(move || speaker::release(id, true)).await;
     result.map(|_| ())
 }
 
@@ -289,13 +253,16 @@ async fn stream(
     {
         let _ = say.send(displays);
     }
-    let allowed = !shared.options.view_only && shared.shown.window.is_none();
-    if session.more && allowed {
+    let allowed = !shared.options.view_only;
+    if session.more {
         let _ = say.send(Control::Abilities {
-            touch: true,
-            microphone: tokio::task::spawn_blocking(audio::microphone::is_installed)
-                .await
-                .unwrap_or(false),
+            touch: allowed,
+            // Not on a display that was made for this viewer alone.
+            windows: shared.displays().is_some(),
+            microphone: allowed
+                && tokio::task::spawn_blocking(audio::microphone::is_installed)
+                    .await
+                    .unwrap_or(false),
         });
     }
     // Reading a message must not be cut short, so this one future lives as long as the stream.
@@ -355,6 +322,17 @@ async fn listen(
         match message {
             Control::SecureAttention if allowed => desktop::secure_attention(),
             Control::Look { hdr, sharp } => shared.set_look(Look { hdr, sharp }),
+            Control::OneWindow(on) => {
+                let shows = shared.displays().is_some() && shared.show_one_window(on);
+                if let Some(window) = shared.window() {
+                    window::restore(window);
+                }
+                let _ = say.send(Control::OneWindow(shows));
+                if on && !shows {
+                    let why = "No window is in front on the other device.";
+                    let _ = say.send(Control::Notice(why.into()));
+                }
+            }
             Control::Show(index) => {
                 shared.choose(index);
                 if let Some(displays) = shared.displays() {

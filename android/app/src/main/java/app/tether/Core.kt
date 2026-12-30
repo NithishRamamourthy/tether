@@ -63,6 +63,8 @@ object Core {
         height: Int,
         second: Boolean,
         hdr: Boolean,
+        /** Where pictures from the PC's clipboard go. Empty if it is not shared. */
+        clipboard: String,
     ): Boolean
 
     /** Returns when nothing uses the surface any more. */
@@ -95,10 +97,53 @@ object Core {
     /** Shows another screen of the PC, counted from zero. */
     @JvmStatic external fun show(display: Int)
 
+    /** Offers a text to the PC's clipboard. An empty one says that nothing new was copied here. */
+    @JvmStatic external fun copyText(value: String)
+
+    /** Offers a PNG file, which is no longer needed afterwards. */
+    @JvmStatic external fun copyPicture(path: String)
+
+    /** Shows only the window that is in front on the PC, or the whole screen again. */
+    @JvmStatic external fun oneWindow(on: Boolean)
+
     /** Lets the PC hear this device's microphone, for which Android has to have the permission. */
     @JvmStatic external fun speak(on: Boolean)
 
     @JvmStatic external fun releaseAll()
+
+    /** Six digits for another device to pair with this one. They work once and for two minutes. */
+    @JvmStatic external fun showPin(): String?
+
+    @JvmStatic external fun hidePin()
+
+    /** Lets devices on this network find this one, as a "phone" or "tv", or no longer. */
+    @JvmStatic external fun announce(kind: String)
+
+    /** The ids of those that may control this device, with commas in between. */
+    @JvmStatic external fun mayControl(ids: String)
+
+    /** The size of the screen while [Hands] can work on it. Zero ends that. */
+    @JvmStatic external fun hands(width: Int, height: Int)
+
+    /**
+     * Makes this device the remote of another one, also after interruptions, until it is called with
+     * nothing. What is typed and pointed at then goes there. How it goes comes as news.
+     */
+    @JvmStatic external fun remote(id: String)
+
+    /** Shows this device's own screen to the paired one with this id. See [Showing]. */
+    @JvmStatic external fun showScreen(id: String, width: Int, height: Int)
+
+    @JvmStatic external fun screenTurned(width: Int, height: Int)
+
+    /** The reason is for the user of the PC. Empty if the user here has ended it. */
+    @JvmStatic external fun hideScreen(why: String)
+
+    /** Where to draw, once for each `draw` in the news. */
+    @JvmStatic external fun screenSurface(): Surface?
+
+    /** 16 bits, 48 kHz, left and right in turn. */
+    @JvmStatic external fun screenSound(samples: ShortArray, count: Int)
 
     /** Everything as XInput has it. */
     @JvmStatic external fun pad(

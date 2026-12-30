@@ -1,17 +1,21 @@
 //! What lives as long as the app does: this device on the network, and the news for Kotlin.
 
 use crate::lock;
+use crate::others::{Others, Remote};
 use crate::panel::Panel;
 use crate::play::{Play, Wishes};
+use crate::shown::Shown;
 use ndk::native_window::NativeWindow;
-use net::discovery::{Change, Discovery};
-use net::{DeviceId, Node, PORT, Pin, Result, Store};
+use net::discovery::{Change, Discovery, Kind};
+use net::{DeviceId, Event, Node, PORT, Pin, Result, Store};
+use proto::wire::InputEvent;
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
@@ -105,6 +109,13 @@ pub struct App {
     waking: Mutex<Option<JoinHandle<()>>>,
     play: Mutex<Option<Play>>,
     panel: Mutex<Option<Panel>>,
+    /// What others may do here, and the device that this one is the remote of.
+    pub others: Arc<Others>,
+    remote: Mutex<Option<Remote>>,
+    /// This device's own screen, while the user shows it to another one.
+    pub shown: Arc<Shown>,
+    /// How this device announces itself, if it does.
+    announced: watch::Sender<Option<Kind>>,
 }
 
 impl App {
@@ -113,14 +124,36 @@ impl App {
             .worker_threads(2)
             .enable_all()
             .build()?;
-        let store = Store::with_key(folder, key)?;
         let (node, mut events) = {
             let _inside = runtime.enter();
-            Node::bind(([0, 0, 0, 0], 0).into(), name, store)?
+            // The usual port, so that others find it again. Another app may have it.
+            let bind = |port: u16| {
+                let store = Store::with_key(folder, key)?;
+                Node::bind(([0, 0, 0, 0], port).into(), name, store)
+            };
+            bind(PORT).or_else(|_| bind(0))?
         };
-        // Nobody views a phone. Dropping a session closes it.
-        runtime.spawn(async move { while events.recv().await.is_some() {} });
         let (sender, receiver) = channel();
+        let others = Arc::new(Others::default());
+        let shown = Arc::new(Shown::default());
+        let announced = watch::Sender::new(None);
+        runtime.spawn({
+            let (others, shown) = (others.clone(), shown.clone());
+            let news = News(sender.clone());
+            async move {
+                while let Some(event) = events.recv().await {
+                    match event {
+                        Event::Mouse(link) => others.let_in(link, &news),
+                        Event::Paired(device) => {
+                            news.tell(&["joined", &device.id.to_string(), &device.name]);
+                        }
+                        Event::Connected(session) => shown.let_in(session, &others, &news),
+                        // Only PCs have a panel. Dropping it closes it.
+                        _ => {}
+                    }
+                }
+            }
+        });
         let app = Self {
             node,
             news: News(sender),
@@ -129,12 +162,18 @@ impl App {
             waking: Mutex::default(),
             play: Mutex::default(),
             panel: Mutex::default(),
+            others,
+            remote: Mutex::default(),
+            shown,
+            announced,
             runtime,
         };
         app.runtime.spawn(watch(
             app.node.clone(),
             app.reach.found.clone(),
             app.news.clone(),
+            name.to_owned(),
+            app.announced.subscribe(),
         ));
         Ok(app)
     }
@@ -270,6 +309,37 @@ impl App {
         }
     }
 
+    /// Lets devices on this network see this one, as a phone or a TV.
+    pub fn announce(&self, kind: Option<Kind>) {
+        self.announced.send_if_modified(|now| {
+            let is_new = *now != kind;
+            *now = kind;
+            is_new
+        });
+    }
+
+    /// Makes this device the remote of another one until [`App::close_remote`]. How it goes comes
+    /// as news.
+    pub fn open_remote(&self, id: DeviceId) {
+        // The old one first, so that its news cannot come after those of the new one.
+        self.close_remote();
+        let (node, reach, news) = (self.node.clone(), self.reach.clone(), self.news.clone());
+        *lock(&self.remote) = Some(Remote::start(&self.runtime, node, reach, id, news));
+    }
+
+    pub fn close_remote(&self) {
+        *lock(&self.remote) = None;
+    }
+
+    /// Input goes to the PC that is shown, or else to the device that this one is the remote of.
+    pub fn send(&self, events: &[InputEvent]) {
+        if self.with_play(|play| play.send(events)).is_none()
+            && let Some(remote) = &*lock(&self.remote)
+        {
+            remote.send(events);
+        }
+    }
+
     pub fn with_play<T>(&self, use_it: impl FnOnce(&Play) -> T) -> Option<T> {
         lock(&self.play).as_ref().map(use_it)
     }
@@ -299,10 +369,24 @@ pub async fn resolve(texts: Vec<String>) -> Vec<SocketAddr> {
 }
 
 /// Keeps `found` up to date. Android may refuse at first, while there is no network.
-async fn watch(node: Node, found: Arc<Mutex<BTreeMap<DeviceId, Vec<SocketAddr>>>>, news: News) {
+async fn watch(
+    node: Node,
+    found: Arc<Mutex<BTreeMap<DeviceId, Vec<SocketAddr>>>>,
+    news: News,
+    name: String,
+    mut announced: watch::Receiver<Option<Kind>>,
+) {
     loop {
-        if let Ok(mut discovery) = Discovery::start(node.id(), "", None) {
-            while let Some(change) = discovery.next().await {
+        let kind = *announced.borrow_and_update();
+        let port = node.address().ok().map(|at| at.port());
+        let port = port.filter(|_| kind.is_some());
+        if let Ok(mut discovery) = Discovery::start_as(node.id(), &name, port, kind) {
+            loop {
+                let change = tokio::select! {
+                    change = discovery.next() => change,
+                    Ok(()) = announced.changed() => break,
+                };
+                let Some(change) = change else { break };
                 match change {
                     Change::Found(new) => {
                         let id = new.device.id;
@@ -316,6 +400,7 @@ async fn watch(node: Node, found: Arc<Mutex<BTreeMap<DeviceId, Vec<SocketAddr>>>
                             &new.device.name,
                             &addresses,
                             &newer,
+                            new.kind.map_or("", Kind::word),
                         ]);
                     }
                     Change::Lost(id) => {
@@ -325,6 +410,8 @@ async fn watch(node: Node, found: Arc<Mutex<BTreeMap<DeviceId, Vec<SocketAddr>>>
                 }
             }
         }
-        tokio::time::sleep(DISCOVERY_RETRY).await;
+        if *announced.borrow() == kind {
+            tokio::time::sleep(DISCOVERY_RETRY).await;
+        }
     }
 }

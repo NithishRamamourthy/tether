@@ -2,6 +2,7 @@
 
 use crate::app::{ASLEEP, App, News, Reach, list};
 use crate::{lock, sound, video};
+use clipboard::{Content, Plain};
 use ndk::native_window::NativeWindow;
 use net::media::Role;
 use net::{DeviceId, Error, Node, Session, control};
@@ -9,6 +10,7 @@ use proto::wire::{
     AudioPacket, Control, CursorShape, CursorState, InputEvent, PadChange, Start, VideoCodec,
 };
 use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -47,6 +49,8 @@ pub struct Wishes {
     pub second_monitor: Option<(u16, u16)>,
     /// Let the host's display have this size meanwhile.
     pub match_display: Option<(u16, u16)>,
+    /// Share the clipboard. Pictures that are copied on the PC go into this folder.
+    pub clipboard: Option<PathBuf>,
     /// Ask for HDR. The screen and the decoder can do it.
     pub hdr: bool,
 }
@@ -135,6 +139,7 @@ pub struct Shared {
     /// `None` if the user wants no sound.
     pub sound: Option<Mutex<Sound>>,
     link: Mutex<Option<Arc<Link>>>,
+    clipboard: Mutex<Option<Plain>>,
     /// Whether the host of the current session understands text.
     text: AtomicBool,
     cursor: Mutex<CursorState>,
@@ -145,6 +150,8 @@ pub struct Shared {
     stop: Notify,
     /// The user wants to see this display of the PC.
     wanted_display: watch::Sender<u8>,
+    /// The user wants to see only the window that is in front there.
+    one_window: watch::Sender<bool>,
     /// The user wants to be heard, and the PC can hear.
     speaks: AtomicBool,
     is_heard: AtomicBool,
@@ -256,6 +263,18 @@ impl Play {
         self.shared.speaks.store(on, Relaxed);
     }
 
+    /// Offers something to the PC's clipboard. `None` says that there is nothing new here.
+    pub fn copy(&self, content: Option<Content>) {
+        if let Some(clipboard) = &*lock(&self.shared.clipboard) {
+            clipboard.copy(content);
+        }
+    }
+
+    /// Asks for the window in front, or for the whole screen.
+    pub fn show_one_window(&self, on: bool) {
+        self.shared.one_window.send_replace(on);
+    }
+
     /// Asks for another display of the PC, by its index.
     pub fn show(&self, display: u8) {
         self.shared.wanted_display.send_replace(display);
@@ -277,6 +296,7 @@ impl Play {
             phase: Mutex::default(),
             ahead: AtomicI64::new(0),
             link: Mutex::default(),
+            clipboard: Mutex::default(),
             text: AtomicBool::new(false),
             cursor: Mutex::default(),
             shapes: Mutex::default(),
@@ -285,6 +305,7 @@ impl Play {
             stopping: AtomicBool::new(false),
             stop: Notify::new(),
             wanted_display: watch::Sender::new(0),
+            one_window: watch::Sender::new(false),
             speaks: AtomicBool::new(false),
             is_heard: AtomicBool::new(false),
             news,
@@ -545,6 +566,14 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
     *lock(&shared.pads) = Default::default();
     *lock(&shared.link) = Some(link.clone());
 
+    if let Some(folder) = &wishes.clipboard {
+        let (news, folder) = (shared.news.clone(), folder.clone());
+        let show = move |content| give(&news, &folder, content);
+        *lock(&shared.clipboard) = Some(clipboard::start_plain(&session.connection, show));
+        // Kotlin answers with what was copied here.
+        shared.news.tell(&["clip"]);
+    }
+
     let receive = task::spawn_blocking({
         let (shared, link) = (shared.clone(), link.clone());
         move || link.receive(&*shared, receiver, None)
@@ -574,10 +603,28 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
     link.stop();
     reader.abort();
     *lock(&shared.link) = None;
+    *lock(&shared.clipboard) = None;
     *lock(&shared.cursor) = CursorState::default();
     let _ = receive.await;
     let _ = report.await;
     result
+}
+
+/// Gives Kotlin what was copied on the PC. Pictures go through a file, since they may be larger than
+/// what Java can hold. There is only ever one, so that they never fill the disk.
+fn give(news: &News, folder: &Path, content: Content) {
+    let (end, bytes) = match content {
+        Content::Text(text) => return news.tell(&["clip-text", &text]),
+        Content::LongText => return news.tell(&["clip-long"]),
+        Content::Png(bytes) => ("png", bytes),
+        Content::Bmp(bytes) => ("bmp", bytes),
+    };
+    let path = folder.join(format!("new.{end}"));
+    let half = folder.join("half");
+    // Whoever still reads the last one keeps it.
+    if std::fs::write(&half, bytes).is_ok() && std::fs::rename(&half, &path).is_ok() {
+        news.tell(&["clip-picture", &path.to_string_lossy()]);
+    }
 }
 
 async fn follow(
@@ -588,6 +635,7 @@ async fn follow(
     messages: &mut mpsc::Receiver<Control>,
 ) -> Result<(), String> {
     let mut display = shared.wanted_display.subscribe();
+    let mut one_window = shared.one_window.subscribe();
     let mut check = interval(Duration::from_millis(100));
     // What the host said last, and when. It tells why it ends a session right before it does.
     let mut said: Option<(String, Instant)> = None;
@@ -607,6 +655,10 @@ async fn follow(
                 let show = Control::Show(*display.borrow_and_update());
                 control::send(to_host, &show).await.map_err(words)?;
             }
+            Ok(()) = one_window.changed() => {
+                let only = Control::OneWindow(*one_window.borrow_and_update());
+                control::send(to_host, &only).await.map_err(words)?;
+            }
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(reason),
                 Some(Control::Removed) => {
@@ -622,10 +674,13 @@ async fn follow(
                     let [shown, count] = [shown.into(), sizes.len()].map(|n: usize| n.to_string());
                     shared.news.tell(&["displays", &shown, &count]);
                 }
-                Some(Control::Abilities { touch, microphone }) => {
+                Some(Control::Abilities { touch, microphone, windows }) => {
                     shared.is_heard.store(microphone, Relaxed);
-                    let [touch, microphone] = [touch, microphone].map(|on| if on { "1" } else { "0" });
-                    shared.news.tell(&["abilities", touch, microphone]);
+                    let all = [touch, microphone, windows].map(|on| if on { "1" } else { "0" });
+                    shared.news.tell(&["abilities", all[0], all[1], all[2]]);
+                }
+                Some(Control::OneWindow(on)) => {
+                    shared.news.tell(&["one-window", if on { "1" } else { "0" }]);
                 }
                 Some(Control::CursorShape(shape)) => {
                     let mut shapes = lock(&shared.shapes);

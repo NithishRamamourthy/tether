@@ -11,7 +11,6 @@
 //! ```
 
 mod controls;
-mod drops;
 mod error;
 mod meter;
 mod pads;
@@ -204,6 +203,11 @@ struct Viewer {
     attention: Notify,
     /// The user wants to see the host's next display.
     next_display: Notify,
+    /// The host can show a single window, and does now.
+    has_windows: AtomicBool,
+    one_window: AtomicBool,
+    /// The user wants to see one window, or the whole screen again.
+    change_window: Notify,
     say: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -380,6 +384,9 @@ pub fn run(
         error: Mutex::default(),
         paused: AtomicBool::new(false),
         takes_touch: AtomicBool::new(false),
+        has_windows: AtomicBool::new(false),
+        one_window: AtomicBool::new(false),
+        change_window: Notify::new(),
         stopping: AtomicBool::new(false),
         stop: Notify::new(),
         attention: Notify::new(),
@@ -664,6 +671,8 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
     reader.abort();
     viewer.panel.set_choice(None);
     viewer.takes_touch.store(false, Relaxed);
+    viewer.has_windows.store(false, Relaxed);
+    viewer.one_window.store(false, Relaxed);
     *lock(&viewer.link) = None;
     viewer.host_cursor_is(None);
     // The host counts from the start again.
@@ -711,6 +720,10 @@ async fn watch(
                     control::send(to_host, &Control::Show((shown + 1) % count.max(1))).await?;
                 }
             }
+            () = viewer.change_window.notified() => {
+                let on = !viewer.one_window.load(Relaxed);
+                control::send(to_host, &Control::OneWindow(on)).await?;
+            }
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(ViewerError::Host(reason)),
                 Some(Control::Removed) => {
@@ -731,7 +744,18 @@ async fn watch(
                     let count = sizes.len() as u8;
                     viewer.panel.set_choice((count > 1).then_some((shown, count)));
                 }
-                Some(Control::Abilities { touch, microphone }) => {
+                Some(Control::OneWindow(on)) => {
+                    viewer.one_window.store(on, Relaxed);
+                    if on {
+                        viewer.notice("Only this window. Ctrl+Alt+Shift+O shows the whole screen again.");
+                    }
+                }
+                Some(Control::Abilities {
+                    touch,
+                    microphone,
+                    windows,
+                }) => {
+                    viewer.has_windows.store(windows, Relaxed);
                     viewer.takes_touch.store(touch, Relaxed);
                     if viewer.options.microphone && !viewer.options.view_only {
                         if microphone {

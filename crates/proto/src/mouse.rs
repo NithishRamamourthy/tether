@@ -1,10 +1,30 @@
-//! What the two computers say to each other. Every message has the same length.
+//! What two devices say to each other that share a mouse and keyboard. Every message has the same
+//! length.
 
-use crate::Side;
-use proto::wire::InputEvent;
+use crate::wire::InputEvent;
 
 /// How many steps a movement has for each unit of 1/96 inch, so that slow ones are not lost.
 pub const STEPS: f32 = 16.0;
+
+/// One end of a desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+impl Side {
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+            Self::Above => Self::Below,
+            Self::Below => Self::Above,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -58,7 +78,7 @@ impl Message {
         let message = match bytes[0] {
             1 => match InputEvent::parse(&bytes[1..]).map_err(|_| Malformed)? {
                 // These mean nothing here.
-                InputEvent::Pad { .. } | InputEvent::Text(_) | InputEvent::MoveTo { .. } => {
+                InputEvent::Pad { .. } | InputEvent::MoveTo { .. } => {
                     return Err(Malformed);
                 }
                 event => Self::Input(event),
@@ -109,6 +129,7 @@ mod tests {
                 down: true,
             }),
             Message::Input(InputEvent::ReleaseAll),
+            Message::Input(InputEvent::Text('ä')),
             Message::Enter { at: 0x1234 },
             Message::Take,
             Message::Pause(true),
@@ -119,8 +140,9 @@ mod tests {
         for message in all {
             assert_eq!(Message::parse(&message.encode()), Ok(message));
         }
-        let text = [&[1][..], &InputEvent::Text('a').encode()].concat();
-        assert!(Message::parse(&text.try_into().unwrap()).is_err());
+        let place = InputEvent::MoveTo { x: 1, y: 2 };
+        let place = [&[1][..], &place.encode()].concat();
+        assert!(Message::parse(&place.try_into().unwrap()).is_err());
     }
 
     #[test]

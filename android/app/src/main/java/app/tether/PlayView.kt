@@ -235,7 +235,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val (width, height) = if (second || Model.tv && choices.match) sizeFor(av1, decoder) else 0 to 0
         running = Core.play(
             pc.id, holder.surface, av1, decoder, wanted, choices.mbps, choices.sound, width, height, second,
-            choices.hdr && !av1 && showsHdr(decoder),
+            choices.hdr && !av1 && showsHdr(decoder), Clip.folder(context),
         )
         Choreographer.getInstance().postFrameCallback(this)
     }
@@ -244,6 +244,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         running = false
+        Clip.on = false
         inputAtOnce(false)
         Core.stop()
         Model.status = "Connecting"
@@ -256,7 +257,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val deadline = time - display.appVsyncOffsetNanos - display.presentationDeadlineNanos
         Core.refreshed(System.nanoTime(), deadline, (1e9 / display.refreshRate).toLong())
         onFrame()
-        if (zoom.on && !pinching && !Model.choices.direct) {
+        if (zoom.on && !pinching && !Model.direct) {
             pointer.at()?.let { (x, y) ->
                 if (zoom.follow(x, y, room.width() / picture.width(), room.height() / picture.height())) requestLayout()
             }
@@ -296,7 +297,10 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val can = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.find { it.name == decoder }
             ?.getCapabilitiesForType(if (av1) "video/av01" else "video/hevc")?.videoCapabilities
         val fits = can?.areSizeAndRateSupported(size.first, size.second, 60.0) == true
-        return if (fits) size.first / 2 * 2 to size.second / 2 * 2 else 1920 to 1080
+        if (!fits) return 1920 to 1080
+        // Windows would draw everything far too small for a phone with more.
+        val by = if (Model.tv) 1f else min(1f, 1080f / size.second)
+        return (size.first * by / 2).toInt() * 2 to (size.second * by / 2).toInt() * 2
     }
 
     /** Whether both the screen and the decoder can do HDR10. */
@@ -335,7 +339,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
             if (Model.choices.fingers) return finger(event, id, x, y)
         }
         trackpad.speed = Model.choices.speed
-        val direct = Model.choices.direct
+        val direct = Model.direct
         if (pinch(event, id, x, y)) return
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->

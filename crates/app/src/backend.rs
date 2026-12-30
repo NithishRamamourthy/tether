@@ -16,6 +16,7 @@ use mouse::Side;
 use net::discovery::{Change, Discovery, Found, Kind};
 use net::{Device, DeviceId, Node, PORT, Pin, Store};
 use reach::{Changes, Reach};
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
@@ -53,8 +54,8 @@ pub struct State {
     pub reach: Reach,
     pub message: Option<Message>,
     pub away: Away,
-    /// The mouse that is shared by this process, or else by the agent.
-    pub mouse: Option<mice::Shared>,
+    /// With whom this process shares the mouse, or else the agent.
+    pub mice: Vec<mice::Shared>,
     pub mouse_at_agent: Option<mice::Shared>,
     /// A device that has just been paired, and an older entry with the same name.
     pub twins: Option<(DeviceId, DeviceId)>,
@@ -168,7 +169,7 @@ struct Shared {
     shut_out: Arc<AtomicBool>,
     mice: Arc<Mice>,
     /// The user has stopped sharing the mouse, so it must not start by itself.
-    mouse_is_over: AtomicBool,
+    mouse_is_over: Mutex<BTreeSet<DeviceId>>,
     changes: Changes,
     installed_copy: bool,
 }
@@ -197,7 +198,7 @@ impl Backend {
                 },
                 None,
             ),
-            mouse_is_over: AtomicBool::new(false),
+            mouse_is_over: Mutex::default(),
             context,
             settings: Mutex::new(settings),
             folder,
@@ -247,9 +248,10 @@ impl Backend {
                 self.shared.dismiss.ask(Some(device.id));
             }
         }
-        let mouse = self.shared.mice.now().map(|mouse| mouse.id);
-        if mouse.is_some_and(|id| new.takes_from(&old, id)) {
-            self.shared.mice.stop();
+        for mouse in self.shared.mice.all() {
+            if new.takes_from(&old, mouse.id) {
+                self.shared.mice.stop(Some(mouse.id));
+            }
         }
         if old.share_text() != new.share_text() && self.tell_agent() {
             return;
@@ -320,11 +322,26 @@ impl Backend {
 
     /// Remembers where this device stands, seen from the other one.
     pub fn place(&self, id: DeviceId, side: Side) {
+        let shared = self.shared.mice.all();
         let mut settings = lock(&self.shared.settings);
-        settings.sides.insert(id.to_string(), side);
+        let before = settings.side(id);
+        let mut moved = vec![(id, side)];
+        // Whoever stands there changes places with it.
+        let there = shared.iter().map(|other| other.id);
+        moved.extend(
+            there
+                .filter(|&other| other != id && settings.side(other) == side)
+                .map(|other| (other, before)),
+        );
+        for (id, side) in &moved {
+            settings.sides.insert(id.to_string(), *side);
+        }
         self.shared.save(&settings);
         drop(settings);
-        self.shared.mice.ask(mouse::Request::Place(side));
+        for (id, side) in moved {
+            let place = mouse::Request::Place(side);
+            self.shared.mice.ask(Some(id), place);
+        }
     }
 
     /// Asks the viewer to give this device back to the user for a while, or to go on. It says when
@@ -383,8 +400,8 @@ impl Backend {
             return;
         }
         // Both at once would pull the pointer to and fro. It may come back by itself afterwards.
-        self.end_mouse();
-        let settings = self.settings();
+        self.end_mouse(None);
+        let mut settings = self.settings();
         let mut state = self.state();
         state.message = None;
         let device = state.devices.iter().find(|d| d.id == id);
@@ -392,6 +409,10 @@ impl Backend {
         self.shared.ask_tailscale.notify_one();
         if addresses.is_empty() {
             return state.fail("This device was not found on the network.");
+        }
+        if settings.kinds.get(&id.to_string()) == Some(&Kind::Phone) {
+            // It cannot send this, nor change the size of its screen.
+            (settings.av1, settings.match_screen) = (false, false);
         }
         let mut options = settings.view_options();
         if second_monitor {
@@ -539,7 +560,7 @@ impl Backend {
     /// Says goodbye to the other devices. If the second monitor is in use, its guard removes it
     /// as soon as this process has ended.
     pub fn shut_down(&self) {
-        self.shared.mice.stop();
+        self.shared.mice.stop(None);
         let node = {
             let mut state = self.state();
             state.viewing = None;
@@ -695,9 +716,7 @@ impl Shared {
     }
 
     fn forget(&self, id: DeviceId) {
-        if self.mice.now().is_some_and(|now| now.id == id) {
-            self.mice.stop();
-        }
+        self.mice.stop(Some(id));
         self.update(|state| {
             if let Some(node) = &state.node
                 && let Err(error) = node.store().remove(id)

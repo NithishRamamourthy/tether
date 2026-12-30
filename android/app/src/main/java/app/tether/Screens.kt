@@ -194,6 +194,7 @@ private fun HomeButtons(pc: Pc?, asleep: Boolean) {
     Spacer(Modifier.height(18.dp))
     if (pc == null) {
         Pill("Pair a PC", wide.padding(bottom = 18.dp), main = true) { openPairing() }
+        if (Model.tvs.isNotEmpty()) Chips(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp, 0.dp, 14.dp, 10.dp))
         return
     }
     when {
@@ -209,6 +210,7 @@ private fun HomeButtons(pc: Pc?, asleep: Boolean) {
         }
         Pill("Trackpad", Modifier.weight(1f), icon = Icons.TRACKPAD) { Model.play(pc, false) }
     }
+    if (!asleep) Pill("Second monitor", wide.padding(top = 10.dp)) { Model.play(pc, true, desktop = true, second = true) }
     Box(Modifier.padding(top = 14.dp).fillMaxWidth().height(1.dp).background(Look.line))
     Chips(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp, 10.dp))
 }
@@ -217,14 +219,15 @@ private fun HomeButtons(pc: Pc?, asleep: Boolean) {
 @Composable
 fun Chips(modifier: Modifier, arrangement: Arrangement.Horizontal = Arrangement.spacedBy(4.dp)) = Row(modifier, arrangement, Alignment.CenterVertically) {
     val chosen = Model.chosen
-    for (pc in Model.devices) {
+    for (pc in Model.pcs) {
         val state = if (Model.waking == pc.id) "Waking" else if (Model.sleeps(pc)) "Asleep" else if (pc.id in Model.found || Model.awake[pc.id] == true) "Awake" else "Looking"
         Chip(Icons.PC, pc.name, state, pc == chosen) {
             Model.choices.last = pc.id
             Model.problem = null
         }
     }
-    Chip(Icons.ADD, "Pair a PC", null, null) { openPairing() }
+    if (!Model.tv) for (tv in Model.tvs) Chip(Icons.TV, tv.name, "Remote", null) { Model.screen = Screen.Remote(tv) }
+    Chip(Icons.ADD, if (Model.tv) "Pair a PC" else "Pair a device", null, null) { openPairing() }
 }
 
 @Composable
@@ -443,12 +446,13 @@ fun PairPage(brand: Brand) {
     val number = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done)
     if (chosen == null) {
         AnyPage("Pair a PC", brand, back) {
-            val new = Model.found.values.filter { pc -> Model.devices.none { it.id == pc.id } }
+            val new = Model.found.values.filter { pc -> Model.devices.none { it.id == pc.id } && Model.kinds[pc.id] != "phone" && !(Model.tv && Model.kinds[pc.id] == "tv") }
             Section("Choose your PC", true)
             Words("Tether has to be open on the PC, with \"Allow connections\" on.", size = 15.sp, color = Look.quiet)
             if (new.isEmpty()) Entry("Looking for PCs", "On this network", PanelIcons.BUSY) {}
             for (pc in new.sortedBy { it.name }) {
-                Entry(pc.name, "On this network", Icons.PC) {
+                val tv = Model.kinds[pc.id] == "tv"
+                Entry(pc.name, if (tv) "A TV, to use this phone as its remote" else "On this network", if (tv) Icons.TV else Icons.PC) {
                     Pill("Choose", main = new.size == 1, small = true) { target = pc }
                 }
             }
@@ -468,7 +472,12 @@ fun PairPage(brand: Brand) {
             withFrameNanos {}
             field.requestFocus()
         }
-        Words("On the PC, choose \"Show a code\" next to \"Pairing code\", and type the six digits here.", Modifier.padding(bottom = 18.dp), color = Look.quiet)
+        val where = if (Model.kinds[chosen.id] == "tv") {
+            "On the TV, open Tether, Settings, \"Phone as remote\", and type the six digits here."
+        } else {
+            "On the PC, choose \"Show a code\" next to \"Pairing code\", and type the six digits here."
+        }
+        Words(where, Modifier.padding(bottom = 18.dp), color = Look.quiet)
         val busy = Model.pairing == Pairing.Busy
         val go = {
             if (code.length == 6 && !busy) {
@@ -566,7 +575,7 @@ fun Section(name: String, first: Boolean = false) {
 @Composable
 fun SettingsPage(brand: Brand) {
     val choices = Model.choices
-    val jump = listOf("Gamepad", "Trackpad", "Picture and sound", "Safety", "Paired PCs")
+    val jump = listOf("Gamepad", "Trackpad", "Picture and sound", "Safety", "Paired devices", "This phone")
     AnyPage(if (Model.tv) null else "Settings", brand, { Model.screen = Screen.Home }, jump = jump) {
         if (!Model.tv) TouchSettings()
         Section("Picture and sound", Model.tv)
@@ -578,8 +587,18 @@ fun SettingsPage(brand: Brand) {
             Section("Safety")
             LockSetting()
         }
-        Section("Paired PCs")
+        Section("Paired devices")
         PairedPcs()
+        Section(if (Model.tv) "This TV" else "This phone")
+        Words(
+            if (Model.tv) "A phone with Tether can be the trackpad, arrows and keyboard of this TV." else "Another device can work on this phone with its mouse and keyboard, if you allow it.",
+            Modifier.padding(vertical = 6.dp), size = 14.sp, color = Look.quiet,
+        )
+        Pill(if (Model.tv) "Phone as remote" else "Let others control it", Modifier.padding(top = 8.dp)) { Model.screen = Screen.Others }
+        if (!Model.tv && Model.pcs.isNotEmpty()) {
+            Section("Show this screen")
+            ShowScreen()
+        }
     }
 }
 
@@ -615,6 +634,7 @@ private fun PictureSettings() {
     ) { choices.mbps = it }
     Choice("Pictures per second", listOf(0 to "As the screen", 60 to "60", 30 to "30"), choices.fps) { choices.fps = it }
     Switch("Sound", "Play the PC's sound here", choices.sound) { choices.sound = it }
+    if (!Model.tv) Switch("Clipboard", "Copy here and paste on the PC, or the other way, while its screen is shown", choices.clip) { choices.clip = it }
     Switch("HDR", "When the PC's screen shows HDR and this one can too", choices.hdr) { choices.hdr = it }
     Switch("Measurements", "Show the delay while you play", choices.measure) { choices.measure = it }
     Switch("Last picture", "Keep what was on the PC's screen, on this device only", choices.keepPicture) {
@@ -641,7 +661,14 @@ private fun PairedPcs() {
     Words("Away from home, a PC can still be woken if another PC with Tether is awake there and paired with both.", Modifier.padding(vertical = 6.dp), size = 14.sp, color = Look.quiet)
     for (pc in Model.devices) {
         var sure by remember(pc) { mutableStateOf(false) }
-        Entry(pc.name, if (sure) "It then needs a new code." else stateOf(pc), Icons.PC.takeIf { !sure }) {
+        val kind = Model.choices.kind(pc.id)
+        val icon = when (kind) {
+            "tv" -> Icons.TV
+            "phone" -> Icons.PHONE
+            else -> Icons.PC
+        }
+        val state = if (kind == "phone") "A phone" else stateOf(pc)
+        Entry(pc.name, if (sure) "It then needs a new code." else state, icon.takeIf { !sure }) {
             if (sure) {
                 Pill("Keep", small = true) { sure = false }
                 Pill("Really forget", small = true, bad = true) { Model.forget(pc) }
@@ -650,5 +677,5 @@ private fun PairedPcs() {
             }
         }
     }
-    Pill("Pair a PC", Modifier.padding(top = 14.dp), icon = Icons.ADD) { openPairing() }
+    Pill(if (Model.tv) "Pair a PC" else "Pair a device", Modifier.padding(top = 14.dp), icon = Icons.ADD) { openPairing() }
 }
