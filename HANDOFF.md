@@ -78,7 +78,15 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, b
 
 ### On GitHub
 
-`.github/workflows/build.yml` builds both apps, started by hand on the page Actions or by pushing a branch named `build`. The repository is private, so its minutes are limited. Its APKs have a key of their own each time, so they cannot update an app that was signed here: remove that one first, or build here instead.
+`.github/workflows/build.yml` builds both apps, started by hand on the page Actions or by pushing a branch named `build`. The repository is private, so its minutes are limited. Without the secret `TETHER_KEYSTORE`, its APKs have a key of their own each time, and cannot update an installed app.
+
+The secret is the file that signed all releases, as Base64. In PowerShell on the PC that has it:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes('D:\Claude\android-tools\home\debug.keystore')) | Set-Clipboard
+```
+
+Then on GitHub: Settings, Secrets and variables, Actions, New repository secret, with the name `TETHER_KEYSTORE`. The build fails if it is another key than that of the releases. Never put the file or its text into the repo or a message.
 
 ### Android
 

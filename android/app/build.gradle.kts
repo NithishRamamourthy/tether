@@ -15,10 +15,14 @@ android {
         versionCode = 10
         versionName = "0.4.3"
     }
+    // GitHub gets the key as a file. Elsewhere it is the usual debug.keystore of this computer. An app
+    // with another key cannot update an installed one.
+    System.getenv("TETHER_KEYSTORE_FILE")?.let { key ->
+        signingConfigs.getByName("debug") { storeFile = file(key) }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
-            // Until there is a key of our own. An app with another key cannot update this one.
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro")
         }
