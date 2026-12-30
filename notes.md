@@ -2,38 +2,35 @@
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.7-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.7/Tether-0.4.7-x64.msi) |
-| Android phone and TV | Stay with [0.4.0](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.0). It works with 0.4.7 on the PC |
+| Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
+| Android phone and TV | Stay with [0.4.0](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.0). It works with 0.4.9 on the PC |
 
 Install it on both PCs, over the version you have. Settings and paired devices stay.
 
-> **Nobody has tried this version on a real PC, phone, TV or NVIDIA card yet.** It compiles, and its automatic tests pass on GitHub. If something is wrong, go back to [0.4.1](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.1), and use **Save a report** in the settings first.
+> **Nobody has tried this version on a real PC, phone, TV or NVIDIA card yet.** It compiles, and its automatic tests pass on GitHub. If something is wrong, use **Save a report** in the settings, then go back to [0.4.7](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.7).
 
-## New since 0.4.1
+## New since 0.4.7
 
-- **Unlock a locked PC from afar.** Turn on **Reach this device before sign-in** once, on the page **This PC** or **This laptop** of the PC that you want to unlock. Then type its PIN or password from the phone or the other PC. Without it, the viewer now says that the PC is locked instead of only freezing.
-- **Up to four devices on one PC at once.** They no longer push each other out.
-- **Less delay at the same picture quality.** Tether goes ahead of a game on the graphics card, and Windows leaves other Wi-Fi networks alone during a session. The game may lose a few frames.
-- **Switch between the PC's screens** with `Ctrl+Alt+Shift+D`.
-- **Drop files on the picture** to paste them there. Cut files go to the recycle bin of the PC they came from, once all have arrived.
-- **Copy and paste** also works while the PC can be reached before sign-in.
-- **Rights for each paired device**: see, control, clipboard and panel.
-- **Fewer hiccups**: after a power cut, a new address, a driver restart, a new refresh rate, or on a laptop that cannot keep up.
-- **Save a report** puts a file on your desktop that tells what has happened. It is not sent to anyone.
+- **One mouse for several PCs.** On the PC in the middle, start **Share mouse** for one PC, then for the next. Up to four fit, one at each side.
+- **Files over the edge.** Drag files against the edge of a shared mouse, let go on the field there, and paste them on the other PC.
+- **Controllers go along** with the shared mouse. The other PC needs the gamepad driver ViGEmBus.
+- **One window only** while you view: `Ctrl+Alt+Shift+O`.
+- **HDR**, **sharper colored text** and **your microphone** for the other PC. All three are off until you turn them on in the settings.
+- **Touch screens and pens**, with pressure and tilt.
+- **A network cable goes before Wi-Fi** whenever both PCs have one.
 
-The [README](https://github.com/NithishRamamourthy/tether#new-since-041) has every change.
+Most of this needs 0.4.9 on both PCs. The [README](https://github.com/NithishRamamourthy/tether#new-in-049) says how to use each.
 
-## Not in this release
+## Waits for the next phone and TV app
 
-- **New phone and TV apps.** They are built, but cannot install over yours until the key that signed 0.4.0 is stored on GitHub. The app lock, zoom and smoother pictures on the phone come with them.
-- HDR, pen and microphone.
+New apps are built, but cannot install over yours until the key that signed 0.4.0 is stored on GitHub. These come with them: the phone as second monitor, as TV remote and with its own screen on the PC, copy and paste between phone and PC, a phone or TV with the shared mouse, the app lock, zoom, and HDR, pen and microphone from the phone.
 
 ## Chrome or Windows warns
 
 The files are not signed, so both may warn. Compare the SHA-256 first, in PowerShell:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Tether-0.4.7-x64.msi"
+Get-FileHash "$HOME\Downloads\Tether-0.4.9-x64.msi"
 ```
 
 SUMS
