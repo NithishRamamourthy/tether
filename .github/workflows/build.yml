@@ -29,7 +29,7 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
           $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
-          cargo test --release --locked --target-dir target\portable -p media --lib -- ffmpeg_knows_every_option codec_follows_the_vendor
+          cargo test --release --locked --target-dir target\portable -p media --lib -- ffmpeg_knows_every_option codec_follows_the_vendor shaders_compile
       - uses: actions/upload-artifact@v4
         with:
           name: Tether-Windows

@@ -36,7 +36,7 @@ pub struct Output {
 impl Output {
     /// The usual output device, as it is now. The thread needs a `SoundThread`.
     pub fn read() -> Result<Self> {
-        let device = DefaultDevice::open()?.device;
+        let device = DefaultDevice::open(eRender)?.device;
         // SAFETY: live objects and valid locals.
         unsafe {
             let volume: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;

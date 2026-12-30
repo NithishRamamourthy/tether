@@ -4,6 +4,7 @@
 //! run. [`Node::pair`] makes two devices trust each other, proven by a one-time PIN shown on one
 //! and typed on the other. After that [`Node::connect`] accepts only that exact certificate.
 
+mod cable;
 pub mod control;
 pub mod discovery;
 mod error;

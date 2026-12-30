@@ -1,7 +1,7 @@
-//! BGRA to NV12 on the GPU, drawn straight into the encoder's input texture.
+//! BGRA to NV12 on the GPU, drawn straight into the encoder's input texture. Or HDR to P010.
 
 use crate::gpu::Exclusive;
-use crate::{Gpu, MediaError, Result, Size};
+use crate::{Gpu, Look, MediaError, Result, Size};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::{D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, ID3DBlob};
 use windows::Win32::Graphics::Direct3D11::*;
@@ -9,6 +9,15 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{PCSTR, s};
 
 const SHADER: &str = include_str!("convert.hlsl");
+const LOOK_SHADER: &str = include_str!("look.hlsl");
+
+/// Matches the constant buffer in look.hlsl.
+#[repr(C)]
+struct Constants {
+    half_size: [u32; 2],
+    sharp: u32,
+    hdr: u32,
+}
 
 struct Plane {
     shader: ID3D11PixelShader,
@@ -24,12 +33,26 @@ pub(super) struct Converter {
     luma: Plane,
     chroma: Plane,
     source_size: Size,
+    hdr: bool,
+    /// For look.hlsl only.
+    constants: Option<ID3D11Buffer>,
 }
 
 impl Converter {
-    /// `target` is an NV12 render target at least as large as the frames to convert.
-    pub fn new(gpu: &Gpu, source_size: Size, target: &ID3D11Texture2D) -> Result<Self> {
-        let bytecode = compile(SHADER, s!("vertex"), s!("vs_5_0"))?;
+    /// `target` is an NV12 or P010 render target at least as large as the frames to convert, or
+    /// twice as high if `look` is sharp.
+    pub fn new(gpu: &Gpu, source_size: Size, look: Look, target: &ID3D11Texture2D) -> Result<Self> {
+        let (shader, constants) = if look == Look::default() {
+            (SHADER, None)
+        } else {
+            (LOOK_SHADER, Some(constants(gpu, look, target)?))
+        };
+        let formats = if look.hdr {
+            [DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM]
+        } else {
+            [DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM]
+        };
+        let bytecode = compile(shader, s!("vertex"), s!("vs_5_0"))?;
         let mut vertex = None;
         let mut sampler = None;
         let desc = D3D11_SAMPLER_DESC {
@@ -50,14 +73,21 @@ impl Converter {
             context: gpu.context.clone(),
             vertex: created(vertex)?,
             sampler: created(sampler)?,
-            luma: plane(gpu, s!("luma"), target, DXGI_FORMAT_R8_UNORM, 1)?,
-            chroma: plane(gpu, s!("chroma"), target, DXGI_FORMAT_R8G8_UNORM, 2)?,
+            luma: plane(gpu, shader, s!("luma"), target, formats[0], 1)?,
+            chroma: plane(gpu, shader, s!("chroma"), target, formats[1], 2)?,
             source_size,
+            hdr: look.hdr,
+            constants,
         })
     }
 
     /// Queues the conversion. The GPU runs it before anything submitted later.
     pub fn convert(&self, source: &ID3D11Texture2D) -> Result<()> {
+        let format = if self.hdr {
+            DXGI_FORMAT_R16G16B16A16_FLOAT
+        } else {
+            DXGI_FORMAT_B8G8R8A8_UNORM
+        };
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: the out-parameter is a valid local.
         unsafe { source.GetDesc(&mut desc) };
@@ -66,14 +96,15 @@ impl Converter {
             height: desc.Height,
         };
         if size != self.source_size
-            || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+            || desc.Format != format
             || desc.BindFlags & D3D11_BIND_SHADER_RESOURCE.0 as u32 == 0
         {
             return Err(MediaError::Unsupported(format!(
-                "encoder input must be a {}x{} BGRA8 texture with D3D11_BIND_SHADER_RESOURCE, \
+                "encoder input must be a {}x{} texture of format {} with D3D11_BIND_SHADER_RESOURCE, \
                  got {}x{} format {} bind flags {:#x}",
                 self.source_size.width,
                 self.source_size.height,
+                format.0,
                 size.width,
                 size.height,
                 desc.Format.0,
@@ -94,6 +125,9 @@ impl Converter {
             context.VSSetShader(&self.vertex, None);
             context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
             context.PSSetShaderResources(0, Some(&[view]));
+            if let Some(constants) = &self.constants {
+                context.PSSetConstantBuffers(0, Some(&[Some(constants.clone())]));
+            }
             for plane in [&self.luma, &self.chroma] {
                 context.OMSetRenderTargets(Some(&[Some(plane.target.clone())]), None);
                 context.RSSetViewports(Some(&[plane.viewport]));
@@ -106,14 +140,43 @@ impl Converter {
     }
 }
 
+fn constants(gpu: &Gpu, look: Look, target: &ID3D11Texture2D) -> Result<ID3D11Buffer> {
+    let mut size = D3D11_TEXTURE2D_DESC::default();
+    let mut buffer = None;
+    // SAFETY: a live texture and a valid out-parameter.
+    unsafe { target.GetDesc(&mut size) };
+    let constants = Constants {
+        half_size: [size.Width, size.Height / 2],
+        sharp: look.sharp.into(),
+        hdr: look.hdr.into(),
+    };
+    let desc = D3D11_BUFFER_DESC {
+        ByteWidth: size_of::<Constants>() as u32,
+        Usage: D3D11_USAGE_IMMUTABLE,
+        BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+        ..Default::default()
+    };
+    let data = D3D11_SUBRESOURCE_DATA {
+        pSysMem: (&raw const constants).cast(),
+        ..Default::default()
+    };
+    // SAFETY: the data is as large as the description says and outlives the call.
+    unsafe {
+        gpu.device
+            .CreateBuffer(&desc, Some(&data), Some(&mut buffer))?
+    };
+    created(buffer)
+}
+
 fn plane(
     gpu: &Gpu,
+    source: &str,
     entry: PCSTR,
     texture: &ID3D11Texture2D,
     format: DXGI_FORMAT,
     subsampling: u32,
 ) -> Result<Plane> {
-    let bytecode = compile(SHADER, entry, s!("ps_5_0"))?;
+    let bytecode = compile(source, entry, s!("ps_5_0"))?;
     let mut shader = None;
     let mut target = None;
     let mut size = D3D11_TEXTURE2D_DESC::default();
@@ -177,4 +240,20 @@ pub(crate) fn compile(source: &str, entry: PCSTR, target: PCSTR) -> Result<Vec<u
 /// Unwraps a D3D11 out-parameter after its call succeeded.
 pub(crate) fn created<T>(object: Option<T>) -> Result<T> {
     object.ok_or_else(|| MediaError::Unsupported("D3D11 created no object".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Needs no graphics card.
+    #[test]
+    fn shaders_compile() {
+        for source in [SHADER, LOOK_SHADER] {
+            for entry in [s!("luma"), s!("chroma")] {
+                compile(source, entry, s!("ps_5_0")).unwrap();
+            }
+            compile(source, s!("vertex"), s!("vs_5_0")).unwrap();
+        }
+    }
 }

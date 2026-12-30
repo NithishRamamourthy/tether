@@ -7,6 +7,8 @@
     <!-- To hear PCs announce themselves. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- For the low-latency mode of Wi-Fi. -->
+    <!-- Only asked for when the PC should hear this device. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- To ask for the finger or face of the owner. -->
@@ -19,6 +21,7 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- The identity must never leave this device, so nothing is backed up. -->
     <application

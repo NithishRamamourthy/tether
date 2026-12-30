@@ -8,6 +8,7 @@ use std::fmt::Write;
 use std::time::Duration;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::IAudioClient;
+use windows::Win32::Media::Audio::eRender;
 use windows::Win32::System::Com::CLSCTX_ALL;
 use windows::Win32::System::Threading::*;
 use windows::core::{PWSTR, Result};
@@ -20,7 +21,7 @@ pub fn run() -> String {
         let programs = scope.spawn(|| listen(programs::open));
         let device = scope.spawn(|| {
             listen(|| {
-                let device = DefaultDevice::open()?.device;
+                let device = DefaultDevice::open(eRender)?.device;
                 // SAFETY: a live object.
                 unsafe { device.Activate(CLSCTX_ALL, None) }
             })

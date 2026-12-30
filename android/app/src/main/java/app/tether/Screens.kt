@@ -615,6 +615,7 @@ private fun PictureSettings() {
     ) { choices.mbps = it }
     Choice("Pictures per second", listOf(0 to "As the screen", 60 to "60", 30 to "30"), choices.fps) { choices.fps = it }
     Switch("Sound", "Play the PC's sound here", choices.sound) { choices.sound = it }
+    Switch("HDR", "When the PC's screen shows HDR and this one can too", choices.hdr) { choices.hdr = it }
     Switch("Measurements", "Show the delay while you play", choices.measure) { choices.measure = it }
     Switch("Last picture", "Keep what was on the PC's screen, on this device only", choices.keepPicture) {
         choices.keepPicture = it

@@ -173,6 +173,8 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Both machines need the same kit: the session protocol was version 3 then (`tether-session/3`), and is 5 now, which still talks to older ones.
 
 **Protocol and network**
+- What a viewer asks for (`Control::Look`) and what a host can take (`Control::Abilities`) goes over the control stream, and only from `tether-session/5` on. `InputEvent::Touch`, `Pen` and `PenAt` make an older host drop the whole packet, so they are sent only after `Abilities`.
+- `cable.rs` gives addresses on a cable a head start of 150 ms. Android shares USB as an ordinary network.
 - A datagram is at most 1200 bytes, to fit Tailscale's 1280 MTU.
 - Each direction needs its own `Secret` and exactly one `Sealer`, or nonces repeat.
 - `Joiner` returns frames in completion order, not id order, and cannot see a frame of which nothing arrived.
@@ -182,6 +184,11 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Do not poll a UDP socket with a short timeout: Windows can lose the packet that arrives just then.
 - The user's keys are encrypted for the signed-in Windows user (DPAPI). The service's agent has its own copy in `%ProgramData%\Tether`, protected by that folder's access list (`app/src/vault.rs`).
 - TLS uses `aws-lc-rs` for post-quantum key exchange; media packets and pairing proofs use `ring`.
+
+**HDR and sharp colours**
+- A stream describes itself: P010 with PQ is HDR, and a picture at least twice as high as stated has two halves (`encode/look.hlsl`, put together in `present.hlsl`). Nothing else says so.
+- With HDR the capture is linear 16-bit floats, where 1 is 80 nits. One capture serves all viewers, so a single viewer without HDR turns it off for all (`hub.rs`).
+- If the encoder refuses a look, the host goes on without it and tells the viewer (`Shared::refuse_look`).
 
 **Clipboard, matching, service**
 - On a session's connection, every incoming two-way stream after the control stream belongs to the host's clipboard. Nothing else may call `accept_bi`.

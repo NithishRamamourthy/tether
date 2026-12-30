@@ -66,8 +66,12 @@ class Choices(private val store: SharedPreferences) {
     /** A tap clicks where it lands, instead of moving the mouse like a trackpad. */
     var direct by flag("direct", false)
 
+    /** Every finger touches the PC's screen itself, if the PC can do that. */
+    var fingers by flag("fingers", false)
+
     /** The PC's screen gets the size of this TV while it is shown here. */
     var match by flag("match", false)
+    var hdr by flag("hdr", false)
 
     /** How far a stick has to go before it counts. */
     var dead by number("dead", 0f)
@@ -185,6 +189,21 @@ object Model {
 
     /** Which screen of the PC is shown, counted from zero, and how many there are. */
     var displays by mutableStateOf(0 to 1)
+
+    /** The PC takes fingers and pens, and not only a mouse. */
+    var touches by mutableStateOf(false)
+
+    /** The PC has a virtual microphone, which this device's can speak through. */
+    var hears by mutableStateOf(false)
+
+    /** It does so now. Never by itself, so it is off again after each session. */
+    var speaks by mutableStateOf(false)
+        private set
+
+    fun speak(on: Boolean) {
+        speaks = on
+        Core.speak(on)
+    }
 
     /** Only a part of the PC's screen is seen, but larger. */
     var zoomed by mutableStateOf(false)
@@ -333,6 +352,12 @@ object Model {
             "panel-state" -> PanelModel.state(news[1], news.getOrElse(2) { "" })
             "size" -> picture = news[1].toInt() to news[2].toInt()
             "displays" -> displays = news[1].toInt() to news[2].toInt()
+            "abilities" -> {
+                touches = news[1] == "1"
+                hears = news[2] == "1"
+                // After a pause the connection is a new one.
+                if (speaks) Core.speak(hears)
+            }
             "shown" -> status = null
             "lost-connection" -> status = "Connection lost, trying again"
             "note" -> note = news[1]
@@ -370,6 +395,9 @@ object Model {
         problem = null
         note = null
         displays = 0 to 1
+        touches = false
+        hears = false
+        speaks = false
         zoomed = false
         typing = false
         panel = false

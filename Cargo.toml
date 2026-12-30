@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/android", "crates/app", "crates/audio", "crates/clipboard", "crates/host", "crates/input", "crates/media", "crates/monitor", "crates/mouse", "crates/net", "crates/panel", "crates/proto", "crates/stream", "crates/viewer", "tools/bench"]
 
 [workspace.package]
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
 publish = false
 license = "MIT"
@@ -80,9 +80,11 @@ features = [
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_System_Variant",
+  "Win32_UI_Controls",
   "Win32_UI_HiDpi",
   "Win32_UI_Input",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Input_Pointer",
   "Win32_UI_Input_XboxController",
   "Win32_System_Registry",
   "Win32_UI_Shell",

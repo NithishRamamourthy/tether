@@ -140,7 +140,7 @@ fn a_hidden_window_is_missing_on_the_screen() {
     let corner = display.rect().unwrap();
     let rect = own.number().rect().unwrap();
     let (x, y) = (rect.left - corner.left + 80, rect.top - corner.top + 60);
-    let mut view = View::of(&display).unwrap();
+    let mut view = View::of(&display, false).unwrap();
     let gpu = view.gpu().clone();
     // Whether our colour is there within a moment, after `hide`.
     let mut seen = |hide: bool, wanted: bool| {

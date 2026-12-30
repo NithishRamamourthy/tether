@@ -2,7 +2,7 @@
 
 use crate::Options;
 use media::hub::View;
-use media::{Display, Window};
+use media::{Display, Look, Window};
 use net::DeviceId;
 use net::media::MediaSender;
 use proto::wire::{Control, Start};
@@ -35,6 +35,8 @@ pub struct Shared {
     pub display: Mutex<Option<RECT>>,
     /// The index of the display to stream, which the viewer can change.
     chosen: AtomicU32,
+    /// What the viewer has asked for, and what turned out not to work here.
+    look: Mutex<(Look, Look)>,
 }
 
 impl Deref for Shared {
@@ -63,15 +65,35 @@ impl Shared {
             same_machine,
             display: Mutex::default(),
             chosen,
+            look: Mutex::default(),
         }
     }
 
     /// The pictures to stream.
-    pub fn view(&self) -> media::Result<View> {
+    pub fn view(&self, hdr: bool) -> media::Result<View> {
         match self.shown.window {
             Some(window) => View::of_window(window),
-            None => View::of(&self.source()?),
+            None => View::of(&self.source()?, hdr),
         }
+    }
+
+    pub fn look(&self) -> Look {
+        let (wanted, refused) = *lock(&self.look);
+        Look {
+            hdr: wanted.hdr && !refused.hdr,
+            sharp: wanted.sharp && !refused.sharp,
+        }
+    }
+
+    pub fn set_look(&self, wanted: Look) {
+        lock(&self.look).0 = wanted;
+    }
+
+    /// The hardware cannot do this, so go on without.
+    pub fn refuse_look(&self, look: Look) {
+        let refused = &mut lock(&self.look).1;
+        refused.hdr |= look.hdr;
+        refused.sharp |= look.sharp;
     }
 
     /// Where the picture is on the desktop.

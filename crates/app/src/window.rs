@@ -894,6 +894,18 @@ impl App {
             &mut settings.av1,
             &[(false, "HEVC".into()), (true, "AV1".into())],
         );
+        switch(
+            ui,
+            "HDR",
+            "When both screens show HDR. Needs HEVC, and Tether 0.4.8 on both devices.",
+            &mut settings.hdr,
+        );
+        switch(
+            ui,
+            "Sharper colored text",
+            "Twice the work for both graphics cards, so more delay.",
+            &mut settings.sharp_colors,
+        );
         choice(
             ui,
             "Display mode",
@@ -912,6 +924,12 @@ impl App {
             "Sound",
             "Plays the other device's sound here.",
             &mut settings.sound,
+        );
+        switch(
+            ui,
+            "Microphone",
+            "Programs on the other device hear you. Needs Steam's virtual microphone there.",
+            &mut settings.microphone,
         );
         switch(
             ui,

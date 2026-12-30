@@ -344,10 +344,55 @@ pub enum InputEvent {
     /// One character that was typed on a keyboard without scan codes, such as a phone's. Only
     /// for sessions that allow it.
     Text(char),
+    /// A finger on the picture, with a place as in `MoveTo` but an eighth as fine. This and the
+    /// pen only for hosts with that ability, see [`Control::Abilities`].
+    Touch {
+        /// Below [`InputEvent::FINGERS`], and the same until the finger is lifted.
+        finger: u8,
+        phase: Phase,
+        x: u16,
+        y: u16,
+    },
+    /// How a pen is held. Counts from the `PenAt` that follows.
+    Pen(Pen),
+    PenAt {
+        x: u16,
+        y: u16,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Phase {
+    Down,
+    Move,
+    Up,
+    /// It was no touch after all, for example the palm of a hand.
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pen {
+    /// Near enough to be seen, or touching.
+    pub near: bool,
+    pub down: bool,
+    /// Its button is pressed.
+    pub barrel: bool,
+    pub eraser: bool,
+    /// At most [`Pen::MAX_PRESSURE`].
+    pub pressure: u16,
+    /// Degrees to the right and towards the user, from -90 to 90.
+    pub tilt: (i8, i8),
+}
+
+impl Pen {
+    pub const MAX_PRESSURE: u16 = 1024;
 }
 
 impl InputEvent {
     pub const PADS: usize = 4;
+    /// Windows takes no more at once.
+    pub const FINGERS: usize = 10;
 
     /// Every event is this long, so a packet's event count follows from its length.
     pub const LEN: usize = 5;
@@ -371,6 +416,24 @@ impl InputEvent {
                 let [a, b, c, d] = u32::from(c).to_be_bytes();
                 [10, a, b, c, d]
             }
+            Self::Touch {
+                finger,
+                phase,
+                x,
+                y,
+            } => {
+                let what = u32::from(finger & 15) << 28 | (phase as u32) << 26;
+                let place = u32::from(x >> 3) << 13 | u32::from(y >> 3);
+                let [a, b, c, d] = (what | place).to_be_bytes();
+                [11, a, b, c, d]
+            }
+            Self::Pen(pen) => {
+                let bits = [pen.near, pen.down, pen.barrel, pen.eraser];
+                let bits = bits.iter().fold(0, |bits, &on| bits << 1 | u16::from(on));
+                let [a, b] = (bits << 12 | pen.pressure.min(Pen::MAX_PRESSURE)).to_be_bytes();
+                [12, a, b, pen.tilt.0 as u8, pen.tilt.1 as u8]
+            }
+            Self::PenAt { x, y } => pair(13, x.to_be_bytes(), y.to_be_bytes()),
             Self::Pad { pad, change } => match change {
                 PadChange::Buttons(buttons) => {
                     let [high, low] = buttons.to_be_bytes();
@@ -452,6 +515,49 @@ impl InputEvent {
                 .filter(|c| !c.is_control())
                 .map(Self::Text)
                 .ok_or(ProtoError::Malformed)?,
+            11 => {
+                let bits = r.u32()?;
+                let finger = (bits >> 28) as u8;
+                if usize::from(finger) >= Self::FINGERS {
+                    return Err(ProtoError::Malformed);
+                }
+                // So that the last place is the very edge again.
+                let place = |bits: u32| {
+                    let bits = (bits & 0x1fff) as u16;
+                    bits << 3 | bits >> 10
+                };
+                Self::Touch {
+                    finger,
+                    phase: match bits >> 26 & 3 {
+                        0 => Phase::Down,
+                        1 => Phase::Move,
+                        2 => Phase::Up,
+                        _ => Phase::Cancel,
+                    },
+                    x: place(bits >> 13),
+                    y: place(bits),
+                }
+            }
+            12 => {
+                let (bits, tilt) = (r.u16()?, (r.u8()? as i8, r.u8()? as i8));
+                let pressure = bits & 0xfff;
+                let is_tilt = |angle: i8| (-90..=90).contains(&angle);
+                if pressure > Pen::MAX_PRESSURE || !is_tilt(tilt.0) || !is_tilt(tilt.1) {
+                    return Err(ProtoError::Malformed);
+                }
+                Self::Pen(Pen {
+                    near: bits & 1 << 15 != 0,
+                    down: bits & 1 << 14 != 0,
+                    barrel: bits & 1 << 13 != 0,
+                    eraser: bits & 1 << 12 != 0,
+                    pressure,
+                    tilt,
+                })
+            }
+            13 => Self::PenAt {
+                x: r.u16()?,
+                y: r.u16()?,
+            },
             _ => return Err(ProtoError::Malformed),
         })
     }
@@ -611,6 +717,20 @@ pub enum Control {
     },
     /// Viewer to host: show this one of them.
     Show(u8),
+    /// Viewer to host: what else its pictures may have from now on. Without this, neither.
+    Look {
+        /// 10-bit HDR, when the host's display shows that.
+        hdr: bool,
+        /// Colours in the full resolution.
+        sharp: bool,
+    },
+    /// Host to viewer: what else it takes from now on.
+    Abilities {
+        /// Fingers and pens.
+        touch: bool,
+        /// The viewer's microphone.
+        microphone: bool,
+    },
     /// From a newer version. Ignore it.
     Unknown,
 }
@@ -678,6 +798,10 @@ impl Control {
                 }
             }
             Self::Show(index) => out.extend([11, *index]),
+            Self::Look { hdr, sharp } => out.extend([12, u8::from(*hdr) | u8::from(*sharp) << 1]),
+            Self::Abilities { touch, microphone } => {
+                out.extend([13, u8::from(*touch) | u8::from(*microphone) << 1]);
+            }
             Self::Unknown => out.push(0),
         }
         out
@@ -758,6 +882,20 @@ impl Control {
                 Self::Displays { shown, sizes }
             }
             11 => Self::Show(r.u8()?),
+            12 => {
+                let bits = r.u8()?;
+                Self::Look {
+                    hdr: bits & 1 != 0,
+                    sharp: bits & 2 != 0,
+                }
+            }
+            13 => {
+                let bits = r.u8()?;
+                Self::Abilities {
+                    touch: bits & 1 != 0,
+                    microphone: bits & 2 != 0,
+                }
+            }
             _ => return Ok(Self::Unknown),
         };
         r.end()?;
@@ -799,6 +937,35 @@ mod tests {
             any::<char>()
                 .prop_filter("typed", |c| !c.is_control())
                 .prop_map(InputEvent::Text),
+            (0..InputEvent::FINGERS as u8, 0u8..4, any::<(u16, u16)>()).prop_map(
+                |(finger, phase, (x, y))| {
+                    let phases = [Phase::Down, Phase::Move, Phase::Up, Phase::Cancel];
+                    // As fine as it travels.
+                    let [x, y] = [x, y].map(|at| at & !7 | at >> 13);
+                    InputEvent::Touch {
+                        finger,
+                        phase: phases[usize::from(phase)],
+                        x,
+                        y,
+                    }
+                }
+            ),
+            (
+                any::<[bool; 4]>(),
+                0..=Pen::MAX_PRESSURE,
+                (-90i8..=90, -90i8..=90)
+            )
+                .prop_map(|([near, down, barrel, eraser], pressure, tilt)| {
+                    InputEvent::Pen(Pen {
+                        near,
+                        down,
+                        barrel,
+                        eraser,
+                        pressure,
+                        tilt,
+                    })
+                }),
+            any::<(u16, u16)>().prop_map(|(x, y)| InputEvent::PenAt { x, y }),
             any::<(u16, u16)>().prop_map(|(x, y)| InputEvent::MoveTo { x, y }),
             any::<(i16, i16)>().prop_map(|(dx, dy)| InputEvent::MoveBy { dx, dy }),
             any::<(bool, i16)>()
@@ -996,6 +1163,14 @@ mod tests {
                 sizes: vec![(2560, 1440), (1920, 1080)],
             },
             Control::Show(1),
+            Control::Abilities {
+                touch: true,
+                microphone: false,
+            },
+            Control::Look {
+                hdr: false,
+                sharp: true,
+            },
             Control::Rumble {
                 pad: 3,
                 large: 255,

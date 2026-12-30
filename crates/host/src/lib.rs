@@ -14,6 +14,7 @@ mod cursor;
 pub mod desktop;
 mod dismiss;
 mod error;
+mod hearing;
 mod held;
 pub mod matching;
 mod receive;
@@ -30,7 +31,7 @@ pub use dismiss::Dismiss;
 pub use error::{HostError, Result};
 pub use window::WindowShare;
 
-use media::Display;
+use media::{Display, Look};
 use monitor::Mode;
 use net::media::Role;
 use net::{ConnectionError, DeviceId, Session, control};
@@ -289,6 +290,14 @@ async fn stream(
         let _ = say.send(displays);
     }
     let allowed = !shared.options.view_only && shared.shown.window.is_none();
+    if session.more && allowed {
+        let _ = say.send(Control::Abilities {
+            touch: true,
+            microphone: tokio::task::spawn_blocking(audio::microphone::is_installed)
+                .await
+                .unwrap_or(false),
+        });
+    }
     // Reading a message must not be cut short, so this one future lives as long as the stream.
     let requests = listen(&mut session.control.1, allowed, &shared, &say);
     tokio::pin!(requests);
@@ -345,6 +354,7 @@ async fn listen(
     while let Ok(message) = control::receive(stream).await {
         match message {
             Control::SecureAttention if allowed => desktop::secure_attention(),
+            Control::Look { hdr, sharp } => shared.set_look(Look { hdr, sharp }),
             Control::Show(index) => {
                 shared.choose(index);
                 if let Some(displays) = shared.displays() {

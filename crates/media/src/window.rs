@@ -161,7 +161,7 @@ impl WindowCapturer {
         let news = Arc::new(News::default());
         let running = Running::start(&item, &device, size, &news)?;
         Ok(Self {
-            texture: create_texture(&gpu.device, size)?,
+            texture: create_texture(&gpu.device, size, false)?,
             gpu: gpu.clone(),
             window,
             device,
@@ -201,7 +201,7 @@ impl WindowCapturer {
                 // capture begins with one.
                 self.changing = None;
                 self.running = Running::start(&self.item, &self.device, size, &self.news)?;
-                self.texture = create_texture(&self.gpu.device, size)?;
+                self.texture = create_texture(&self.gpu.device, size, false)?;
                 self.size = size;
                 return Ok(CaptureEvent::Resized(size));
             }
@@ -260,6 +260,7 @@ impl WindowCapturer {
             let id = self.next_id;
             self.next_id += 1;
             return Ok(CaptureEvent::Frame(CapturedFrame {
+                hdr: false,
                 texture: self.texture.clone(),
                 size,
                 id,

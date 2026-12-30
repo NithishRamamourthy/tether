@@ -18,6 +18,7 @@ mod pads;
 mod paint;
 pub mod panel;
 mod render;
+mod speech;
 pub mod stats;
 mod window;
 
@@ -31,7 +32,7 @@ use input::cursor::Cursor;
 use media::clock::{self, Ns};
 use media::handoff::Handoff;
 use media::present::PresentMode;
-use media::{EncodedFrame, FrameTimes, Gpu, Size};
+use media::{Display, EncodedFrame, FrameTimes, Gpu, Size};
 use net::media::Role;
 use net::{DeviceId, Node, Session, control};
 use panel::Panel;
@@ -96,6 +97,13 @@ pub struct Options {
     /// Let the host's display have this one's size and refresh rate meanwhile. Has no effect
     /// together with `second_monitor`.
     pub match_display: bool,
+    /// Let the host's programs hear this machine's microphone, if it has a virtual one.
+    pub microphone: bool,
+    /// Ask for HDR, if this display shows it.
+    pub hdr: bool,
+    /// Ask for colours in the full resolution, which makes coloured text sharper. The host's
+    /// graphics card then has twice as many pixels to compress.
+    pub sharp: bool,
     /// Take the time once the GPU has finished each frame. For measuring only.
     pub wait_gpu: bool,
     /// Stop this long after the first frame.
@@ -130,6 +138,9 @@ impl Default for Options {
             clipboard: true,
             second_monitor: false,
             match_display: false,
+            microphone: false,
+            hdr: false,
+            sharp: false,
             wait_gpu: false,
             length: None,
             csv: None,
@@ -185,6 +196,8 @@ struct Viewer {
     error: Mutex<Option<ViewerError>>,
     /// The window is out of the way, and nothing is sent either way.
     paused: AtomicBool,
+    /// The host takes fingers and pens.
+    takes_touch: AtomicBool,
     stopping: AtomicBool,
     stop: Notify,
     /// The user wants Ctrl+Alt+Del to be pressed on the host.
@@ -366,6 +379,7 @@ pub fn run(
         ended: Mutex::default(),
         error: Mutex::default(),
         paused: AtomicBool::new(false),
+        takes_touch: AtomicBool::new(false),
         stopping: AtomicBool::new(false),
         stop: Notify::new(),
         attention: Notify::new(),
@@ -589,6 +603,17 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
             _ => return Err(net::Error::Protocol.into()),
         }
     };
+    let look = Control::Look {
+        hdr: options.hdr && Display::find(options.display).is_ok_and(|display| display.is_hdr()),
+        sharp: options.sharp,
+    };
+    let usual = Control::Look {
+        hdr: false,
+        sharp: false,
+    };
+    if session.more && look != usual {
+        control::send(&mut session.control.0, &look).await?;
+    }
     let (sender, receiver) = net::media::open(&session, Role::Viewer, Some(port))?;
     if let Some(sound) = &viewer.sound {
         lock(sound).new_connection();
@@ -638,6 +663,7 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
     link.stop();
     reader.abort();
     viewer.panel.set_choice(None);
+    viewer.takes_touch.store(false, Relaxed);
     *lock(&viewer.link) = None;
     viewer.host_cursor_is(None);
     // The host counts from the start again.
@@ -657,8 +683,8 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
 }
 
 async fn watch(
-    viewer: &Viewer,
-    link: &Link,
+    viewer: &Arc<Viewer>,
+    link: &Arc<Link>,
     connection: &net::Connection,
     to_host: &mut net::SendStream,
     messages: &mut mpsc::Receiver<Control>,
@@ -704,6 +730,16 @@ async fn watch(
                 Some(Control::Displays { shown, sizes }) => {
                     let count = sizes.len() as u8;
                     viewer.panel.set_choice((count > 1).then_some((shown, count)));
+                }
+                Some(Control::Abilities { touch, microphone }) => {
+                    viewer.takes_touch.store(touch, Relaxed);
+                    if viewer.options.microphone && !viewer.options.view_only {
+                        if microphone {
+                            speech::start(viewer.clone(), link.clone())?;
+                        } else {
+                            viewer.notice(speech::NOWHERE);
+                        }
+                    }
                 }
                 Some(Control::Rumble { pad, large, small }) => {
                     viewer.pads.rumble(pad, (large, small));

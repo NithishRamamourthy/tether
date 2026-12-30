@@ -65,6 +65,8 @@ On **Home**, choose what the other machine is for, then **Start**:
 - **Second monitor**: this screen becomes an extra display of the other machine.
 - **Control**: see and use the other machine's screen.
 
+A touch screen or pen here also works there. The settings have switches for HDR, sharper colored text and your microphone.
+
 Files dropped on the picture are pasted at that place. Files that you cut go to the recycle bin of the machine they came from, once all of them have arrived.
 
 **Pause** gives each machine its own mouse and keyboard back, and **Resume** goes on where you were. A paused video window waits in the taskbar. Meanwhile both machines may turn their screens off and sleep, as usual.
@@ -98,7 +100,11 @@ The measurements in the picture are from one laptop viewing itself.
 
 ![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
 
-**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. Pinch the picture to zoom in on it. If the PC has several screens, the menu switches between them. The app follows the light or dark mode of the phone.
+**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. Pinch the picture to zoom in on it. If the PC has several screens, the menu switches between them.
+
+Under **Touch** in that menu, **Fingers** passes every finger on, as if the PC had a touch screen. A pen like the S Pen always works as a pen, with pressure and tilt. **Microphone** lets programs on the PC hear the phone.
+
+With a USB cable there is less delay than on Wi-Fi: plug the phone in, turn on **USB tethering** in Android's settings, and start. Tether prefers a cable whenever there is one, also between PCs. While that is on, the PC may use the phone's mobile data. The app follows the light or dark mode of the phone.
 
 Tether asks for your finger, face or the phone's code when you open it, and again after five minutes away. **App lock** in the settings turns that off. A phone without a screen lock is not asked.
 
@@ -203,7 +209,10 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - A PC without any screen can only be seen if Tether's display driver is installed on it.
 - Without access before sign-in, a locked machine shows its wallpaper at most: the picture stands still when Windows asks for the PIN or password, and Tether then says so. Turn on **Reach this device before sign-in** on that machine to unlock it from afar.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.
-- No HDR.
+- HDR needs HEVC, and a screen on both sides that shows it. While another device without HDR views the same screen, nobody gets it. It has not been tried on real screens yet.
+- **Sharper colored text** is for viewing on Windows. Both graphics cards then handle twice as many pixels, which takes longer.
+- The microphone needs Steam's virtual one on the PC that should hear you.
+- HDR, sharper text, touch, pen and microphone need Tether 0.4.8 on both devices.
 
 ## Build it yourself
 
