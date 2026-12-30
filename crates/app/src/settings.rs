@@ -11,6 +11,8 @@ use std::path::Path;
 const FILE: &str = "settings.txt";
 const ADDRESS: &str = "address.";
 const NAME: &str = "name.";
+/// Begins like [`SHARE`], because whoever shares the screen has to know it.
+const NOT: &str = "share_not.";
 const SEEN: &str = "seen.";
 const KIND: &str = "kind.";
 const SIDE: &str = "side.";
@@ -38,6 +40,24 @@ const SIDES: [(&str, Side); 4] = [
     ("right", Side::Right),
     ("above", Side::Above),
     ("below", Side::Below),
+];
+
+/// What a paired device may do here. All of it, until the user forbids it that device.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Right {
+    /// See the screen.
+    See,
+    /// Use the mouse and keyboard, and change things from the panel.
+    Control,
+    Clipboard,
+    Panel,
+}
+
+const RIGHTS: [(&str, Right); 4] = [
+    ("see", Right::See),
+    ("control", Right::Control),
+    ("clipboard", Right::Clipboard),
+    ("panel", Right::Panel),
 ];
 
 fn word<T: PartialEq>(all: &[(&'static str, T)], one: &T) -> String {
@@ -85,6 +105,8 @@ pub struct Settings {
     pub share_mouse_push: bool,
     /// The shared mouse stays in a game that fills the screen.
     pub share_mouse_games: bool,
+    /// What single devices may not do, although others may.
+    pub share_not: BTreeMap<String, Vec<Right>>,
     pub tray: bool,
     /// Where each paired device was last found, for networks where discovery cannot reach.
     pub addresses: BTreeMap<String, Vec<SocketAddr>>,
@@ -125,6 +147,7 @@ impl Default for Settings {
             share_panel: true,
             share_mouse_push: true,
             share_mouse_games: true,
+            share_not: BTreeMap::new(),
             tray: true,
             addresses: BTreeMap::new(),
             names: BTreeMap::new(),
@@ -209,6 +232,15 @@ impl Settings {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
                         let addresses = value.split(',').filter_map(|a| a.parse().ok()).collect();
                         all.addresses.insert(id.into(), addresses);
+                    } else if let Some(id) = name.strip_prefix(NOT) {
+                        // A word from a newer version forbids something that does not exist here.
+                        let not: Vec<_> = value
+                            .split(',')
+                            .filter_map(|word| meaning(&RIGHTS, word))
+                            .collect();
+                        if !not.is_empty() {
+                            all.share_not.insert(id.into(), not);
+                        }
                     } else if let Some(id) = name.strip_prefix(NAME) {
                         all.names.insert(id.into(), value.into());
                     } else if let Some(id) = name.strip_prefix(SEEN) {
@@ -260,6 +292,10 @@ impl Settings {
         ] {
             text += &format!("{key} = {value}\n");
         }
+        for (id, not) in &self.share_not {
+            let not: Vec<String> = not.iter().map(|right| word(&RIGHTS, right)).collect();
+            text += &format!("{NOT}{id} = {}\n", not.join(","));
+        }
         for (id, addresses) in &self.addresses {
             let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
             text += &format!("{ADDRESS}{id} = {}\n", addresses.join(","));
@@ -297,6 +333,43 @@ impl Settings {
         }
     }
 
+    /// Whether a paired device may do this: if all may, and it is not forbidden to this one.
+    pub fn allows(&self, id: DeviceId, right: Right) -> bool {
+        let everyone = match right {
+            Right::See => self.share,
+            Right::Control => !self.share_view_only,
+            Right::Clipboard => self.share_clipboard,
+            Right::Panel => self.share_panel,
+        };
+        everyone && !self.forbids(id, right)
+    }
+
+    /// Whether this is forbidden to this device, whatever others may.
+    pub fn forbids(&self, id: DeviceId, right: Right) -> bool {
+        let not = self.share_not.get(&id.to_string());
+        not.is_some_and(|not| not.contains(&right))
+    }
+
+    /// Allows or forbids something to one device.
+    pub fn set_right(&mut self, id: DeviceId, right: Right, on: bool) {
+        let id = id.to_string();
+        let not = self.share_not.entry(id.clone()).or_default();
+        not.retain(|other| *other != right);
+        if !on {
+            not.push(right);
+        }
+        if not.is_empty() {
+            self.share_not.remove(&id);
+        }
+    }
+
+    /// Whether a device that is here now must go, because it may do less than when it came.
+    pub fn takes_from(&self, old: &Self, id: DeviceId) -> bool {
+        RIGHTS
+            .iter()
+            .any(|&(_, right)| old.allows(id, right) && !self.allows(id, right))
+    }
+
     /// What concerns the shared mouse on this device.
     pub fn mouse_options(&self) -> mouse::Options {
         mouse::Options {
@@ -325,6 +398,7 @@ impl Settings {
         self.seen.remove(&id);
         self.kinds.remove(&id);
         self.sides.remove(&id);
+        self.share_not.remove(&id);
         if self.mouse_with.as_ref() == Some(&id) {
             self.mouse_with = None;
         }
@@ -424,6 +498,7 @@ mod tests {
             share_panel: false,
             share_mouse_push: false,
             share_mouse_games: false,
+            share_not: [("ab".into(), vec![Right::Control, Right::Panel])].into(),
             tray: false,
             addresses: BTreeMap::new(),
             names: [("ab".into(), "My = PC é".into())].into(),
@@ -486,6 +561,29 @@ mod tests {
         assert_eq!(own, expected);
         assert!(!own.addresses.contains_key("x"));
         assert!(!theirs.share_text().contains("vsync"));
+    }
+
+    #[test]
+    fn a_right_counts_if_everyone_has_it_and_the_device_keeps_it() {
+        let [tv, laptop] = ["ab", "cd"].map(|id| id.repeat(32).parse().unwrap());
+        let mut settings = Settings::default();
+        let before = settings.clone();
+        settings.set_right(tv, Right::Control, false);
+        settings.set_right(tv, Right::Control, false);
+        assert!(!settings.allows(tv, Right::Control) && settings.allows(tv, Right::See));
+        assert!(settings.allows(laptop, Right::Control));
+        assert!(settings.takes_from(&before, tv) && !settings.takes_from(&before, laptop));
+        assert!(!before.takes_from(&settings, tv));
+        // The part that runs before sign-in learns of it, and forgets it again.
+        let mut agent = Settings::default();
+        agent.share_like(&settings.share_text());
+        assert!(!agent.allows(tv, Right::Control));
+        settings.set_right(tv, Right::Control, true);
+        assert_eq!(settings, before);
+        agent.share_like(&settings.share_text());
+        assert!(agent.allows(tv, Right::Control));
+        settings.share_view_only = true;
+        assert!(!settings.allows(laptop, Right::Control));
     }
 
     #[test]

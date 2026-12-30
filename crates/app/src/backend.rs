@@ -8,7 +8,7 @@ pub mod why;
 
 use crate::deck::{Rights, User};
 use crate::mice::{self, Mice};
-use crate::settings::{Purpose, Settings};
+use crate::settings::{Purpose, Right, Settings};
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name};
 use away::Away;
@@ -233,6 +233,15 @@ impl Backend {
             std::mem::replace(&mut *settings, new.clone())
         };
         self.shared.save(&new);
+        // What a device has lost must not go on until its session ends by itself.
+        let viewer = self.state().viewed_by.as_ref().map(|device| device.id);
+        if viewer.is_some_and(|id| new.takes_from(&old, id)) {
+            self.shared.dismiss.notify_waiters();
+        }
+        let mouse = self.shared.mice.now().map(|mouse| mouse.id);
+        if mouse.is_some_and(|id| new.takes_from(&old, id)) {
+            self.shared.mice.stop();
+        }
         if old.share_text() != new.share_text() && self.tell_agent() {
             return;
         }
@@ -743,24 +752,25 @@ impl Shared {
             }
             state.read_wakeable();
         });
-        let options = || {
+        let options = |id| {
             let settings = lock(&self.settings);
-            host::Options {
+            settings.allows(id, Right::See).then(|| host::Options {
                 display: settings.share_display,
                 max_fps: settings.share_fps,
                 max_mbps: settings.share_mbps,
-                view_only: settings.share_view_only,
-                clipboard: settings.share_clipboard,
+                view_only: !settings.allows(id, Right::Control),
+                clipboard: settings.allows(id, Right::Clipboard),
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
                 shut_out: self.shut_out.clone(),
-            }
+            })
         };
         let rights = {
             let shared = self.clone();
             move |id| {
                 let settings = lock(&shared.settings);
-                let (allowed, view_only) = (settings.share_panel, settings.share_view_only);
+                let allowed = settings.allows(id, Right::Panel);
+                let view_only = !settings.allows(id, Right::Control);
                 drop(settings);
                 let known = lock(&shared.state).devices.iter().any(|d| d.id == id);
                 (allowed && known).then_some(Rights { view_only })
@@ -774,11 +784,12 @@ impl Shared {
         let share_mouse = {
             let (shared, own) = (self.clone(), node.id());
             move |link: net::Mouse| {
-                let settings = shared.clone();
+                let (settings, id) = (shared.clone(), link.device.id);
                 let options = move || {
                     let settings = lock(&settings.settings);
-                    let clipboard = settings.share_clipboard;
-                    (!settings.share_view_only).then(|| (settings.mouse_options(), clipboard))
+                    let clipboard = settings.allows(id, Right::Clipboard);
+                    let allowed = settings.allows(id, Right::Control);
+                    allowed.then(|| (settings.mouse_options(), clipboard))
                 };
                 // Whoever looks at the other device from here has its mouse already.
                 if lock(&shared.state).viewing.is_some() {

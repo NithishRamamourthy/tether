@@ -95,6 +95,8 @@ The measurements in the picture are from one laptop viewing itself.
 
 **Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. The app follows the light or dark mode of the phone.
 
+Tether asks for your finger, face or the phone's code when you open it, and again after five minutes away. **App lock** in the settings turns that off. A phone without a screen lock is not asked.
+
 | Home | While the PC sleeps | Typing on the PC | Settings, in light mode |
 |---|---|---|---|
 | ![Home page of the phone app, with the PC in a landscape, and Play, Panel and Trackpad](docs/images/phone-home.png) | ![The same page at night, with a dark screen and the button Wake](docs/images/phone-asleep.png) | ![The PC's desktop above the phone's keyboard, with Esc, Tab, Ctrl, Alt, Shift and Win](docs/images/phone-typing.png) | ![Settings for the on-screen gamepad and the trackpad](docs/images/phone-settings.png) |
@@ -165,6 +167,7 @@ The page **Controller** in the app changes them. A TV remote works as well: its 
 Home shows every paired device. More is on the page **This PC** or **This laptop**:
 
 - **Rename** gives a device your own name for it, on this machine only.
+- **Rights** says what that device may do here: see the screen, control it, share the clipboard, open the panel. A right that you take away ends at once.
 - **Remove** takes it off the list. It then needs a new code to connect.
 - **Replace** is offered when a device pairs under a name that is already in the list, for example after setting up that device again.
 - **Disconnect** appears while another device is connected to this one. It ends that session, but the device stays paired.

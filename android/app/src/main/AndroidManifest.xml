@@ -9,6 +9,8 @@
     <!-- For the low-latency mode of Wi-Fi. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- To ask for the finger or face of the owner. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- For the timers of the panel. Both are asked for with the first timer, and it works without. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

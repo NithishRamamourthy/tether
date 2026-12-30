@@ -70,6 +70,19 @@ impl Drop for StopOnDrop {
     }
 }
 
+/// Tells a viewer why it cannot be served.
+pub async fn refuse(mut session: Session, why: &str) {
+    let answer = async {
+        // Before it has said what it wants, it does not listen.
+        control::receive(&mut session.control.1).await?;
+        control::send(&mut session.control.0, &Control::Failed(why.into())).await
+    };
+    if let Ok(Ok(())) = timeout(START_LIMIT, answer).await {
+        let _ = timeout(FAREWELL, session.connection.closed()).await;
+    }
+    session.connection.close(0u32.into(), b"");
+}
+
 /// Serves one viewer until either side closes the connection.
 ///
 /// Windows allows one capture of a display per process, so wait for this to return before

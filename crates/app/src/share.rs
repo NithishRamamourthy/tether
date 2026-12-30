@@ -43,11 +43,11 @@ impl Current {
     }
 }
 
-/// Runs until the node is gone. `options` is asked again for each viewer, and `rights` while a
-/// phone uses its panel.
+/// Runs until the node is gone. `options` is asked again for each viewer, and gives nothing if it may
+/// not see this screen. `rights` is asked again and again while a phone uses its panel.
 pub async fn run(
     events: &mut Receiver<Event>,
-    options: impl Fn() -> host::Options,
+    options: impl Fn(DeviceId) -> Option<host::Options>,
     user: User,
     rights: impl Fn(DeviceId) -> Option<Rights> + Clone + Send + Sync + 'static,
     share_mouse: impl Fn(net::Mouse),
@@ -62,6 +62,11 @@ pub async fn run(
             Event::Mouse(link) => share_mouse(link),
             Event::Panel(panel) => deck.open(panel, user.clone(), rights.clone()),
             Event::Connected(session) => {
+                let Some(options) = options(session.device.id) else {
+                    let why = "you may not see the other device's screen";
+                    tokio::spawn(host::refuse(session, why));
+                    continue;
+                };
                 // One viewer at a time, and the newest wins.
                 if let Some(current) = current.take() {
                     current.end(session.device.id).await;
@@ -70,7 +75,7 @@ pub async fn run(
                 let connection = session.connection.clone();
                 let address = connection.remote_address().to_string();
                 tell(Notice::Viewing(session.device.clone(), address));
-                let (options, tell) = (options(), tell.clone());
+                let tell = tell.clone();
                 let device = session.device.id;
                 let replaced = Arc::new(Notify::new());
                 let serving = tokio::spawn({

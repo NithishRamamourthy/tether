@@ -113,6 +113,8 @@ struct App {
     forgetting: Option<DeviceId>,
     /// The device that gets another name, and what the user has typed.
     renaming: Option<(DeviceId, String)>,
+    /// The device whose rights are shown.
+    allowing: Option<DeviceId>,
     /// The displays of this machine, for the settings.
     displays: Vec<String>,
     is_laptop: bool,
@@ -153,6 +155,7 @@ impl App {
             mistake: None,
             forgetting: None,
             renaming: None,
+            allowing: None,
             displays: displays(),
             is_laptop: system::is_laptop(),
             panel: panel::Draft::default(),
@@ -171,6 +174,7 @@ impl App {
         self.jump = None;
         self.forgetting = None;
         self.renaming = None;
+        self.allowing = None;
         if page == Page::Pair {
             self.chosen = None;
             self.pin.clear();

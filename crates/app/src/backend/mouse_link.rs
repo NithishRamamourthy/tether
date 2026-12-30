@@ -3,6 +3,7 @@
 use super::{Backend, Shared, lock};
 use crate::agent::message;
 use crate::mice::News;
+use crate::settings::Right;
 use mouse::Request;
 use net::{DeviceId, Error};
 use std::sync::Arc;
@@ -48,6 +49,11 @@ impl Backend {
 
 impl Shared {
     fn start_mouse(self: &Arc<Self>, id: DeviceId) {
+        // Its hands would reach this device just as ours reach that one.
+        if lock(&self.settings).forbids(id, Right::Control) {
+            let why = "It may not control this device. Allow that under Rights first.";
+            return self.update(|state| state.fail(why));
+        }
         let connect = {
             let shared = self.clone();
             move || {
@@ -72,7 +78,8 @@ impl Shared {
             let shared = self.clone();
             move || {
                 let settings = lock(&shared.settings);
-                (settings.mouse_options(), settings.clipboard)
+                let clipboard = settings.clipboard && !settings.forbids(id, Right::Clipboard);
+                (settings.mouse_options(), clipboard)
             }
         };
         self.mice.start(id, connect, place, options);
@@ -87,6 +94,7 @@ impl Shared {
                 let with = settings.mouse_with.as_ref();
                 with.filter(|_| settings.mouse_by_itself)
                     .and_then(|id| id.parse::<DeviceId>().ok())
+                    .filter(|&id| !settings.forbids(id, Right::Control))
             };
             let Some(id) = wanted.filter(|_| !self.mouse_is_over.load(Relaxed)) else {
                 continue;

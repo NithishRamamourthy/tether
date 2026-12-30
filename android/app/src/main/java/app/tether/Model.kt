@@ -51,6 +51,9 @@ class Choices(private val store: SharedPreferences) {
     var padSolid by number("pad-solid", 0.65f)
     var sound by flag("sound", true)
     var keepPicture by flag("picture", true)
+
+    /** Ask for the owner of the phone before anything else. See [Lock]. */
+    var lock by flag("lock", true)
     var measure by flag("measure", false)
 
     /** Zero lets the PC decide. */
