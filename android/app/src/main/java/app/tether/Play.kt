@@ -444,7 +444,11 @@ private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, move: () -> Unit, lea
                 }
             }
             val (shown, count) = Model.displays
-            if (count > 1) Pill("Screen ${shown + 1} of $count", wide) { Core.show((shown + 1) % count) }
+            if (count > 1) Pill("Screen ${shown + 1} of $count", wide) {
+                // That ends the view of a single window, too.
+                Model.oneWindow = false
+                Core.show((shown + 1) % count)
+            }
             if (Model.hasWindows) {
                 Pill(if (Model.oneWindow) "Show the whole screen" else "Only the window in front", wide) { Core.oneWindow(!Model.oneWindow) }
             }

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -34,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -41,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.delay
 
 /** Where the fingers move the pointer of a TV, with the place that Android's keyboard types into. */
@@ -109,9 +113,10 @@ fun RemotePage(tv: Pc) {
     val context = LocalContext.current
     val pad = remember { RemotePad(context) }
     val state = Model.remote?.takeIf { it.first == tv.id }?.second
-    DisposableEffect(tv) {
+    // Not while another app is in front.
+    LifecycleStartEffect(tv) {
         Core.remote(tv.id)
-        onDispose {
+        onStopOrDispose {
             Keyboard.letGo()
             pad.typing.hide()
             Core.remote("")
@@ -119,6 +124,13 @@ fun RemotePage(tv: Pc) {
         }
     }
     LaunchedEffect(typing) { if (typing) pad.typing.show() else pad.typing.hide() }
+    // The user can also close the keyboard itself, and wants the arrows back then.
+    val isOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(isOpen) {
+        if (!isOpen && opened) typing = false
+        opened = isOpen
+    }
     Column(
         Modifier.fillMaxSize().background(Look.ground).pointerInput(Unit) {}.statusBarsPadding().navigationBarsPadding().imePadding().padding(16.dp, 8.dp),
         Arrangement.spacedBy(12.dp),

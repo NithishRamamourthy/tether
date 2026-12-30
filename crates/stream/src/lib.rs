@@ -24,6 +24,7 @@ pub mod serve;
 pub mod simulate;
 pub mod sound;
 pub mod source;
+pub mod still;
 pub mod sync;
 pub mod typing;
 
