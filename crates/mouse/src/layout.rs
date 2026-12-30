@@ -1,28 +1,9 @@
 //! Where the displays of this computer are, and where its desktop ends.
 
+use proto::mouse::Side;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 use windows::core::BOOL;
-
-/// One end of a desktop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-    Above,
-    Below,
-}
-
-impl Side {
-    pub fn opposite(self) -> Self {
-        match self {
-            Self::Left => Self::Right,
-            Self::Right => Self::Left,
-            Self::Above => Self::Below,
-            Self::Below => Self::Above,
-        }
-    }
-}
 
 /// How far inside the edge the pointer arrives, so that it does not leave again at once.
 const INSET: i32 = 2;

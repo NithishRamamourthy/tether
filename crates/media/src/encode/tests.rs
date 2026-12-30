@@ -74,6 +74,7 @@ fn frame(gpu: &Gpu, size: Size, id: u64) -> CapturedFrame {
         }
     });
     CapturedFrame {
+        hdr: false,
         texture,
         size,
         id: id + 1000,
@@ -91,6 +92,7 @@ fn config(codec: Codec, width: u32, height: u32) -> EncoderConfig {
         size: Size { width, height },
         fps: 90,
         bitrate_bps: 40_000_000,
+        look: Default::default(),
     }
 }
 
@@ -156,7 +158,7 @@ fn round_trip(codec: Codec, width: u32, height: u32) {
         Codec::Hevc => "h265",
         Codec::Av1 => "obu",
     };
-    let coded = coded_size(config.size);
+    let coded = coded_size(&config);
     let whole = write(&format!("{width}x{height}.{extension}"), &packets);
     let joined = write(
         &format!("{width}x{height}-joined.{extension}"),
@@ -285,7 +287,7 @@ fn chroma_is_left_sited() {
             .unwrap();
     }
     let (target, staging) = (target.unwrap(), staging.unwrap());
-    let converter = Converter::new(&gpu, size, &target).unwrap();
+    let converter = Converter::new(&gpu, size, Look::default(), &target).unwrap();
 
     // Red's share of chroma samples 3 to 5, which weigh columns 2n-1, 2n and 2n+1 by 1-2-1.
     // A plain 2x2 box would give 0, 1, 1 and then 0, 0.5, 1.
@@ -390,6 +392,14 @@ fn ffmpeg_knows_every_option() {
                 ..config(Codec::Hevc, 2560, 1440)
             };
             set_options(&context, &options(name, &config)).unwrap();
+            if name != c"av1_amf" {
+                let look = Look {
+                    hdr: true,
+                    sharp: true,
+                };
+                let config = EncoderConfig { look, ..config };
+                set_options(&context, &options(name, &config)).unwrap();
+            }
         }
     }
 }
@@ -418,6 +428,7 @@ fn bitrate_changes_while_running() {
                 [(noise >> 26) as u8 + 90; 3]
             });
             let source = CapturedFrame {
+                hdr: false,
                 texture,
                 size: config.size,
                 id,

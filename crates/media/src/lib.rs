@@ -24,5 +24,5 @@ pub use error::{MediaError, Result};
 pub use gpu::{Display, Gpu};
 pub use stream::picture::{Codec, EncodedFrame, FrameTimes, Size};
 pub use stream::{clock, handoff};
-pub use types::{CapturedFrame, DecodedFrame};
+pub use types::{CapturedFrame, DecodedFrame, Look};
 pub use window::Window;

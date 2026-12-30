@@ -164,11 +164,11 @@ impl Agent {
                 Ok(Answer::Done)
             }
             Request::PauseMouse(paused) => {
-                self.mice.ask(mouse::Request::Pause(paused));
+                self.mice.ask(None, mouse::Request::Pause(paused));
                 Ok(Answer::Done)
             }
             Request::StopMouse => {
-                self.mice.stop();
+                self.mice.stop(None);
                 Ok(Answer::Done)
             }
             Request::ShowPin => match &lock(&self.state).node {
@@ -191,7 +191,8 @@ impl Agent {
         };
         let devices = self.store.devices()?;
         let settings = lock(&self.settings).share_text();
-        let mouse = self.mice.now().filter(|now| now.connected);
+        // It only lets others in, and then no second one.
+        let mouse = self.mice.all().into_iter().find(|now| now.connected);
         let state = lock(&self.state);
         Ok(Answer::Status(Box::new(Status {
             id,
@@ -223,9 +224,10 @@ impl Agent {
                     self.dismiss.ask(Some(device.id));
                 }
             }
-            let mouse = self.mice.now().map(|mouse| mouse.id);
-            if mouse.is_some_and(|id| settings.takes_from(&old, id)) {
-                self.mice.stop();
+            for mouse in self.mice.all() {
+                if settings.takes_from(&old, mouse.id) {
+                    self.mice.stop(Some(mouse.id));
+                }
             }
         }
         Ok(Answer::Done)
@@ -317,7 +319,7 @@ impl Agent {
             () = share::run(&mut events, options, User::SignedIn, rights, share_mouse, tell) => {}
             () = self.restart.notified() => {}
         }
-        self.mice.stop();
+        self.mice.stop(None);
         {
             let mut state = lock(&self.state);
             state.node = None;

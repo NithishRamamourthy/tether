@@ -1,10 +1,12 @@
 //! D3D11VA hardware decoding.
 
 use crate::ff::{self, Buffer, D3d11DeviceContext, Frame, Packet, check};
-use crate::{Codec, DecodedFrame, EncodedFrame, Gpu, MediaError, Result, clock};
+use crate::{Codec, DecodedFrame, EncodedFrame, Gpu, MediaError, Result, Size, clock};
 use ffmpeg_sys_next as sys;
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_SAMPLE_DESC,
+};
 use windows::core::Interface;
 
 /// Surfaces beyond the codec's reference frames: one on screen, one waiting, two spare.
@@ -129,9 +131,21 @@ impl Decoder {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: a live texture and a valid local.
         unsafe { texture.GetDesc(&mut desc) };
-        if desc.Format != DXGI_FORMAT_NV12 {
-            return Err(MediaError::Unsupported("only 8-bit 4:2:0 video".into()));
+        let hdr = raw.color_trc == sys::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
+        let format = if hdr {
+            DXGI_FORMAT_P010
+        } else {
+            DXGI_FORMAT_NV12
+        };
+        if desc.Format != format {
+            return Err(MediaError::Unsupported("only 4:2:0 video".into()));
         }
+        // An ordinary picture is at most one row higher than stated.
+        let (width, height) = (raw.width as u32, raw.height as u32);
+        let halves = (size.height > 1 && height / 2 >= size.height).then_some(Size {
+            width,
+            height: height / 2,
+        });
         let (texture, array_index) = if self.zero_copy {
             (texture, array_index)
         } else {
@@ -143,6 +157,8 @@ impl Decoder {
             texture,
             array_index,
             size,
+            hdr,
+            halves,
             id: source.id,
             times,
             _frame: output,

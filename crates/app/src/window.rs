@@ -852,11 +852,15 @@ impl App {
             }
         });
 
-        self.group(ui, MOUSE, "One mouse and keyboard for two computers.");
+        self.group(
+            ui,
+            MOUSE,
+            "One mouse and keyboard for up to five devices, one at each side of this one.",
+        );
         switch(
             ui,
             "Start by itself",
-            "Whenever the device from last time is on this network.",
+            "Whenever a device from last time is on this network.",
             &mut settings.mouse_by_itself,
         );
         choice(
@@ -871,6 +875,18 @@ impl App {
             "Stay in full-screen games",
             "The mouse then leaves only with Ctrl+Alt+Shift+Z.",
             &mut settings.share_mouse_games,
+        );
+        switch(
+            ui,
+            "Files over the edge",
+            "Drag them against the edge, let go on the field there, and paste them on the other device.",
+            &mut settings.share_mouse_files,
+        );
+        switch(
+            ui,
+            "Controllers go along",
+            "To other PCs that have the gamepad driver.",
+            &mut settings.share_mouse_pads,
         );
         self.group(ui, PICTURE, next_time);
         choice(
@@ -894,6 +910,18 @@ impl App {
             &mut settings.av1,
             &[(false, "HEVC".into()), (true, "AV1".into())],
         );
+        switch(
+            ui,
+            "HDR",
+            "When both screens show HDR. Needs HEVC, and Tether 0.4.8 on both devices.",
+            &mut settings.hdr,
+        );
+        switch(
+            ui,
+            "Sharper colored text",
+            "Twice the work for both graphics cards, so more delay.",
+            &mut settings.sharp_colors,
+        );
         choice(
             ui,
             "Display mode",
@@ -912,6 +940,12 @@ impl App {
             "Sound",
             "Plays the other device's sound here.",
             &mut settings.sound,
+        );
+        switch(
+            ui,
+            "Microphone",
+            "Programs on the other device hear you. Needs Steam's virtual microphone there.",
+            &mut settings.microphone,
         );
         switch(
             ui,

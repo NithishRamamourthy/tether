@@ -6,7 +6,7 @@ use crate::{HostError, Result};
 use media::capture::CaptureEvent;
 use media::clock;
 use media::encode::{Encoder, EncoderConfig, default_bitrate_mbps};
-use media::{CapturedFrame, FrameTimes, Gpu, MediaError, Size};
+use media::{CapturedFrame, FrameTimes, Gpu, Look, MediaError, Size};
 use proto::wire::Control;
 use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
@@ -32,6 +32,10 @@ const SHUT_OUT_LIMIT: Duration = Duration::from_millis(1500);
 /// A notice has room for 125 characters.
 const SHUT_OUT: &str = "The other device is locked or asks for permission. To see that too, turn \
                         on \"Reach this device before sign-in\" there.";
+
+const WINDOW_GONE: &str = "That window was closed, so you see the whole screen again.";
+const NO_LOOK: &str = "The other device's graphics card cannot make this picture sharper or HDR. You see \
+                       the usual one.";
 
 pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     media::process::run_ahead_of_games();
@@ -60,7 +64,10 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             Err(error) => error,
         };
         if matches!(error, HostError::Media(MediaError::WindowGone)) {
-            return Err(error);
+            shared.show_one_window(false);
+            let _ = say.send(Control::OneWindow(false));
+            let _ = say.send(Control::Notice(WINDOW_GONE.into()));
+            continue;
         }
         if is_denied(&error) && desktop::is_out_of_reach() {
             // That can last, and ends without us.
@@ -149,9 +156,10 @@ fn stream(
     }
     let mut place = desktop.place();
     desktop::news(&format!("showing {place}"));
-    let chosen = shared.chosen();
+    let chosen = (shared.chosen(), shared.window());
     // Others may view the same display.
-    let mut view = shared.view()?;
+    let wanted_look = shared.look();
+    let mut view = shared.view(wanted_look.hdr)?;
     let gpu = view.gpu().clone();
     let refresh_hz = view.refresh_hz();
     let wanted = shared.options.max_fps.unwrap_or(u32::MAX);
@@ -162,7 +170,9 @@ fn stream(
     let mut size = view.size();
     let mut max = limit(shared, size, fps);
     let mut steps = Steps::new(max, Instant::now());
-    let mut encoder = Some(create(&gpu, shared, size, fps, steps.current())?);
+    // It has to fit the pictures, so it is made for the first one.
+    let mut encoder = None;
+    let mut look = wanted_look;
     let mut successor: Option<Successor> = None;
     let mut must_start_over = true;
     // At the refresh rate the display sets the pace. A timer would only drift against it.
@@ -176,7 +186,7 @@ fn stream(
     let mut keyframe_at: Option<Instant> = None;
 
     while !shared.stopping() {
-        if shared.chosen() != chosen {
+        if (shared.chosen(), shared.window()) != chosen || shared.look() != wanted_look {
             return Ok(End::Moved);
         }
         if !desktop.follow() {
@@ -221,23 +231,28 @@ fn stream(
         };
         if let Some(bitrate) = steps.follow(bitrate, max, Instant::now())
             && successor.is_none()
-            && !encoder.as_mut().is_some_and(|e| e.set_bitrate(bitrate))
+            && encoder
+                .as_mut()
+                .is_some_and(|e: &mut Encoder| !e.set_bitrate(bitrate))
         {
             // Opening another takes a while, so the old one goes on until it is there.
-            successor = Some(Successor::open(&gpu, config(shared, size, fps, bitrate))?);
+            successor = Some(Successor::open(
+                &gpu,
+                config(shared, size, fps, bitrate, look),
+            )?);
         }
         if let Some(next) = successor.take_if(|next| next.is_ready()) {
             let bitrate = next.bitrate;
             encoder = Some(match next.get(encoder.take()) {
                 Some(encoder) => encoder,
                 // The hardware may not have had room for both.
-                None => create(&gpu, shared, size, fps, steps.current())?,
+                None => Encoder::new(&gpu, &config(shared, size, fps, steps.current(), look))?,
             });
             must_start_over = true;
             if bitrate != steps.current() {
                 successor = Some(Successor::open(
                     &gpu,
-                    config(shared, size, fps, steps.current()),
+                    config(shared, size, fps, steps.current(), look),
                 )?);
             }
         }
@@ -287,14 +302,35 @@ fn stream(
                 last = None;
                 max = limit(shared, size, fps);
                 successor = None;
-                drop(encoder.take());
-                encoder = Some(create(&gpu, shared, size, fps, steps.current().min(max))?);
-                must_start_over = true;
+                encoder = None;
                 continue;
             }
         };
-        let Some(encoder) = &mut encoder else {
-            break;
+        if frame.hdr && !wanted_look.hdr {
+            // From before this viewer joined. The next ones are not.
+            continue;
+        }
+        if frame.hdr != look.hdr {
+            encoder = None;
+            successor = None;
+            look.hdr = frame.hdr;
+        }
+        let encoder = match &mut encoder {
+            Some(encoder) => encoder,
+            empty => {
+                let bitrate = steps.current().min(max);
+                let new = match Encoder::new(&gpu, &config(shared, size, fps, bitrate, look)) {
+                    Ok(new) => new,
+                    Err(_) if look != Look::default() => {
+                        shared.refuse_look(look);
+                        let _ = say.send(Control::Notice(NO_LOOK.into()));
+                        return Ok(End::Moved);
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                // Its first picture is a keyframe by itself.
+                empty.insert(new)
+            }
         };
         if let Some(pacer) = &mut pacer {
             pacer.captured(clock::now());
@@ -324,17 +360,14 @@ fn limit(shared: &Shared, size: Size, fps: u32) -> u64 {
     max
 }
 
-fn config(shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> EncoderConfig {
+fn config(shared: &Shared, size: Size, fps: u32, bitrate_bps: u64, look: Look) -> EncoderConfig {
     EncoderConfig {
         codec: shared.start.codec.into(),
         size,
         fps,
         bitrate_bps,
+        look,
     }
-}
-
-fn create(gpu: &Gpu, shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> Result<Encoder> {
-    Ok(Encoder::new(gpu, &config(shared, size, fps, bitrate_bps))?)
 }
 
 /// An encoder with another bitrate, which is opened beside the one in use. AMD's cannot change

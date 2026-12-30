@@ -68,6 +68,9 @@ On the machine you sit at:
       --vsync                 never tears, but adds a little delay
       --codec av1             instead of hevc, if the host has an AMD card
       --view-only             sends no keyboard, mouse and gamepad input
+      --hdr                   shows HDR, if both screens do
+      --sharp-colors          sharper coloured text, for more work on both graphics cards
+      --microphone            lets programs there hear this machine's microphone
       --no-gamepad            leaves the gamepads to this machine
       --measurements          shows the delay and more from the start
       --swap-buttons          swaps the left and right mouse buttons
@@ -535,6 +538,9 @@ fn viewer_options(arguments: &mut Arguments) -> Result<viewer::Options> {
         clipboard: !arguments.flag("--no-clipboard"),
         second_monitor: arguments.flag("--second-monitor"),
         match_display: arguments.flag("--match"),
+        hdr: arguments.flag("--hdr"),
+        sharp: arguments.flag("--sharp-colors"),
+        microphone: arguments.flag("--microphone"),
         wait_gpu: arguments.flag("--wait-gpu"),
         length: arguments.value("--seconds")?.map(Duration::from_secs),
         csv: arguments.value("--csv")?,
@@ -723,7 +729,11 @@ mod tests {
         assert!(usual.windows_keys && usual.audio && usual.fullscreen);
         assert!(!usual.measurements && !usual.swap_buttons && !usual.reverse_scroll);
         assert_eq!((usual.max_fps, usual.max_mbps), (None, None));
+        assert!(!usual.hdr && !usual.sharp && !usual.microphone);
         let changed = read(settings::Settings {
+            hdr: true,
+            sharp_colors: true,
+            microphone: true,
             measurements: true,
             swap_buttons: true,
             reverse_scroll: true,
@@ -733,7 +743,7 @@ mod tests {
             ..Default::default()
         });
         assert!(changed.measurements && changed.swap_buttons && changed.reverse_scroll);
-        assert!(!changed.windows_keys);
+        assert!(!changed.windows_keys && changed.hdr && changed.sharp && changed.microphone);
         assert_eq!((changed.max_fps, changed.max_mbps), (Some(60), Some(20)));
     }
 }

@@ -1,11 +1,12 @@
 //! What the hands at this computer do: Windows asks here first, before any program hears of it.
 
 use crate::desk::{Desk, dpi, pointer};
+use crate::field::Field;
 use crate::layout::Monitors;
-use crate::wire::STEPS;
 use input::TAG;
 use input::inject::release_held_keys;
 use input::keys::{self, modifier};
+use proto::mouse::STEPS;
 use proto::wire::{InputEvent, MouseButton};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -25,6 +26,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
 const CLASS: PCWSTR = w!("TetherPointer");
+const FIELD_CLASS: PCWSTR = w!("TetherField");
+/// Of the edge, for a shortcut.
+const MIDDLE: u16 = 32768;
 /// The numbers below `WM_APP` belong to Windows.
 const WM_AWAY: u32 = WM_APP + 1;
 /// Touches and pens also move the mouse, and mark it with this.
@@ -40,6 +44,7 @@ thread_local! {
 struct Hands {
     desk: Arc<Desk>,
     cover: HWND,
+    field: Option<Field>,
     /// Which of Ctrl, Alt, Shift and Windows are held.
     held: Cell<u8>,
     /// Where the pointer was before we parked it, and when that was.
@@ -99,9 +104,13 @@ pub fn run(desk: Arc<Desk>, ready: &Sender<windows::core::Result<u32>>) {
         }
     };
     desk.cover.store(cover.0 as isize, Relaxed);
+    // Without it, everything else works.
+    let field = window(FIELD_CLASS).ok();
+    desk.field.store(field.map_or(0, |f| f.0 as isize), Relaxed);
     let hands = Rc::new(Hands {
         desk,
         cover,
+        field: field.map(Field::new),
         held: Cell::new(0),
         parked: Cell::new(None),
     });
@@ -126,11 +135,22 @@ pub fn run(desk: Arc<Desk>, ready: &Sender<windows::core::Result<u32>>) {
         }
         HANDS.set(None);
         let _ = DestroyWindow(cover);
+        if let Some(field) = field {
+            let _ = DestroyWindow(field);
+        }
     }
 }
 
 /// A window of a few pixels that cannot be seen. While the pointer is on it, neither can that.
 fn cover() -> windows::core::Result<HWND> {
+    let window = window(CLASS)?;
+    // SAFETY: our own window.
+    unsafe { SetLayeredWindowAttributes(window, Default::default(), 1, LWA_ALPHA)? };
+    Ok(window)
+}
+
+/// Hidden, and never in front of what the user works with.
+fn window(class: PCWSTR) -> windows::core::Result<HWND> {
     // SAFETY: static strings and a static procedure. Registering the class again fails harmlessly.
     unsafe {
         let instance = GetModuleHandleW(None)?.into();
@@ -138,13 +158,17 @@ fn cover() -> windows::core::Result<HWND> {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(window_procedure),
             hInstance: instance,
-            lpszClassName: CLASS,
+            lpszClassName: class,
             ..Default::default()
         });
-        let style = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
-        let window = CreateWindowExW(
-            style,
-            CLASS,
+        let layered = if class == CLASS {
+            WS_EX_LAYERED
+        } else {
+            Default::default()
+        };
+        CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | layered,
+            class,
             PCWSTR::null(),
             WS_POPUP,
             0,
@@ -155,9 +179,7 @@ fn cover() -> windows::core::Result<HWND> {
             None,
             Some(instance),
             None,
-        )?;
-        SetLayeredWindowAttributes(window, Default::default(), 1, LWA_ALPHA)?;
-        Ok(window)
+        )
     }
 }
 
@@ -167,6 +189,15 @@ extern "system" fn window_procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    if let Some(hands) = hands()
+        && let Some(field) = hands.field.as_ref().filter(|field| field.is(window))
+    {
+        if field.hears(message, wparam, lparam, &hands.desk) {
+            return LRESULT(0);
+        }
+        // SAFETY: forwards the arguments Windows passed in.
+        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+    }
     match message {
         WM_AWAY => {
             if let Some(hands) = hands() {
@@ -317,11 +348,10 @@ impl Hands {
         if down && keys::is_shortcut(held) {
             match virtual_key {
                 VK_Q => {
-                    let paused = self.desk.now().paused;
-                    self.desk.pause(!paused, true);
+                    self.desk.pause(!self.desk.is_paused(), None);
                     return true;
                 }
-                VK_Z if self.desk.take() || self.desk.give() => return true,
+                VK_Z if self.desk.take() || self.desk.give(None, MIDDLE) => return true,
                 _ => {}
             }
         }

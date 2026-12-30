@@ -160,6 +160,10 @@ pub struct SoundPackets {
 impl SoundPackets {
     /// Sends one compressed slice that was recorded at `time`.
     pub fn send(&mut self, outgoing: &Outgoing, current: Vec<u8>, time: Ns) {
+        self.send_with(&outgoing.sender, current, time);
+    }
+
+    pub(crate) fn send_with(&mut self, sender: &MediaSender, current: Vec<u8>, time: Ns) {
         if current.is_empty() || current.len() > AudioPacket::MAX_SLICE {
             return;
         }
@@ -172,7 +176,7 @@ impl SoundPackets {
         }
         .write(&mut self.payload);
         // Fails only when the key derivation does; the video thread reports that.
-        let _ = outgoing.sender.send(Kind::Audio, &self.payload);
+        let _ = sender.send(Kind::Audio, &self.payload);
         self.number = self.number.wrapping_add(1);
         self.previous = current;
     }

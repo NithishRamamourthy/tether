@@ -1,7 +1,11 @@
 package app.tether
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -57,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -87,7 +92,7 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
     val direction = LocalLayoutDirection.current
     val keyboard = WindowInsets.ime.getBottom(density)
     val cut = WindowInsets.displayCutout
-    val pad = Model.game && choices.showPad && !realPad && !Model.typing && !Board.open && !Model.tv
+    val pad = Model.game && !Model.second && choices.showPad && !realPad && !Model.typing && !Board.open && !Model.tv
     val strip = with(density) { STRIP.roundToPx() }
     val arrangement = Arrangement(
         pad,
@@ -236,7 +241,7 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
 private fun Tools(pad: Boolean, realPad: Boolean, size: Modifier) {
     val choices = Model.choices
     // With a real controller there is nothing to show.
-    if (!realPad) IconButton(Icons.PAD, "Gamepad", size, ground = if (pad) Look.soft else Color.Transparent) {
+    if (!realPad && !Model.second) IconButton(Icons.PAD, "Gamepad", size, ground = if (pad) Look.soft else Color.Transparent) {
         choices.showPad = !pad
         if (!pad) Model.game = true
     }
@@ -269,12 +274,17 @@ private fun TrackpadPage(pc: Pc, foot: Dp, leave: () -> Unit) = InInk(Look.onSky
             Spread.Center,
             Alignment.CenterHorizontally,
         ) {
-            val direct = Model.choices.direct
+            val direct = Model.direct
             // The picture is behind this then.
             if (!Model.zoomed) {
-                Title(if (direct) "Direct touch" else "Trackpad", size = 26.sp)
+                val fingers = Model.choices.fingers && Model.touches
+                Title(if (fingers) "Touch screen" else if (direct) "Direct touch" else "Trackpad", size = 26.sp)
                 Words(
-                    if (direct) "Touch the picture itself. Pinch to zoom." else "Tap to click. Two fingers to scroll, or to zoom. Two-finger tap for a right click.",
+                    when {
+                        fingers -> "Every finger counts, as on a touch screen of the PC."
+                        direct -> "Touch the picture itself. Pinch to zoom."
+                        else -> "Tap to click. Two fingers to scroll, or to zoom. Two-finger tap for a right click."
+                    },
                     Modifier.padding(top = 6.dp).widthIn(max = 260.dp),
                     align = TextAlign.Center,
                 )
@@ -435,12 +445,23 @@ private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, move: () -> Unit, lea
             }
             val (shown, count) = Model.displays
             if (count > 1) Pill("Screen ${shown + 1} of $count", wide) { Core.show((shown + 1) % count) }
-            val showsPad = Model.game && choices.showPad && !Model.tv
+            if (Model.hasWindows) {
+                Pill(if (Model.oneWindow) "Show the whole screen" else "Only the window in front", wide) { Core.oneWindow(!Model.oneWindow) }
+            }
+            if (Model.hears) MicrophoneSwitch()
+            val showsPad = Model.game && !Model.second && choices.showPad && !Model.tv
             if (!Model.tv) {
-                Choice("Touch", listOf(false to "Trackpad", true to "Direct"), choices.direct) { choices.direct = it }
-                Switch("On-screen gamepad", "", Model.game && choices.showPad) {
-                    choices.showPad = it
-                    if (it) Model.game = true
+                val ways = listOf("Trackpad", "Mouse", "Fingers").take(if (Model.touches) 3 else 2)
+                val way = if (choices.fingers && Model.touches) 2 else if (Model.direct) 1 else 0
+                Choice("Touch", ways.mapIndexed { index, name -> index to name }.drop(if (Model.second) 1 else 0), way) {
+                    choices.fingers = it == 2
+                    if (it != 2) choices.direct = it == 1
+                }
+                if (!Model.second) {
+                    Switch("On-screen gamepad", "", Model.game && choices.showPad) {
+                        choices.showPad = it
+                        if (it) Model.game = true
+                    }
                 }
                 if (showsPad) {
                     Switch("Joysticks", "", choices.sticks) { choices.sticks = it }
@@ -497,5 +518,16 @@ fun MoveOverlay(pad: PadView, done: () -> Unit) {
                 pad.arrange()
             }
         }
+    }
+}
+
+/** Asks for the permission when it is turned on for the first time. */
+@Composable
+private fun MicrophoneSwitch() {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Model.speak(it) }
+    Switch("Microphone", "Programs on the PC hear you", Model.speaks) {
+        val may = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (!it || may) Model.speak(it) else ask.launch(Manifest.permission.RECORD_AUDIO)
     }
 }

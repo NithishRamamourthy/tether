@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         Model.start(this)
         light(resources.configuration)
         Model.onRumble = pads::rumble
+        Model.onClip = { Clip.look(this, hasWindowFocus(), true) }
         root = FrameLayout(this)
         // A view of its own, because the picture belongs between the landscape and the interface.
         root.addView(ComposeView(this).apply { setContent { Landscape() } })
@@ -77,6 +78,11 @@ class MainActivity : ComponentActivity() {
         // The list of apps would show what is on the PC's screen.
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!Model.choices.lock || !Lock.isPossible(this))
         hearing.acquire()
+    }
+
+    override fun onWindowFocusChanged(focused: Boolean) {
+        super.onWindowFocusChanged(focused)
+        if (focused) Clip.look(this, true)
     }
 
     override fun onStop() {
@@ -140,6 +146,8 @@ class MainActivity : ComponentActivity() {
             Screen.Settings -> SettingsPage(brand)
             Screen.Controller -> ControllerPage(brand, pads.names)
             Screen.MoveButtons -> MoveOverlay(stage as PadView) { Model.screen = Screen.Settings }
+            Screen.Others -> OthersPage(brand)
+            is Screen.Remote -> RemotePage(screen.tv)
             is Screen.Panel -> PanelScreen(screen.pc)
             is Screen.Play -> PlayOverlay(screen.pc, stage as PlayView, pads.any, brand, ::leave)
         }
@@ -194,7 +202,7 @@ class MainActivity : ComponentActivity() {
         } else {
             bars.show(WindowInsetsCompat.Type.systemBars())
         }
-        if (playing || panel) {
+        if (playing || panel || screen is Screen.Remote) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

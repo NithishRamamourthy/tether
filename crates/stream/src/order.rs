@@ -3,7 +3,7 @@
 //! Each packet repeats all events that the host has not confirmed. So a lost packet costs only
 //! the time until the next one, and that is often the next mouse movement.
 
-use proto::wire::{InputEvent, InputPacket, PadChange};
+use proto::wire::{InputEvent, InputPacket, PadChange, Phase};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
@@ -31,8 +31,8 @@ pub struct Outbox {
 impl Outbox {
     pub fn push(&mut self, event: InputEvent) {
         let movement = is_movement(&event);
-        if let InputEvent::Pad { .. } = event {
-            if movement && self.replace_pad_movement(event) {
+        if let InputEvent::Pad { .. } | InputEvent::Touch { .. } = event {
+            if movement && self.replace_movement(event) {
                 return;
             }
         } else if movement {
@@ -52,12 +52,12 @@ impl Outbox {
         self.events.push_back(event);
     }
 
-    /// Sticks and triggers are never dropped, because the last position must arrive. Instead, a
+    /// Sticks, triggers and fingers are never dropped, because the last position must arrive. Instead, a
     /// new position takes the place of an unsent one, unless a key or button came in between.
-    fn replace_pad_movement(&mut self, event: InputEvent) -> bool {
+    fn replace_movement(&mut self, event: InputEvent) -> bool {
         let unsent = self.events.iter_mut().skip(self.sent).rev();
         for old in unsent.take_while(|old| is_movement(old)) {
-            if same_pad_part(*old, event) {
+            if same_part(*old, event) {
                 *old = event;
                 return true;
             }
@@ -114,6 +114,11 @@ fn is_movement(event: &InputEvent) -> bool {
         event,
         InputEvent::MoveTo { .. }
             | InputEvent::MoveBy { .. }
+            | InputEvent::PenAt { .. }
+            | InputEvent::Touch {
+                phase: Phase::Move,
+                ..
+            }
             | InputEvent::Pad {
                 change: PadChange::Triggers { .. } | PadChange::Stick { .. },
                 ..
@@ -121,14 +126,15 @@ fn is_movement(event: &InputEvent) -> bool {
     )
 }
 
-/// Whether both are about the same stick, or the triggers, of the same pad.
-fn same_pad_part(old: InputEvent, new: InputEvent) -> bool {
+/// Whether both are about the same finger, or the same stick or the triggers of the same pad.
+fn same_part(old: InputEvent, new: InputEvent) -> bool {
     let part = |event| match event {
         InputEvent::Pad { pad, change } => match change {
             PadChange::Triggers { .. } => Some((pad, 0)),
             PadChange::Stick { right, .. } => Some((pad, 1 + u8::from(right))),
             _ => None,
         },
+        InputEvent::Touch { finger, .. } => Some((finger, 3)),
         _ => None,
     };
     part(old).is_some() && part(old) == part(new)

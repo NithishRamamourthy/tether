@@ -3,11 +3,13 @@
 //!
 //! The viewers for Windows and for Android are built around this. The hosts too: [`outgoing`],
 //! [`rate`], [`pacing`] and [`send`] serve both, and [`serve`] is a whole host for a device that has
-//! no desktop, like a phone.
+//! no desktop, like a phone. [`guest`] lets the mouse of another device work on one.
 
 pub mod assembler;
 pub mod clock;
+pub mod guest;
 pub mod handoff;
+pub mod hands;
 pub mod jitter;
 pub mod keep_up;
 pub mod link;

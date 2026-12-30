@@ -76,13 +76,13 @@ pub(crate) async fn receive(stream: &mut RecvStream) -> Result<Vec<Adapter>> {
     parse(&bytes)
 }
 
-fn broadcast(address: Ipv4Addr, prefix: u8) -> Ipv4Addr {
+pub(crate) fn broadcast(address: Ipv4Addr, prefix: u8) -> Ipv4Addr {
     let host_bits = u32::MAX.checked_shr(prefix.into()).unwrap_or(0);
     (u32::from(address) | host_bits).into()
 }
 
 #[cfg(windows)]
-mod cards {
+pub(crate) mod cards {
     use super::{Adapter, MAX_ADAPTERS, broadcast};
     use std::net::Ipv4Addr;
     use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS};
@@ -98,6 +98,29 @@ mod cards {
 
     /// This machine's real network cards that are connected, and their own addresses.
     pub fn own() -> Vec<(Adapter, Ipv4Addr)> {
+        // Without a gateway it is most likely the network of a virtual machine.
+        let all = all().into_iter().filter(|card| card.has_gateway);
+        let all = all.map(|card| {
+            let adapter = Adapter {
+                mac: card.mac,
+                broadcast: broadcast(card.address, card.prefix),
+            };
+            (adapter, card.address)
+        });
+        all.take(MAX_ADAPTERS).collect()
+    }
+
+    pub struct Card {
+        mac: [u8; 6],
+        pub address: Ipv4Addr,
+        /// How many bits of the address its network shares.
+        pub prefix: u8,
+        has_gateway: bool,
+        pub is_cable: bool,
+    }
+
+    /// All that are connected, including those of virtual machines.
+    pub fn all() -> Vec<Card> {
         let flags = GAA_FLAG_INCLUDE_GATEWAYS
             | GAA_FLAG_SKIP_ANYCAST
             | GAA_FLAG_SKIP_DNS_SERVER
@@ -126,18 +149,15 @@ mod cards {
                 }
             }
         }
-        all.truncate(MAX_ADAPTERS);
         all
     }
 
     /// # Safety
     /// The adapter must come from `GetAdaptersAddresses`, with its buffer still alive.
-    unsafe fn read(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Option<(Adapter, Ipv4Addr)> {
-        // Without a gateway it is most likely the network of a virtual machine.
+    unsafe fn read(adapter: &IP_ADAPTER_ADDRESSES_LH) -> Option<Card> {
         if adapter.OperStatus != IfOperStatusUp
             || !matches!(adapter.IfType, ETHERNET | WIFI)
             || adapter.PhysicalAddressLength != 6
-            || adapter.FirstGatewayAddress.is_null()
         {
             return None;
         }
@@ -153,11 +173,13 @@ mod cards {
             let address = u32::from_be(address.sin_addr.S_un.S_addr);
             (Ipv4Addr::from(address), unicast.OnLinkPrefixLength)
         };
-        let adapter = Adapter {
+        Some(Card {
             mac,
-            broadcast: broadcast(address, prefix),
-        };
-        Some((adapter, address))
+            address,
+            prefix,
+            has_gateway: !adapter.FirstGatewayAddress.is_null(),
+            is_cable: adapter.IfType == ETHERNET,
+        })
     }
 }
 

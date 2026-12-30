@@ -7,6 +7,11 @@
     <!-- To hear PCs announce themselves. -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- For the low-latency mode of Wi-Fi. -->
+    <!-- Only asked for when the PC should hear this device. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- To show this phone's screen on a PC, after Android has asked. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- To ask for the finger or face of the owner. -->
@@ -19,6 +24,7 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- The identity must never leave this device, so nothing is backed up. -->
     <application
@@ -41,6 +47,33 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Lets an app read a picture that the user pastes there. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.clip"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/clip_paths" />
+        </provider>
+        <!-- Off until the user turns it on in Android's settings. -->
+        <service
+            android:name=".Hands"
+            android:exported="true"
+            android:label="Tether: control from another device"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/hands" />
+        </service>
+        <service
+            android:name=".Showing"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <receiver android:name=".TimerReceiver" android:exported="false" />
     </application>
 </manifest>

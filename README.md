@@ -7,7 +7,7 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 ## What it does
 
 - **Second monitor with one click.** The laptop becomes an extra display of the PC, in its own resolution and refresh rate.
-- **One mouse and keyboard for both PCs.** Push the pointer over the edge of one screen and it goes on at the other. No video is sent, and it works in both directions.
+- **One mouse and keyboard for up to five PCs**, and for phones and TVs with the next app. Push the pointer over the edge of one screen and it goes on at the other. No video is sent, and it works in both directions.
 - **Remote control** with sound, keyboard, mouse and gamepads.
 - **From a phone or TV** too: play with an on-screen gamepad or a real controller, type, and use the whole desktop.
 - **A panel for your desk**: the phone shows how the PC is doing, what is playing and more, and has buttons for the PC.
@@ -15,27 +15,29 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Works away from home** through [Tailscale](https://tailscale.com), and can wake a sleeping PC.
 - **Unlock a locked PC from afar**, and answer permission prompts, if you [turn that on](#reach-a-locked-pc).
 - **Up to four devices at once** on one PC, for example a phone, a laptop and a TV.
-- **PCs with several screens**: switch between them while you watch.
+- **PCs with several screens**: switch between them while you watch, or show only one window.
+- **The phone's screen on the PC**, with the PC's mouse as a finger (next app).
+- **The phone as remote for a TV**: trackpad, arrows and keyboard (next app).
 - **Your devices in one list.** See which are online or when they were last seen, who is connected now, and rename, remove or disconnect them.
 - **Only paired devices get in.** You pair once with a six-digit code, and decide what each device may do. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.4.7 on Windows, and 0.4.0 on phone and TV. **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.4.9 on Windows, and 0.4.0 on phone and TV. Whatever says **next app** needs the next phone and TV app, which is not released yet. **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.7-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.7/Tether-0.4.7-x64.msi) |
+| Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
 | Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
 | Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
 
-There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.7/Tether-0.4.7-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 > [!TIP]
 > This repository is private, so the links only work while you are signed in to GitHub.
 
-The phone and TV apps stay at 0.4.0 for now, and work with 0.4.7 on the PC. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
+The phone and TV apps stay at 0.4.0 for now, and work with 0.4.9 on the PC, without what is marked as next app. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
 
 ### If Chrome or Windows warns
 
@@ -44,14 +46,43 @@ The Windows files are not signed, and hardly anybody has downloaded them, so bot
 First make sure that it is the right file. In PowerShell:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Tether-0.4.7-x64.msi"
+Get-FileHash "$HOME\Downloads\Tether-0.4.9-x64.msi"
 ```
 
-It has to show the same SHA-256 as the [release page](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.7). If it does not, or if a warning names a virus, delete the file.
+It has to show the same SHA-256 as the [release page](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.9). If it does not, or if a warning names a virus, delete the file.
 
-## New since 0.4.1
+## New in 0.4.9
 
-All of this is in 0.4.7 for Windows. The numbers say which step brought it. Steps 0.4.2 to 0.4.6 had no release of their own. Settings and paired devices stay as they are.
+For Windows. Settings and paired devices stay as they are. Install it on both PCs: most of this needs it on both.
+
+| New | How to use it |
+|---|---|
+| One mouse for several PCs | On the PC in the middle, choose **Share mouse** and **Start** for one PC, then for the next. Each stands at its own side, and up to four fit. The others may have an older Tether |
+| Files over the edge | While the mouse is shared, drag files against the edge, let go on the field there, and paste them on the other PC with `Ctrl+V`. **Files over the edge** in the settings turns it off |
+| Controllers go along | While the mouse is on another PC, so is your controller. That PC needs [ViGEmBus](https://github.com/nefarius/ViGEmBus). **Controllers go along** in the settings turns it off |
+| One window only | Press `Ctrl+Alt+Shift+O` while you view. Again for the whole screen |
+| HDR | Turn on **HDR** in the settings of the PC you view from. Both screens have to show HDR |
+| Sharper colored text | Turn on **Sharper colored text** in the settings of the PC you view from. It takes more work on both graphics cards |
+| Touch and pen | Use the touch screen or pen of the PC you view from. Pressure and tilt go along |
+| Your microphone | Turn on **Microphone** in the settings of the PC you view from. The other PC needs Steam's virtual microphone |
+| Cable before Wi-Fi | Nothing to do: Tether uses a network cable whenever both PCs have one |
+
+### Waits for the next phone and TV app
+
+This is written and built, but a new app cannot install over yours yet. So the 0.4.0 app has none of it:
+
+- the phone as a second monitor, as a remote for the TV, and its screen on the PC
+- copy and paste between phone and PC
+- a phone or TV as one of the devices with the shared mouse
+- HDR, several fingers, pen and microphone from the phone, and less delay over a USB cable
+- one window only, switching between the PC's screens, and pinch to zoom
+- a lock that asks for your finger, face or the phone's code
+- pictures timed to the display, and mice and controllers sent at once
+- finding a PC at its new address, and as many pictures as a weak device can show
+
+## New in 0.4.7
+
+All of this came to Windows with 0.4.7, since 0.4.1. The numbers say which step brought it. Steps 0.4.2 to 0.4.6 had no release of their own. Settings and paired devices stay as they are.
 
 **A locked PC** (0.4.2)
 
@@ -96,16 +127,6 @@ All of this is in 0.4.7 for Windows. The numbers say which step brought it. Step
 - **Save a report** in the settings writes what has happened to a file on your desktop. It is not sent to anyone.
 - A line on Home says when another device has a newer Tether.
 
-**Written, but only for the next phone and TV app**
-
-These wait until a new app can install over the old one:
-
-- a lock that asks for your finger, face or the phone's code
-- pinch to zoom, and switching between the PC's screens
-- pictures timed to the display, and mice and controllers sent at once
-- finding a PC at its new address without starting over
-- as many pictures as a weak TV or phone can show, and no more
-
 ## Install
 
 ### Windows
@@ -134,9 +155,13 @@ Games need [ViGEmBus](https://github.com/nefarius/ViGEmBus) on the PC. Using the
 
 On **Home**, choose what the other machine is for, then **Start**:
 
-- **Share mouse**: one mouse and keyboard for both. Drag the laptop in the picture to where it really stands, then push the pointer over that edge. From then on, it starts by itself when both are on the network.
+- **Share mouse**: one mouse and keyboard for both. Drag the laptop in the picture to where it really stands, then push the pointer over that edge. From then on, it starts by itself when both are on the network. To share with more devices, choose the next one below the picture and start that too, on the same PC. Up to four fit, one at each side.
 - **Second monitor**: this screen becomes an extra display of the other machine.
 - **Control**: see and use the other machine's screen.
+
+A phone or TV has to [let this PC in](#let-a-pc-use-your-phone-or-tv) first, which needs the next app.
+
+A touch screen or pen here also works there. The settings have switches for HDR, sharper colored text and your microphone.
 
 Files dropped on the picture are pasted at that place. Files that you cut go to the recycle bin of the machine they came from, once all of them have arrived.
 
@@ -171,6 +196,7 @@ These work while viewing:
 |---|---|
 | `S` | Shows the delay and other measurements, with buttons to pause, for full screen and to stop |
 | `D` | Shows the next screen of the other machine, if it has several |
+| `O` | Shows only the window that is in front there, or everything again |
 | `X` | Switches between full screen and a window |
 | `W` | Stops |
 | `End` or `Delete` | Presses Ctrl+Alt+Del on the other machine, if it can be reached before sign-in |
@@ -183,15 +209,30 @@ The measurements in the picture are from one laptop viewing itself.
 
 ### On a phone
 
+Pinching, switching screens, fingers, pen, microphone, the USB cable and the app lock below need the next app. The 0.4.0 app has the rest.
+
 ![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
 
-**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. The app follows the light or dark mode of the phone.
+**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. Pinch the picture to zoom in on it. If the PC has several screens, the menu switches between them.
 
-The next version of the app adds more, which is not released yet. Pinch the picture to zoom in on it. If the PC has several screens, the menu switches between them. Tether asks for your finger, face or the phone's code when you open it, and again after five minutes away. **App lock** in the settings turns that off. A phone without a screen lock is not asked.
+Under **Touch** in that menu, **Fingers** passes every finger on, as if the PC had a touch screen. A pen like the S Pen always works as a pen, with pressure and tilt. **Microphone** lets programs on the PC hear the phone.
+
+With a USB cable there is less delay than on Wi-Fi: plug the phone in, turn on **USB tethering** in Android's settings, and start. Tether prefers a cable whenever there is one, also between PCs. While that is on, the PC may use the phone's mobile data. The app follows the light or dark mode of the phone.
+
+Tether asks for your finger, face or the phone's code when you open it, and again after five minutes away. **App lock** in the settings turns that off. A phone without a screen lock is not asked.
 
 | Home | While the PC sleeps | Typing on the PC | Settings, in light mode |
 |---|---|---|---|
 | ![Home page of the phone app, with the PC in a landscape, and Play, Panel and Trackpad](docs/images/phone-home.png) | ![The same page at night, with a dark screen and the button Wake](docs/images/phone-asleep.png) | ![The PC's desktop above the phone's keyboard, with Esc, Tab, Ctrl, Alt, Shift and Win](docs/images/phone-typing.png) | ![Settings for the on-screen gamepad and the trackpad](docs/images/phone-settings.png) |
+
+### Let a PC use your phone or TV
+
+This needs the next app, which is not released yet. In the app, **Settings** has these at the end:
+
+- **Let others control it** on a phone, **Phone as remote** on a TV: turn on Tether under Accessibility in Android's settings, which Tether needs to tap and type for the other device. If Android greys that out, open Tether's page in the list of apps, then the menu at the top, and choose **Allow restricted settings**. Then pair the devices with the code shown there. You can switch off each device again.
+- **Show this screen**: choose the PC, and allow it when Android asks. On that PC, choose the phone, **Control** and **Start**. The PC's mouse works as a finger if you also allow control. It goes on until you stop it here or in the notification, or lock the phone. Sound comes along from apps that allow it.
+
+For a TV, pair the phone with it, and the TV appears on the phone's Home with **Remote**.
 
 ### The panel
 
@@ -280,18 +321,25 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 
 - The panel has only been tried with an Android emulator and one laptop. Apple Music, Discord, Steam and Epic games, and the power buttons have not been tried for real.
 - The panel does not work while Tether runs as administrator.
-- Sharing the mouse has been tried with a stand-in for the second machine, not between two real ones yet. It works between Windows machines only, and not while one views the other. Files cannot be dragged across.
+- Sharing the mouse has been tried with a stand-in for the second machine, not between two real ones yet. It does not work while one machine views another.
+- With several devices around one PC, the mouse and keyboard of each reach all the others, always through that PC. The clipboard goes only between that PC and each other one, and so do files. A controller goes from the PC it is plugged into to its neighbour, and programs on the first PC still see it. Phones and TVs take no controller, no clipboard and no files this way.
+- On a phone or TV, the shared mouse is one finger. The arrow keys work best on Android 13 or later.
+- Some apps on the phone, such as banks and films, hide their picture and sound from the PC.
 - While a program with administrator rights is in front, the shared mouse and keyboard may not reach it, or may not leave it.
 - Up to four devices can use one machine at once, each with its own quality. They share its one mouse and keyboard. A fifth is turned away. Each sees one display at a time, and can switch.
 - A display driver installed by version 0.4.4 or older has one display, so only one device at a time can have a second monitor. **Allow several** on the page about that machine changes this.
 - Cut files (`Ctrl+X`) are only copied when the machine they come from has **Reach this device before sign-in** on, when they are on a network or USB drive, and when something in them could not be copied.
-- Files can be dropped on the picture, but not dragged out of it.
+- Files can be dropped on the picture, but not dragged out of it. Between two devices with a shared mouse, they are let go at the edge and pasted.
+- Pictures from the phone arrive on the PC as PNG, which a few programs cannot paste.
 - Choosing the screen, and the clipboard together with access before sign-in, need Tether 0.4.7 on both machines. Older versions still connect, without these.
 - An older Tether on a PC ignores the rights of single devices, so do not go back to one if you rely on them.
 - A PC without any screen can only be seen if Tether's display driver is installed on it.
 - Without access before sign-in, a locked machine shows its wallpaper at most: the picture stands still when Windows asks for the PIN or password, and Tether then says so. Turn on **Reach this device before sign-in** on that machine to unlock it from afar.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.
-- No HDR.
+- HDR needs HEVC, and a screen on both sides that shows it. While another device without HDR views the same screen, nobody gets it. It has not been tried on real screens yet.
+- **Sharper colored text** is for viewing on Windows. Both graphics cards then handle twice as many pixels, which takes longer.
+- The microphone needs Steam's virtual one on the PC that should hear you.
+- HDR, sharper text, touch, pen, microphone and showing one window need Tether 0.4.9 on both devices.
 
 ## Build it yourself
 
