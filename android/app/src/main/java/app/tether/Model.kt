@@ -409,7 +409,9 @@ object Model {
             }
             // Somebody has typed the digits that this device showed, so they are to control it.
             "joined" -> {
-                if (choices.kind(news[1]) == null) choices.isA(news[1], kinds[news[1]] ?: "phone")
+                // A PC that was not found yet must not be taken for a phone, or it could not be shown here.
+                val kind = kinds[news[1]] ?: "phone".takeIf { tv }
+                if (choices.kind(news[1]) == null && kind != null) choices.isA(news[1], kind)
                 choices.letControl(news[1], true)
                 readDevices()
                 joins++

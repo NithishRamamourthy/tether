@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -227,7 +228,7 @@ fun TvHome(brand: Brand, controllers: Int) {
                     }
                 }
             }
-            if (pc != null) Chips(Modifier.padding(48.dp, 14.dp, 48.dp, 0.dp), Arrangement.spacedBy(8.dp))
+            if (pc != null) Chips(Modifier.horizontalScroll(rememberScrollState()).padding(48.dp, 14.dp, 48.dp, 0.dp), Arrangement.spacedBy(8.dp))
             Row(Modifier.fillMaxWidth().padding(48.dp, 10.dp, 48.dp, 20.dp)) { Hints(brand, listOf(PadState.A to "Choose")) }
         }
     }

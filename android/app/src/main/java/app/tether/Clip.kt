@@ -96,7 +96,8 @@ object Clip {
         // Another app must not make us read our own files.
         if (uri != null && about.hasMimeType("image/*") && uri.scheme == ContentResolver.SCHEME_CONTENT) {
             worker.execute {
-                val file = File.createTempFile("leaving", ".png", File(context.cacheDir, ARRIVING))
+                // Android may have cleared the cache meanwhile.
+                val file = File(File(context.cacheDir, ARRIVING).apply { mkdirs() }, "leaving.png")
                 // That also leaves out what cameras write into a picture, such as the place.
                 val good = toPng(ImageDecoder.createSource(context.contentResolver, uri), file)
                 if (good) Core.copyPicture(file.path) else Core.copyText("")
@@ -129,7 +130,7 @@ object Clip {
 
     /** [file] is a PNG or BMP, as its name says. */
     fun arrived(context: Context, file: File) = worker.execute {
-        val folder = File(context.cacheDir, SHARED)
+        val folder = File(context.cacheDir, SHARED).apply { mkdirs() }
         // Each has another name, because apps remember pictures by it.
         val shared = File(folder, "picture-${System.currentTimeMillis()}.png")
         val good = if (file.extension == "png") {
