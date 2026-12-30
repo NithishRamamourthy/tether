@@ -76,6 +76,10 @@ Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_ot
 
 To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, both the same `TETHER_PORT` if Tether already runs there, and run `tether view 127.0.0.1 --hide-from-capture --mute`. `bench motion` gives it something to show, `--simulate loss=2,mbps=20` makes the network bad, and `cargo run -p input --example echo` checks the input's round trip (use `--windowed`). These take the keyboard and mouse, so not while the user is working.
 
+### On GitHub
+
+`.github/workflows/build.yml` builds both apps, started by hand on the page Actions or by pushing a branch named `build`. The repository is private, so its minutes are limited. Its APKs have a key of their own each time, so they cannot update an app that was signed here: remove that one first, or build here instead.
+
 ### Android
 
 `. /d/Claude/android-tools/env.sh` sets everything up; nothing is installed system-wide.
@@ -126,9 +130,10 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - V-sync timing in the benchmark leaves out the wait for the refresh. Immediate mode is the intended default.
 - Colour is BT.709 limited range with left-sited chroma, on both sides.
 - Quick Sync uses VBR with a large buffer on purpose: CBR disables `low_delay_brc`, and a one-frame buffer makes large keyframes fail.
+- NVENC (`hevc_nvenc`) needs driver 570 or newer with this FFmpeg. `delay=0` is a must, or it holds frames back, and a `gop_size` of 0 would make every frame a keyframe. **Not yet tried on a real NVIDIA PC.** AV1 is not offered there.
 - The process must be per-monitor DPI aware.
 
-- FFmpeg can change a running bitrate for Quick Sync only, and that costs a keyframe. For AMD the encoder restarts. So `Steps` makes few, coarse changes.
+- FFmpeg can change a running bitrate for Quick Sync and NVENC only, and that costs a keyframe. For AMD the encoder restarts. So `Steps` makes few, coarse changes.
 
 **Input and sound**
 - While a viewer controls a machine, `host/src/speaker.rs` makes Steam's virtual speaker the usual output there, and a guard process restores the old one if the host dies. With a second monitor this happens only without any other output. A power cut leaves the virtual one as the usual device until the next session ends.

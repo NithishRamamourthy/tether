@@ -37,7 +37,7 @@ There is also a [portable Windows version](https://github.com/NithishRamamourthy
 
 ### Windows
 
-You need Windows 11 (64-bit) and, on the machine that is viewed, an Intel or AMD graphics chip that can encode HEVC. NVIDIA encoding is not supported.
+You need Windows 11 (64-bit) and, on the machine that is viewed, an AMD, Intel or NVIDIA graphics chip that can encode HEVC. NVIDIA is new and has not been tried on a real card yet: it needs driver 570 or newer.
 
 1. Run the `.msi` on **both** machines. Use the same version on each. Windows may warn about an unknown publisher, because the file is not signed.
 2. If your home Wi-Fi is marked as public in Windows, tick the box about public networks.
