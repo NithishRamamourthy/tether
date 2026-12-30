@@ -13,25 +13,98 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **A panel for your desk**: the phone shows how the PC is doing, what is playing and more, and has buttons for the PC.
 - **Copy and paste** text, pictures, files and folders in both directions, or drop files on the picture of the other PC.
 - **Works away from home** through [Tailscale](https://tailscale.com), and can wake a sleeping PC.
-- **Lock screen and permission prompts** can be reached too, if you turn that on.
+- **Unlock a locked PC from afar**, and answer permission prompts, if you [turn that on](#reach-a-locked-pc).
+- **Up to four devices at once** on one PC, for example a phone, a laptop and a TV.
+- **PCs with several screens**: switch between them while you watch.
 - **Your devices in one list.** See which are online or when they were last seen, who is connected now, and rename, remove or disconnect them.
-- **Only paired devices get in.** You pair once with a six-digit code. Everything is encrypted.
+- **Only paired devices get in.** You pair once with a six-digit code, and decide what each device may do. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.4.1 on Windows, and 0.4.0 on phone and TV. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.4.7 on Windows, and 0.4.0 on phone and TV. **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.1-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.1/Tether-0.4.1-x64.msi) |
+| Windows PC or laptop | [Tether-0.4.7-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.7/Tether-0.4.7-x64.msi) |
 | Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
 | Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
 
-There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.1/Tether-0.4.1-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.7/Tether-0.4.7-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 > [!TIP]
 > This repository is private, so the links only work while you are signed in to GitHub.
+
+The phone and TV apps stay at 0.4.0 for now, and work with 0.4.7 on the PC. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
+
+### If Chrome or Windows warns
+
+The Windows files are not signed, and hardly anybody has downloaded them, so both may warn. Chrome may block the download: open its list of downloads with `Ctrl+J` and choose to keep the file. Windows may speak of an unknown publisher: **More info** shows **Run anyway**.
+
+First make sure that it is the right file. In PowerShell:
+
+```powershell
+Get-FileHash "$HOME\Downloads\Tether-0.4.7-x64.msi"
+```
+
+It has to show the same SHA-256 as the [release page](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.7). If it does not, or if a warning names a virus, delete the file.
+
+## New since 0.4.1
+
+All of this is in 0.4.7 for Windows. The numbers say which step brought it. Steps 0.4.2 to 0.4.6 had no release of their own. Settings and paired devices stay as they are.
+
+**A locked PC** (0.4.2)
+
+- With **Reach this device before sign-in** on, the picture follows to Windows' sign-in screen and back, so you can type the PIN or password from afar.
+- With it off, the viewer now says that the PC is locked, instead of only freezing. The PC offers the switch the next time you open Tether there.
+
+**Several devices** (0.4.2, 0.4.5)
+
+- Up to four devices can use one PC at once, each with its own quality. Before, they pushed each other out. A fifth is told why it cannot join.
+- The PC lists who is connected, with a **Disconnect** for each.
+- **Allow several** lets more than one of them have a second monitor.
+
+**Less delay, at the same picture quality** (0.4.3, 0.4.7)
+
+- Tether's work goes ahead of a game on the graphics card. The game may lose a few frames.
+- Windows does not look for other Wi-Fi networks during a session, which may have caused short freezes.
+- A change of quality no longer stops the picture for a moment.
+
+**Safety** (0.4.4, 0.4.6)
+
+- **Rights** beside each paired device: see the screen, control it, share the clipboard, open the panel.
+- One wrong pairing code no longer hides the code. It stays for its three tries.
+
+**Screens, files and clipboard** (0.4.7)
+
+- Switch between the PC's screens with `Ctrl+Alt+Shift+D`, or in the panel over the picture.
+- Drop files on the picture to paste them there.
+- Files that you cut go to the recycle bin of the PC they came from, once all have arrived.
+- Copy and paste also works while **Reach this device before sign-in** is on.
+- A PC with no screen connected can be seen, if Tether's display driver is installed.
+
+**Fewer hiccups** (0.4.2, 0.4.6)
+
+- Settings and pairings survive a power cut, and the PC's usual speakers come back after one.
+- A PC is found again after its address has changed.
+- A laptop that cannot keep up gets as many pictures as it can show, and no longer drops them again and again.
+- A paused view lets both machines sleep.
+- A new refresh rate is followed at once, and the viewer survives a restart of its graphics driver.
+
+**Help** (0.4.6, 0.4.7)
+
+- **Save a report** in the settings writes what has happened to a file on your desktop. It is not sent to anyone.
+- A line on Home says when another device has a newer Tether.
+
+**Written, but only for the next phone and TV app**
+
+These wait until a new app can install over the old one:
+
+- a lock that asks for your finger, face or the phone's code
+- pinch to zoom, and switching between the PC's screens
+- pictures timed to the display, and mice and controllers sent at once
+- finding a PC at its new address without starting over
+- as many pictures as a weak TV or phone can show, and no more
 
 ## Install
 
@@ -39,7 +112,7 @@ There is also a [portable Windows version](https://github.com/NithishRamamourthy
 
 You need Windows 11 (64-bit) and, on the machine that is viewed, an AMD, Intel or NVIDIA graphics chip that can encode HEVC. NVIDIA is new and has not been tried on a real card yet: it needs driver 570 or newer.
 
-1. Run the `.msi` on **both** machines. Use the same version on each. Windows may warn about an unknown publisher, because the file is not signed.
+1. Run the `.msi` on **both** machines, over the version you have. Use the same version on each.
 2. If your home Wi-Fi is marked as public in Windows, tick the box about public networks.
 3. On one machine, open the page **This PC** or **This laptop** and choose **Show a code**.
 4. On the other, choose **Pair a device** and type the code.
@@ -66,6 +139,20 @@ On **Home**, choose what the other machine is for, then **Start**:
 - **Control**: see and use the other machine's screen.
 
 Files dropped on the picture are pasted at that place. Files that you cut go to the recycle bin of the machine they came from, once all of them have arrived.
+
+### Reach a locked PC
+
+Windows shows its sign-in screen only to programs with special rights, so this is off at first. Turn it on once, on the PC that you want to unlock from afar:
+
+1. Install Tether there with the `.msi`. The portable version cannot do it.
+2. Open Tether on that PC, and there the page **This PC** or **This laptop**.
+3. Beside **Reach this device before sign-in**, choose **Turn on**. Windows asks for your permission.
+
+Then connect as usual. Click or press a key to get from the wallpaper to the sign-in screen, and type your PIN or password. `Ctrl+Alt+Shift+End` presses Ctrl+Alt+Del there. **Remove** in the same place turns it off again. Tether never stores your PIN or password.
+
+This also works with the 0.4.0 app on the phone, since the change is on the PC.
+
+### While you view or share
 
 **Pause** gives each machine its own mouse and keyboard back, and **Resume** goes on where you were. A paused video window waits in the taskbar. Meanwhile both machines may turn their screens off and sleep, as usual.
 
@@ -98,9 +185,9 @@ The measurements in the picture are from one laptop viewing itself.
 
 ![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
 
-**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. Pinch the picture to zoom in on it. If the PC has several screens, the menu switches between them. The app follows the light or dark mode of the phone.
+**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. The app follows the light or dark mode of the phone.
 
-Tether asks for your finger, face or the phone's code when you open it, and again after five minutes away. **App lock** in the settings turns that off. A phone without a screen lock is not asked.
+The next version of the app adds more, which is not released yet. Pinch the picture to zoom in on it. If the PC has several screens, the menu switches between them. Tether asks for your finger, face or the phone's code when you open it, and again after five minutes away. **App lock** in the settings turns that off. A phone without a screen lock is not asked.
 
 | Home | While the PC sleeps | Typing on the PC | Settings, in light mode |
 |---|---|---|---|
@@ -199,7 +286,8 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - A display driver installed by version 0.4.4 or older has one display, so only one device at a time can have a second monitor. **Allow several** on the page about that machine changes this.
 - Cut files (`Ctrl+X`) are only copied when the machine they come from has **Reach this device before sign-in** on, when they are on a network or USB drive, and when something in them could not be copied.
 - Files can be dropped on the picture, but not dragged out of it.
-- Choosing the screen, and the clipboard together with access before sign-in, need Tether 0.4.7 on both machines.
+- Choosing the screen, and the clipboard together with access before sign-in, need Tether 0.4.7 on both machines. Older versions still connect, without these.
+- An older Tether on a PC ignores the rights of single devices, so do not go back to one if you rely on them.
 - A PC without any screen can only be seen if Tether's display driver is installed on it.
 - Without access before sign-in, a locked machine shows its wallpaper at most: the picture stands still when Windows asks for the PIN or password, and Tether then says so. Turn on **Reach this device before sign-in** on that machine to unlock it from afar.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.
