@@ -28,8 +28,8 @@ Windows needs a display driver for this. Candidate: Virtual Display Driver (MIT,
 
 | | PC | Laptop |
 |---|---|---|
-| CPU | Ryzen 7 9800X3D | Core i7-13700H |
-| GPU | Radeon RX 9070 XT | Iris Xe |
+| CPU | AMD | Intel, 13th generation |
+| GPU | AMD, encodes AV1 | Intel, built in |
 | Display | 2K (assumed 2560x1440), 280 Hz | 2880x1800, 90 Hz |
 | Encoder when hosting | AMD AMF (HEVC, AV1) | Intel Quick Sync (HEVC) |
 | Decoder when viewing | D3D11VA | D3D11VA |
@@ -181,7 +181,7 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 
 1. **Displays:** the PC monitor is 2K at 280 Hz. No resolution or refresh rate is hard-coded; any mode the encoder and decoder support must work, including odd sizes and portrait. The stream rate is capped by the viewer's display.
 2. **Away-from-home access:** Tailscale, installed separately on both machines.
-3. **Distribution:** private use only. No code is copied from the reference projects.
+3. **Distribution:** first for private use, public since 2026-12-30. No code is copied from the reference projects.
 4. **Trust:** a device is its TLS key, not its name. Pairing trusts both ways. The PIN is six digits and works once, for two minutes and three attempts.
 5. **Cryptography:** TLS 1.3 with post-quantum key exchange enabled (`aws-lc-rs`) for control, AES-256-GCM (`ring`) for media with a new key every 2^24 packets, SPAKE2 for the PIN.
 6. **Addresses:** IPv4 only for now, which covers LAN and Tailscale. Control uses UDP port 48710; each session's media uses a port that the host picks and announces.
