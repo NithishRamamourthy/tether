@@ -34,9 +34,6 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 
 There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
-> [!TIP]
-> This repository is private, so the links only work while you are signed in to GitHub.
-
 The phone and TV apps stay at 0.4.0 for now, and work with 0.4.9 on the PC, without what is marked as next app. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
 
 ### If Chrome or Windows warns
@@ -312,8 +309,8 @@ Delay from capturing a frame on one machine to showing it on the other, over Wi-
 
 | Direction | Median | 95% of frames within |
 |---|---|---|
-| Laptop (Core i7-13700H, Iris Xe) to PC | 9.2 ms | 15.5 ms |
-| PC (Ryzen 7 9800X3D, RX 9070 XT) to laptop | 4.8 ms | 8.2 ms |
+| Laptop with Intel graphics to PC | 9.2 ms | 15.5 ms |
+| PC with an AMD graphics card to laptop | 4.8 ms | 8.2 ms |
 
 Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not been measured yet. More in [docs/benchmarks](docs/benchmarks/README.md).
 

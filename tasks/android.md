@@ -21,7 +21,7 @@ on-screen gamepad, type from the phone, and a TV app that a controller can opera
 - **Gamepads** reach the PC through the pad events that exist already, so games see an Xbox
   controller. The PC needs ViGEmBus, which the user installs.
 - Android 10 (API 29) or later; 64-bit ARM, plus 32-bit ARM because many TV boxes still use it.
-- Outside the shop: an APK on the private GitHub release, signed with a key that stays on this
+- Outside the shop: an APK on the GitHub release, signed with a key that stays on this
   laptop and never enters the repository. Losing it means reinstalling, so the user backs it up.
 
 ## Design

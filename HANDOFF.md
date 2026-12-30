@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-Last updated 2026-12-26 after the new Windows design, Start with Windows, Pause and the shared mouse. Released as 0.4.0, where the phone and TV app got the same design (private GitHub repository `tether`; release files come from `scripts/package.ps1`).
+Last updated 2026-12-26 after the new Windows design, Start with Windows, Pause and the shared mouse. Released as 0.4.0, where the phone and TV app got the same design (release files come from `scripts/package.ps1`).
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -9,8 +9,8 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 
 | | PC | Laptop (where this repo lives) |
 |---|---|---|
-| CPU | Ryzen 7 9800X3D | Core i7-13700H |
-| GPU | Radeon RX 9070 XT | Iris Xe |
+| CPU | AMD | Intel, 13th generation |
+| GPU | AMD, encodes AV1 | Intel, built in |
 | Display | 2560x1440, 280 Hz | 2880x1800, 90 Hz |
 | Encoders | `hevc_amf`, `av1_amf`: both work | `hevc_qsv` only (no AV1 encode) |
 | Access | Only the user can run things there | Direct |
@@ -79,29 +79,29 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, b
 
 ### On GitHub
 
-`.github/workflows/build.yml` builds both apps, started by hand on the page Actions or by pushing a branch named `build`. The repository is private, so its minutes are limited. Without the secret `TETHER_KEYSTORE`, its APKs have a key of their own each time, and cannot update an installed app.
+`.github/workflows/build.yml` builds both apps, started by hand on the page Actions or by pushing a branch named `build`. The repository is public, so these builds are free. Without the secret `TETHER_KEYSTORE`, its APKs have a key of their own each time, and cannot update an installed app.
 
 The secret is the file that signed all releases, as Base64. In PowerShell on the PC that has it:
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes('D:\Claude\android-tools\home\debug.keystore')) | Set-Clipboard
+[Convert]::ToBase64String([IO.File]::ReadAllBytes('PATH\TO\debug.keystore')) | Set-Clipboard
 ```
 
 Then on GitHub: Settings, Secrets and variables, Actions, New repository secret, with the name `TETHER_KEYSTORE`. The build fails if it is another key than that of the releases. Never put the file or its text into the repo or a message.
 
 ### Android
 
-`. /d/Claude/android-tools/env.sh` sets everything up; nothing is installed system-wide.
+An `env.sh` outside the repo sets everything up; nothing is installed system-wide.
 
 ```
-export CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=D:/Claude/Game/target/android
+export CARGO_BUILD_JOBS=4 CARGO_TARGET_DIR=target/android
 cargo ndk -t arm64-v8a -t x86_64 -t armeabi-v7a -P 29 -o android/app/src/main/jniLibs build -p android --release
 cd android && gradle.bat assembleRelease testDebugUnitTest
 ```
 
 `crates/stream` holds what both viewers share, `crates/android` the Rust side of the app, `android/`
 the Kotlin side. Plan and state: `tasks/android.md`. The APK is signed with
-`D:\Claude\android-tools\home\debug.keystore`. Updates only install over the app with that same key, so
+a `debug.keystore` that is not in the repo. Updates only install over the app with that same key, so
 keep a copy of it, outside the repo. TV interface: `tasks/tv.md`.
 The look is "Dusk landscape", see the end of `DESIGN.md`; built on 2026-12-26,
 tested in the emulator only.
@@ -220,13 +220,6 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - The Rust crates `shiguredo_amf` and `shiguredo_vpl` are Linux-only, so encoding goes through FFmpeg.
 - `egui-directx11` 0.13 targets egui 0.35. Keep egui and eframe at 0.35.
 - `windows` is 0.101 and rustls is 0.23. Check signatures in `~/.cargo/registry`.
-
-## Working with this user
-
-- Wants the plan followed in order, and to be told plainly what works and what does not.
-- Asked for parallel agents in Phase 1. Agents worked in git worktrees and were reviewed before merging. Don't spawn agents unless asked.
-- Approved: the plan, egui, Tailscale as a separate install, private use, support for all resolutions.
-- Ask before installing drivers or services, changing firewall rules, or pushing anywhere.
 
 ## Undoing the service and the installation by hand
 
