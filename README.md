@@ -7,7 +7,7 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 ## What it does
 
 - **Second monitor with one click.** The laptop becomes an extra display of the PC, in its own resolution and refresh rate.
-- **One mouse and keyboard for up to five PCs**, and for phones and TVs with the next app. Push the pointer over the edge of one screen and it goes on at the other. No video is sent, and it works in both directions.
+- **One mouse and keyboard for up to five PCs**, and for phones and TVs. Push the pointer over the edge of one screen and it goes on at the other. No video is sent, and it works in both directions.
 - **Remote control** with sound, keyboard, mouse and gamepads.
 - **From a phone or TV** too: play with an on-screen gamepad or a real controller, type, and use the whole desktop.
 - **A panel for your desk**: the phone shows how the PC is doing, what is playing and more, and has buttons for the PC.
@@ -16,39 +16,34 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Unlock a locked PC from afar**, and answer permission prompts, if you [turn that on](#reach-a-locked-pc).
 - **Up to four devices at once** on one PC, for example a phone, a laptop and a TV.
 - **PCs with several screens**: switch between them while you watch, or show only one window.
-- **The phone's screen on the PC**, with the PC's mouse as a finger (next app).
-- **The phone as remote for a TV**: trackpad, arrows and keyboard (next app).
+- **The phone's screen on the PC**, with the PC's mouse as a finger.
+- **The phone as remote for a TV**: trackpad, arrows and keyboard.
 - **Your devices in one list.** See which are online or when they were last seen, who is connected now, and rename, remove or disconnect them.
 - **Only paired devices get in.** You pair once with a six-digit code, and decide what each device may do. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.4.9 on Windows, and 0.4.0 on phone and TV. Whatever says **next app** needs the next phone and TV app, which you can already [try as a test app](#test-apps-for-phone-and-tv). **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.4.9. **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
 | Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
-| Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/hawk0x/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
-| Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/hawk0x/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
+| Android phone | [Tether-Android-Phone-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-Android-Phone-0.4.9.apk) |
+| Android TV | [Tether-Android-TV-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-Android-TV-0.4.9.apk) |
 
 There is also a [portable Windows version](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
-The phone and TV apps stay at 0.4.0 for now, and work with 0.4.9 on the PC, without what is marked as next app. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
+### Before you install the phone or TV app
 
-### Test apps for phone and TV
+**The 0.4.9 app has a temporary key**, not the one that signed 0.4.0. Android only updates an app with the same key, so:
 
-**Tether test** is the next app, version 0.4.9, to try now. **Nobody has confirmed yet that it works on a real phone or TV.** It builds, and its automatic tests pass.
+1. **Uninstall the Tether that you have** on the phone or TV. This removes its settings and paired PCs.
+2. Install 0.4.9 and [pair it again](#android-phone-or-tv). On the PC, you can remove the old entry of the phone or TV.
 
-| Device | Download |
-|---|---|
-| Android phone | [Tether-test-Phone-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9-test.1/Tether-test-Phone-0.4.9.apk) |
-| Android TV | [Tether-test-TV-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9-test.1/Tether-test-TV-0.4.9.apk) |
+**You need to do the same once more** when the version with the lasting key comes. From then on, updates install over the app and keep everything.
 
-- **It installs beside the app that you have**, which stays as it is. So [pair it](#android-phone-or-tv) with the PC anew.
-- **It is signed with a temporary key**, so no later version can update it. The next regular app updates the 0.4.0 app and keeps its pairings, and then you can uninstall Tether test.
-
-The [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.9-test.1) has its SHA-256 and what is new.
+To leave 0.4.0 as it is, use [Tether test](https://github.com/hawk0x/tether/releases/tag/v0.4.9-test.1) instead. It is the same app under another name and installs beside it. [0.4.0](https://github.com/hawk0x/tether/releases/tag/v0.4.0) also works with 0.4.9 on the PC, without what is [new on phone and TV](#new-on-phone-and-tv).
 
 ### If Chrome or Windows warns
 
@@ -78,9 +73,9 @@ For Windows. Settings and paired devices stay as they are. Install it on both PC
 | Your microphone | Turn on **Microphone** in the settings of the PC you view from. The other PC needs Steam's virtual microphone |
 | Cable before Wi-Fi | Nothing to do: Tether uses a network cable whenever both PCs have one |
 
-### Waits for the next phone and TV app
+### New on phone and TV
 
-The 0.4.0 app has none of this. The [test app](#test-apps-for-phone-and-tv) does:
+The 0.4.9 app has this, and 0.4.0 has none of it:
 
 - the phone as a second monitor, as a remote for the TV, and its screen on the PC
 - copy and paste between phone and PC
@@ -170,7 +165,7 @@ On **Home**, choose what the other machine is for, then **Start**:
 - **Second monitor**: this screen becomes an extra display of the other machine.
 - **Control**: see and use the other machine's screen.
 
-A phone or TV has to [let this PC in](#let-a-pc-use-your-phone-or-tv) first, which needs the next app.
+A phone or TV has to [let this PC in](#let-a-pc-use-your-phone-or-tv) first, which needs the 0.4.9 app.
 
 A touch screen or pen here also works there. The settings have switches for HDR, sharper colored text and your microphone.
 
@@ -220,7 +215,7 @@ The measurements in the picture are from one laptop viewing itself.
 
 ### On a phone
 
-Pinching, switching screens, fingers, pen, microphone, the USB cable and the app lock below need the next app. The 0.4.0 app has the rest.
+Pinching, switching screens, fingers, pen, microphone, the USB cable and the app lock below need the 0.4.9 app. The 0.4.0 app has the rest.
 
 ![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
 
@@ -238,7 +233,7 @@ Tether asks for your finger, face or the phone's code when you open it, and agai
 
 ### Let a PC use your phone or TV
 
-This needs the next app, or the [test app](#test-apps-for-phone-and-tv). In the app, **Settings** has these at the end:
+This needs the 0.4.9 app. In the app, **Settings** has these at the end:
 
 - **Let others control it** on a phone, **Phone as remote** on a TV: turn on Tether under Accessibility in Android's settings, which Tether needs to tap and type for the other device. If Android greys that out, open Tether's page in the list of apps, then the menu at the top, and choose **Allow restricted settings**. Then pair the devices with the code shown there. You can switch off each device again.
 - **Show this screen**: choose the PC, and allow it when Android asks. On that PC, choose the phone, **Control** and **Start**. The PC's mouse works as a finger if you also allow control. It goes on until you stop it here or in the notification, or lock the phone. Sound comes along from apps that allow it.
