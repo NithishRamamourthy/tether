@@ -98,6 +98,12 @@ object Core {
 
     @JvmStatic external fun padGone(index: Int)
 
+    /**
+     * Before each picture of this display, which takes a new one at [deadline] and every [period]
+     * before and after. All in nanoseconds, as from [System.nanoTime].
+     */
+    @JvmStatic external fun refreshed(now: Long, deadline: Long, period: Long)
+
     /** Shape in the upper 32 bits, then x and y in 16 bits each. Zero if there is none to draw. */
     @JvmStatic external fun cursor(): Long
 

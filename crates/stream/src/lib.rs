@@ -9,6 +9,7 @@ pub mod handoff;
 pub mod jitter;
 pub mod link;
 pub mod order;
+pub mod phase;
 pub mod simulate;
 pub mod sound;
 pub mod sync;

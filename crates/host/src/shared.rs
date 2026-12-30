@@ -8,7 +8,7 @@ use media::{Display, EncodedFrame};
 use net::media::MediaSender;
 use proto::packet::Kind;
 use proto::wire::{CursorState, Report, Start, Status};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 use windows::Win32::Foundation::RECT;
@@ -35,6 +35,8 @@ pub struct Shared {
     broken: AtomicU64,
     pub last_frame: AtomicU32,
     pub next_input: AtomicU32,
+    /// By how many nanoseconds the viewer wants the next pictures later. Zero once that is done.
+    pub shift: AtomicI32,
     pub cursor: Mutex<CursorState>,
     /// Where the captured display is on the desktop.
     pub display: Mutex<Option<RECT>>,
@@ -65,6 +67,7 @@ impl Shared {
             broken: AtomicU64::new(0),
             last_frame: AtomicU32::new(0),
             next_input: AtomicU32::new(0),
+            shift: AtomicI32::new(0),
             // Until it has been looked at, do not claim that a program hides it.
             cursor: Mutex::new(CursorState {
                 visible: true,

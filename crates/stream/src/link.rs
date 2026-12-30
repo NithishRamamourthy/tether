@@ -10,7 +10,7 @@ use crate::sync::HostClock;
 use net::Result;
 use net::media::{MediaReceiver, MediaSender};
 use proto::packet::{Kind, MAX_DATAGRAM};
-use proto::wire::{AudioPacket, CursorState, InputEvent, Report, Status};
+use proto::wire::{AudioPacket, CursorState, InputEvent, Report, Shift, Status};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::thread;
@@ -128,6 +128,16 @@ impl Link {
     pub fn rejected(&self, id: u64) {
         lock(&self.assembler).rejected(id as u32);
         self.report();
+    }
+
+    /// Asks the host to capture a little later or earlier. If it is lost, the next one will do.
+    pub fn shift(&self, nanoseconds: i64) {
+        let Ok(shift) = i32::try_from(nanoseconds) else {
+            return;
+        };
+        let mut payload = Vec::with_capacity(4);
+        Shift(shift).write(&mut payload);
+        let _ = self.sender.send(Kind::Shift, &payload);
     }
 
     fn report(&self) {
