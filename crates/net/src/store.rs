@@ -6,8 +6,8 @@ use crate::identity::{Identity, clean_name};
 use crate::{Device, DeviceId, Error, Result};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
-use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 /// Reads the files on every use, because the UI, host and viewer are separate processes.
@@ -224,10 +224,19 @@ impl Store {
         let temporary = self
             .folder
             .join(format!("{file}.{}.tmp", std::process::id()));
-        std::fs::write(&temporary, self.protection.protect(bytes)?)?;
-        std::fs::rename(&temporary, self.folder.join(file))?;
-        Ok(())
+        let bytes = self.protection.protect(bytes)?;
+        Ok(replace(&temporary, &self.folder.join(file), &bytes)?)
     }
+}
+
+/// Writes `temporary` and gives it the name of `file`, so that a crash leaves the old file or the
+/// new one. The bytes go to the disk first, or a power cut could leave the name without them.
+pub fn replace(temporary: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut new = std::fs::File::create(temporary)?;
+    new.write_all(bytes)?;
+    new.sync_all()?;
+    drop(new);
+    std::fs::rename(temporary, file)
 }
 
 #[cfg(windows)]

@@ -107,13 +107,13 @@ impl Backend {
     }
 
     /// Lets the agent end its session. Returns whether there is an agent.
-    pub(super) fn dismiss_at_agent(&self) -> bool {
+    pub(super) fn dismiss_at_agent(&self, id: DeviceId) -> bool {
         if !self.has_service() {
             return false;
         }
         let shared = self.shared.clone();
         self.runtime.spawn(async move {
-            shared.report(ask(Kind::User, &Request::Disconnect).await);
+            shared.report(ask(Kind::User, &Request::Disconnect(id)).await);
         });
         true
     }
@@ -248,7 +248,7 @@ impl Shared {
             sleep(POLL_INTERVAL).await;
         }
         self.update(|state| {
-            state.viewed_by = None;
+            state.viewers.clear();
             state.mouse_at_agent = None;
             state.reach.kept_out.clear();
         });
@@ -289,7 +289,7 @@ impl Shared {
             state.read_devices();
             let unknown = vault::new_devices(&state.devices, &status.devices, own);
             state.reach.kept_out = unknown.iter().map(|d| d.id).collect();
-            state.viewed_by = status.viewed_by;
+            state.viewers = status.viewers;
             let mouse = status.mouse.map(|mouse| mice::Shared {
                 id: mouse.id,
                 connected: true,

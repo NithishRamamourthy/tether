@@ -308,7 +308,15 @@ async fn watch(node: Node, found: Arc<Mutex<BTreeMap<DeviceId, Vec<SocketAddr>>>
                         let id = new.device.id;
                         lock(&found).insert(id, new.addresses.clone());
                         let addresses = list(&new.addresses);
-                        news.tell(&["found", &id.to_string(), &new.device.name, &addresses]);
+                        let newer = new.version.filter(|version| version.is_newer());
+                        let newer = newer.map_or(String::new(), |version| version.to_string());
+                        news.tell(&[
+                            "found",
+                            &id.to_string(),
+                            &new.device.name,
+                            &addresses,
+                            &newer,
+                        ]);
                     }
                     Change::Lost(id) => {
                         lock(&found).remove(&id);

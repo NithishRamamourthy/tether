@@ -9,17 +9,18 @@ use proto::wire::{
     AudioPacket, Control, CursorShape, CursorState, InputEvent, PadChange, Start, VideoCodec,
 };
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use stream::assembler::Frame;
 use stream::clock::{self, Ns};
 use stream::handoff::Handoff;
+use stream::phase::Phase;
 use stream::sound::Sound;
 use stream::typing::{self, By};
 use stream::{Link, Sink, link};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task;
 use tokio::time::{interval, sleep, timeout};
 
@@ -29,6 +30,7 @@ const PREPARE_LIMIT: Duration = Duration::from_secs(180);
 /// The host answers 40 times a second, so this long without a word means it is gone.
 const SILENCE_LIMIT: Duration = Duration::from_millis(2500);
 const RETRY_INTERVAL: Duration = Duration::from_millis(500);
+const LOOK_LIMIT: Duration = Duration::from_secs(3);
 /// Twice as many as the host remembers.
 const MAX_SHAPES: usize = 128;
 
@@ -125,6 +127,9 @@ pub struct Shared {
     pub wishes: Wishes,
     pub frames: Handoff<Arrived>,
     pub stats: Mutex<Stats>,
+    pub phase: Mutex<Phase>,
+    /// What to add to our clock to get Android's. Zero until that is known.
+    ahead: AtomicI64,
     /// `None` if the user wants no sound.
     pub sound: Option<Mutex<Sound>>,
     link: Mutex<Option<Arc<Link>>>,
@@ -136,6 +141,8 @@ pub struct Shared {
     shown: AtomicBool,
     stopping: AtomicBool,
     stop: Notify,
+    /// The user wants to see this display of the PC.
+    wanted_display: watch::Sender<u8>,
     news: News,
 }
 
@@ -155,6 +162,12 @@ impl Shared {
 
     pub fn link(&self) -> Option<Arc<Link>> {
         lock(&self.link).clone()
+    }
+
+    /// `now` on the clock of `System.nanoTime`.
+    pub fn android_time(&self, now: Ns) -> Option<i64> {
+        let ahead = self.ahead.load(Relaxed);
+        (ahead != 0).then(|| (now as i64).saturating_add(ahead))
     }
 
     /// Ends everything. Kotlin then closes the picture.
@@ -182,9 +195,11 @@ impl Shared {
             .tell(&["size", &width.to_string(), &height.to_string()]);
     }
 
-    fn note(&self, text: &str) {
+    /// Returns what it told.
+    fn note(&self, text: &str) -> String {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         self.news.tell(&["note", &text]);
+        text
     }
 }
 
@@ -227,6 +242,11 @@ pub struct Play {
 }
 
 impl Play {
+    /// Asks for another display of the PC, by its index.
+    pub fn show(&self, display: u8) {
+        self.shared.wanted_display.send_replace(display);
+    }
+
     pub fn start(
         app: &App,
         host: DeviceId,
@@ -240,6 +260,8 @@ impl Play {
             wishes,
             frames: Handoff::new(usize::MAX),
             stats: Mutex::default(),
+            phase: Mutex::default(),
+            ahead: AtomicI64::new(0),
             link: Mutex::default(),
             text: AtomicBool::new(false),
             cursor: Mutex::default(),
@@ -248,6 +270,7 @@ impl Play {
             shown: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             stop: Notify::new(),
+            wanted_display: watch::Sender::new(0),
             news,
         });
         let mut threads = Vec::new();
@@ -346,6 +369,24 @@ impl Play {
         self.send(&events);
     }
 
+    /// Before each picture of this display. It takes new ones at `deadline` and every `period`
+    /// nanoseconds before and after. All times are Android's.
+    pub fn refreshed(&self, android_now: i64, deadline: i64, period: i64) {
+        let now = clock::now();
+        let ahead = android_now.saturating_sub(now as i64);
+        self.shared.ahead.store(ahead, Relaxed);
+        let (Ok(deadline), Ok(period)) = (
+            Ns::try_from(deadline.saturating_sub(ahead)),
+            Ns::try_from(period),
+        ) else {
+            return;
+        };
+        let shift = lock(&self.shared.phase).shift(now, deadline, period);
+        if let (Some(shift), Some(link)) = (shift, self.shared.link()) {
+            link.shift(shift);
+        }
+    }
+
     pub fn cursor(&self) -> CursorState {
         *lock(&self.shared.cursor)
     }
@@ -367,9 +408,16 @@ impl Play {
 
 /// Connects, and connects again whenever the connection is lost.
 async fn sessions(shared: Arc<Shared>, node: Node, host: DeviceId, reach: Reach) {
-    let addresses = reach.addresses(host).await;
+    let mut addresses = Vec::new();
     let mut connected_before = false;
     while !shared.stopping() {
+        // The host may have got another address meanwhile. Looking up a name can take long while
+        // there is no network, and then the old ones have to do.
+        if let Ok(now) = timeout(LOOK_LIMIT, reach.addresses(host)).await
+            && !now.is_empty()
+        {
+            addresses = now;
+        }
         let connected = tokio::select! {
             result = node.connect(&addresses, host) => result,
             () = shared.stop.notified() => return,
@@ -452,7 +500,9 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
         match message.map_err(words)? {
             Control::Started { port } => break port,
             Control::Failed(reason) => return Err(reason),
-            Control::Notice(text) => shared.note(&text),
+            Control::Notice(text) => {
+                shared.note(&text);
+            }
             Control::Preparing => limit = PREPARE_LIMIT,
             _ => return Err(words(Error::Protocol)),
         }
@@ -487,7 +537,8 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
             }
         }
     });
-    let result = watch(shared, &link, &session.connection, &mut messages).await;
+    let to_host = &mut session.control.0;
+    let result = follow(shared, &link, &session.connection, to_host, &mut messages).await;
     if shared.stopping() {
         // Nothing may stay held. It is repeated until the host confirms, so give it a moment.
         link.input(InputEvent::ReleaseAll);
@@ -502,13 +553,17 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
     result
 }
 
-async fn watch(
+async fn follow(
     shared: &Shared,
     link: &link::Link,
     connection: &net::Connection,
+    to_host: &mut net::SendStream,
     messages: &mut mpsc::Receiver<Control>,
 ) -> Result<(), String> {
+    let mut display = shared.wanted_display.subscribe();
     let mut check = interval(Duration::from_millis(100));
+    // What the host said last, and when. It tells why it ends a session right before it does.
+    let mut said: Option<(String, Instant)> = None;
     loop {
         tokio::select! {
             _ = connection.closed() => {
@@ -521,13 +576,25 @@ async fn watch(
                 return Ok(());
             }
             () = shared.stop.notified() => return Ok(()),
+            Ok(()) = display.changed() => {
+                let show = Control::Show(*display.borrow_and_update());
+                control::send(to_host, &show).await.map_err(words)?;
+            }
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(reason),
                 Some(Control::Removed) => {
-                    shared.fail("The other device went back to its own screen.");
+                    let why = said.filter(|(_, at)| at.elapsed() < Duration::from_secs(1));
+                    let why = why.map(|(text, _)| text);
+                    shared.fail(why.as_deref().unwrap_or("The other device went back to its own screen."));
                     return Ok(());
                 }
-                Some(Control::Notice(text)) => shared.note(&text),
+                Some(Control::Notice(text)) => {
+                    said = Some((shared.note(&text), Instant::now()));
+                }
+                Some(Control::Displays { shown, sizes }) => {
+                    let [shown, count] = [shown.into(), sizes.len()].map(|n: usize| n.to_string());
+                    shared.news.tell(&["displays", &shown, &count]);
+                }
                 Some(Control::CursorShape(shape)) => {
                     let mut shapes = lock(&shared.shapes);
                     shapes.insert(shape.id, shape);

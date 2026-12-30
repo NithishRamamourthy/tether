@@ -5,9 +5,11 @@ mod autostart;
 mod backend;
 mod deck;
 mod dialog;
+mod helper;
 mod icon;
 mod install;
 mod mice;
+mod report;
 mod rights;
 mod scene;
 mod service;
@@ -24,6 +26,7 @@ use media::present::PresentMode;
 use net::discovery::{Change, Discovery, Found};
 use net::{DeviceId, Node, PORT, Store};
 use proto::wire::VideoCodec;
+use settings::{Right, Settings};
 use share::Notice;
 use std::error::Error;
 use std::io::Write;
@@ -90,6 +93,7 @@ The second monitor, on the machine that got one:
   tether display              tells whether it is there
   tether display remove       removes it; it also goes when the viewer leaves
   tether display install      installs the driver for it, which otherwise happens on first use
+  tether display prepare      lets several devices have a second monitor at once
   tether display uninstall    removes the driver
 
 Installing this copy for the whole machine:
@@ -101,6 +105,7 @@ While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
   S   to show measurements and free the mouse for the buttons there, or to hide them
   X   to switch between the full screen and a window
+  D   to see the next display of the other machine
   Delete or End  to press Ctrl+Alt+Del on the other machine, if it can be reached
       before sign-in
   Q   to pause, and to go on. Meanwhile this machine has its keyboard and mouse, and
@@ -124,7 +129,14 @@ fn run() -> Result<()> {
     if arguments.0.is_empty() {
         media::process::prepare()?;
         leave_console();
-        return window::run(&folder()?, quiet);
+        let folder = folder()?;
+        return window::run(&folder, quiet).inspect_err(|error| {
+            // There is no console to read it in.
+            let place = folder.display();
+            system::alarm(&format!(
+                "Tether could not start: {error}.\n\nIts files are in {place}."
+            ));
+        });
     }
     let command = arguments.next().unwrap_or_default();
     match command.as_str() {
@@ -135,8 +147,10 @@ fn run() -> Result<()> {
                 max_mbps: arguments.value("--mbps")?,
                 view_only: arguments.flag("--view-only"),
                 clipboard: !arguments.flag("--no-clipboard"),
+                clipboard_helper: None,
                 second: Default::default(),
                 dismiss: Default::default(),
+                shut_out: Default::default(),
             };
             arguments.end()?;
             media::process::prepare()?;
@@ -189,6 +203,14 @@ fn run() -> Result<()> {
             }
             let output = std::io::stdout();
             Ok(panel::run(folder()?, view_only, std::io::stdin(), output)?)
+        }
+        // For `helper`, which says on our input what to do.
+        "clipboard" => {
+            arguments.end()?;
+            if host::desktop::is_system() || rights::is_raised() {
+                return Err("this must only have the rights of a normal user".into());
+            }
+            helper::run_clipboard()
         }
         // Only the service starts it.
         "agent" => agent::run(),
@@ -323,6 +345,10 @@ fn display(mut arguments: Arguments) -> Result<()> {
             host::second::uninstall()?;
             println!("Removed the driver.");
         }
+        "prepare" => match host::second::prepare()? {
+            monitor::Several::Yes(count) => println!("The driver has {count} displays now."),
+            _ => println!("The driver still has one display. Restarting Windows may help."),
+        },
         // The rest is for our own use.
         "install-now" => {
             let mut number = || -> Result<u32> {
@@ -333,6 +359,9 @@ fn display(mut arguments: Arguments) -> Result<()> {
             };
             let mode = monitor::Mode::new(number()?, number()?, number()?).ok_or("no such mode")?;
             monitor::install(&monitor::driver_folder(), mode)?;
+        }
+        "prepare-now" => {
+            monitor::prepare()?;
         }
         "uninstall-now" => monitor::uninstall(&monitor::driver_folder())?,
         "guard" => host::second::guard(arguments.next().ok_or("which process?")?.parse()?)?,
@@ -372,12 +401,26 @@ async fn serve(options: host::Options) -> Result<()> {
     println!("{name} can be viewed by its paired devices. Press Ctrl+C to stop.");
     show_pin(&node)?;
     let folder = folder()?;
+    host::speaker::start(&folder);
     let rights = {
         let (folder, store, view_only) = (folder.clone(), Arc::new(store()?), options.view_only);
         move |id| {
-            let allowed = settings::Settings::load(&folder).is_ok_and(|s| s.share_panel);
+            let settings = Settings::load(&folder).ok()?;
             let known = store.find(id).is_ok_and(|device| device.is_some());
+            let allowed = settings.allows(id, Right::Panel);
+            let view_only = view_only || settings.forbids(id, Right::Control);
             (allowed && known).then_some(deck::Rights { view_only })
+        }
+    };
+    let options = {
+        let folder = folder.clone();
+        move |id| {
+            let settings = Settings::load(&folder).ok()?;
+            (!settings.forbids(id, Right::See)).then(|| host::Options {
+                view_only: options.view_only || settings.forbids(id, Right::Control),
+                clipboard: options.clipboard && !settings.forbids(id, Right::Clipboard),
+                ..options.clone()
+            })
         }
     };
     // Only a person at this machine gets to ask for another PIN. Showing one after a failed
@@ -393,7 +436,7 @@ async fn serve(options: host::Options) -> Result<()> {
     });
     let sharing = share::run(
         &mut events,
-        || options.clone(),
+        options,
         deck::User::Own(folder),
         rights,
         // That needs the window.
@@ -404,8 +447,8 @@ async fn serve(options: host::Options) -> Result<()> {
             Notice::Viewing(device, address) => {
                 println!("{} is viewing, from {address}", device.name)
             }
-            Notice::Left(name, None) => println!("{name} left"),
-            Notice::Left(name, Some(error)) => println!("{name} left: {error}"),
+            Notice::Left(device, None) => println!("{} left", device.name),
+            Notice::Left(device, Some(error)) => println!("{} left: {error}", device.name),
         },
     );
     tokio::pin!(sharing);
@@ -500,10 +543,17 @@ fn viewer_options(arguments: &mut Arguments) -> Result<viewer::Options> {
     })
 }
 
+fn addresses_in(list: &str) -> std::result::Result<Vec<SocketAddr>, std::net::AddrParseError> {
+    list.split(',').map(str::parse).collect()
+}
+
 fn view(mut arguments: Arguments) -> Result<()> {
     let options = viewer_options(&mut arguments)?;
+    let (moved, addresses) = tokio::sync::watch::channel(Vec::new());
+    let moved = Arc::new(moved);
     // The window that started us holds the other end of our input, and drops it to stop us.
     if arguments.flag("--quit-with-input") {
+        let moved = moved.clone();
         let quit = options.quit.clone();
         let (pause, resume) = (options.pause.clone(), options.resume.clone());
         std::thread::spawn(move || {
@@ -511,7 +561,12 @@ fn view(mut arguments: Arguments) -> Result<()> {
                 match line.as_str() {
                     backend::PAUSE => pause.notify_one(),
                     backend::RESUME => resume.notify_one(),
-                    _ => {}
+                    line => {
+                        // The device is somewhere else now.
+                        if let Some(Ok(new)) = line.strip_prefix(backend::MOVED).map(addresses_in) {
+                            moved.send_replace(new);
+                        }
+                    }
                 }
             }
             quit.notify_one();
@@ -524,11 +579,7 @@ fn view(mut arguments: Arguments) -> Result<()> {
     let known = match arguments.value::<DeviceId>("--device")? {
         Some(id) => {
             let at: String = arguments.value("--at")?.ok_or("--device needs --at")?;
-            let addresses = at
-                .split(',')
-                .map(str::parse)
-                .collect::<std::result::Result<_, _>>()?;
-            Some((id, addresses))
+            Some((id, addresses_in(&at)?))
         }
         None => None,
     };
@@ -539,10 +590,18 @@ fn view(mut arguments: Arguments) -> Result<()> {
     let runtime = Runtime::new()?;
     let _inside = runtime.enter();
     let node = client()?;
-    let (host, addresses) = match known {
+    let (host, first) = match known {
         Some(known) => known,
         None => runtime.block_on(find(&node, target.as_deref()))?,
     };
+    // Unless the window has told already where the device went.
+    moved.send_if_modified(|now| {
+        let is_first = now.is_empty();
+        if is_first {
+            *now = first;
+        }
+        is_first
+    });
     let report = viewer::run(runtime.handle(), node, host, addresses, options, |line| {
         // Whoever reads this may be gone. `println` would panic then.
         let _ = writeln!(std::io::stdout(), "{line}");

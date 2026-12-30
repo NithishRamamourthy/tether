@@ -1,13 +1,14 @@
 //! Splits compressed frames into packets and spreads them out a little.
 
-use crate::Result;
-use crate::shared::{Shared, lock};
-use media::handoff::Taken;
-use media::{Codec, EncodedFrame};
+use crate::handoff::Taken;
+use crate::lock;
+use crate::outgoing::Outgoing;
+use crate::picture::EncodedFrame;
 use net::media::Batch;
+use proto::Result;
 use proto::fec::Splitter;
 use proto::packet::{Kind, MAX_DATAGRAM};
-use proto::wire::{VideoCodec, VideoHeader};
+use proto::wire::VideoHeader;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,8 @@ use std::time::{Duration, Instant};
 /// points and switches.
 const BURST: u32 = 8;
 
-pub fn run(shared: &Shared) -> Result<()> {
+/// Runs until the session ends.
+pub fn run(shared: &Outgoing) -> Result<()> {
     let mut splitter = Splitter::new();
     let mut message = Vec::new();
     loop {
@@ -32,16 +34,13 @@ pub fn run(shared: &Shared) -> Result<()> {
 }
 
 fn send(
-    shared: &Shared,
+    shared: &Outgoing,
     splitter: &mut Splitter,
     message: &mut Vec<u8>,
     frame: &EncodedFrame,
 ) -> Result<()> {
     let header = VideoHeader {
-        codec: match frame_codec(shared) {
-            Codec::Hevc => VideoCodec::Hevc,
-            Codec::Av1 => VideoCodec::Av1,
-        },
+        codec: shared.start.codec,
         keyframe: frame.keyframe,
         width: frame.size.width as u16,
         height: frame.size.height as u16,
@@ -79,13 +78,6 @@ fn send(
     // Only now, or the viewer would take packets that are still to come for lost ones.
     shared.last_frame.store(frame.id as u32, Relaxed);
     Ok(())
-}
-
-fn frame_codec(shared: &Shared) -> Codec {
-    match shared.start.codec {
-        VideoCodec::Hevc => Codec::Hevc,
-        VideoCodec::Av1 => Codec::Av1,
-    }
 }
 
 /// Close to the speed of a gigabit cable, so that pacing adds little delay. If packets get lost,

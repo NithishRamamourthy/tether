@@ -3,10 +3,11 @@
 use crate::Result;
 use crate::desktop::Follower;
 use crate::shared::{Shared, lock};
+use crate::window::Gate;
 use input::{Inbox, Injector, Pads};
 use net::media::MediaReceiver;
 use proto::packet::Kind;
-use proto::wire::{Control, InputEvent, InputPacket, Report};
+use proto::wire::{Control, InputEvent, InputPacket, Report, Shift};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -27,6 +28,7 @@ pub fn run(
     let mut pads = Pads::new(move |message| {
         let _ = say.send(message);
     });
+    let mut gate = shared.shown.window.map(Gate::new);
     let mut desktop = Follower::default();
     while !shared.stopping() {
         let Some(packet) = receiver.receive()? else {
@@ -47,6 +49,12 @@ pub fn run(
                     shared.send_status();
                 }
             }
+            Kind::Shift => {
+                if let Ok(Shift(shift)) = Shift::parse(packet.payload) {
+                    shared.shift.store(shift, Relaxed);
+                }
+            }
+            Kind::Limit => shared.limited(packet.payload),
             Kind::Input => {
                 if let Ok(packet) = InputPacket::parse(packet.payload)
                     // Without it the viewer repeats the events later.
@@ -56,6 +64,8 @@ pub fn run(
                     for &event in inbox.accept(&packet) {
                         match event {
                             _ if shared.options.view_only => {}
+                            // What would land elsewhere is dropped.
+                            _ if gate.as_mut().is_some_and(|g| !g.lets(event, display)) => {}
                             InputEvent::Pad { pad, change } => pads.apply(pad, change),
                             _ => injector.apply(event, display),
                         }

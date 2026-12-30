@@ -215,8 +215,16 @@ fn show(shared: &Shared, codec: &MediaCodec, stop: &AtomicBool) {
         }
         if let Some(buffer) = newest {
             let id = buffer.info().presentation_time_us() as u64;
-            if codec.release_output_buffer(buffer, true).is_ok() {
-                lock(&shared.stats).shown(id, clock::now());
+            let now = clock::now();
+            // With a time, Android drops a picture that a newer one overtakes before the display
+            // takes it. Without one it shows them all, each one refresh later than need be.
+            let released = match shared.android_time(now) {
+                Some(time) => codec.release_output_buffer_at_time(buffer, time),
+                None => codec.release_output_buffer(buffer, true),
+            };
+            if released.is_ok() {
+                lock(&shared.stats).shown(id, now);
+                lock(&shared.phase).ready(now);
                 shared.first_picture();
             }
         }

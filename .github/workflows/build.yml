@@ -38,6 +38,15 @@ jobs:
             dist/*.zip
           if-no-files-found: error
           retention-days: 30
+      # After the upload, so that a failing test does not cost the files. Those for capture, sound and input need a real
+      # PC, so they are not among these.
+      - name: Tests that need no graphics card, sound or person
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
+          cargo test --release --locked --target-dir target\portable -p proto -p net -p stream -p mouse -p panel -p tether
+          cargo test --release --locked --target-dir target\portable -p clipboard --lib -- --skip shell
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -52,10 +61,31 @@ jobs:
         env:
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
         run: cargo ndk -t arm64-v8a -t x86_64 -t armeabi-v7a -P 29 -o android/app/src/main/jniLibs build -p android --release --locked
+      # The secret is debug.keystore from the PC that signed the releases, as Base64. HANDOFF.md says how to store it.
+      - name: The key that signs the app
+        id: key
+        env:
+          KEY: ${{ secrets.TETHER_KEYSTORE }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning::There is no secret TETHER_KEYSTORE, so these APKs get a key of their own and cannot update an installed app."
+            exit
+          fi
+          printf %s "$KEY" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/tether.keystore"
+          echo "TETHER_KEYSTORE_FILE=$RUNNER_TEMP/tether.keystore" >> "$GITHUB_ENV"
+          echo "own=true" >> "$GITHUB_OUTPUT"
       - name: The app and its tests
         working-directory: android
         run: gradle --no-daemon assembleRelease testDebugUnitTest
-      # One app for both. The key is made here and is a new one each time, so this copy cannot update an installed one.
+      - name: It can update the installed app
+        if: steps.key.outputs.own
+        run: |
+          # The certificate of all releases until 0.4.0. Not a secret.
+          known=267f4783d21a494102f1c99dfff8af09cae32601be14b2eb138318f86caa168e
+          tool=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$tool" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | grep "SHA-256 digest: $known" ||
+            { echo "::error::The secret TETHER_KEYSTORE is not the key that signed the earlier releases."; exit 1; }
+      # One app for both.
       - name: Name them as in the releases
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

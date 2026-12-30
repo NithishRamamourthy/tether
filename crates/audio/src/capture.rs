@@ -30,6 +30,7 @@ const SILENCE: f32 = 1e-5;
 /// Some programs play silence without end. Stop sending it after a second.
 const MAX_SILENT_SLICES: u32 = 200;
 
+#[derive(Clone, Debug)]
 pub enum Problem {
     /// Programs have nothing to play to. It can still be plugged in.
     NoOutput,

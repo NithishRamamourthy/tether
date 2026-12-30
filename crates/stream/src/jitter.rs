@@ -22,7 +22,30 @@ const MAX_EXCESS: f64 = 30.0 * MS;
 /// Starting and stopping takes this long, to avoid a click.
 const FADE: f32 = 1.0 / (2.0 * MS as f32);
 
+/// How much sound waits on top of what the network needs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Buffer {
+    /// For playing and for talking. The usual one.
+    #[default]
+    LowDelay,
+    Balanced,
+    /// For music over a bad network.
+    Steady,
+}
+
+impl Buffer {
+    fn extra(self) -> f64 {
+        MS * match self {
+            Self::LowDelay => 0.0,
+            Self::Balanced => 40.0,
+            Self::Steady => 150.0,
+        }
+    }
+}
+
 pub struct Jitter {
+    /// May change while sound plays.
+    pub buffer: Buffer,
     /// The first three are for interpolation: they are at or before the current position.
     samples: VecDeque<Sample>,
     /// Between the second and the third sample.
@@ -43,6 +66,7 @@ pub struct Jitter {
 impl Default for Jitter {
     fn default() -> Self {
         Self {
+            buffer: Buffer::default(),
             samples: VecDeque::new(),
             fraction: 0.0,
             playing: false,
@@ -78,7 +102,7 @@ impl Jitter {
     }
 
     fn wanted(&self) -> f64 {
-        self.dip + SAFETY
+        self.dip + SAFETY + self.buffer.extra()
     }
 
     /// Fills `out` with the next moments, or with silence if there are none.
@@ -194,6 +218,32 @@ mod tests {
     /// Repeatable, uneven values from 0 to 1.
     fn noise(n: u32) -> f64 {
         f64::from(n.wrapping_mul(2_654_435_761) >> 12 & 0xFFFF) / 65536.0
+    }
+
+    #[test]
+    fn a_larger_buffer_covers_longer_gaps() {
+        let gaps = |buffer| {
+            let mut jitter = Jitter {
+                buffer,
+                ..Default::default()
+            };
+            let mut out = [[0.0; 2]; 480];
+            let mut silent = 0;
+            for step in 0..600u32 {
+                // Every second, nothing comes for 100 ms, and then all of it at once.
+                let slices = match step % 100 {
+                    90..=98 => 0,
+                    99 => 10,
+                    _ => 1,
+                };
+                jitter.push(std::iter::repeat_n([0.5; 2], slices * 480));
+                jitter.pull(&mut out);
+                silent += u32::from(step > 100 && out[479][0] < 0.1);
+            }
+            silent
+        };
+        assert_eq!(gaps(Buffer::Steady), 0);
+        assert!(gaps(Buffer::LowDelay) > 0);
     }
 
     #[test]

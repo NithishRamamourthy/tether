@@ -11,7 +11,7 @@ use media::present::Presenter;
 use media::{Codec, DecodedFrame, Gpu};
 use proto::wire::VideoCodec;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 
 /// Longest wait for a frame before checking for a resized window.
@@ -19,7 +19,32 @@ const WAIT: Duration = Duration::from_millis(50);
 /// Longest wait for the display before looking for a newer frame again.
 const READY_INTERVAL: Duration = Duration::from_millis(1);
 
+/// A graphics driver that restarts is back within seconds.
+const RESTARTS: u32 = 20;
+const RESTART_INTERVAL: Duration = Duration::from_millis(500);
+
 pub fn run(viewer: &Arc<Viewer>) -> Result<()> {
+    let mut restarts = None;
+    loop {
+        let started = Instant::now();
+        let Err(error) = show(viewer, restarts.is_some()) else {
+            return Ok(());
+        };
+        // Only what has worked for a while is worth another try.
+        if started.elapsed() > Duration::from_secs(10) {
+            restarts = Some(RESTARTS);
+        }
+        match &mut restarts {
+            Some(left @ 1..) => *left -= 1,
+            _ => return Err(error),
+        }
+        std::thread::sleep(RESTART_INTERVAL);
+    }
+}
+
+/// Runs until the window closes (`Ok`) or something breaks. After a restart, the decoder needs a
+/// new beginning.
+fn show(viewer: &Arc<Viewer>, mut must_start_over: bool) -> Result<()> {
     let options = &viewer.options;
     let gpu = Gpu::for_display(options.display)?;
     let codec = match options.codec {
@@ -64,6 +89,13 @@ pub fn run(viewer: &Arc<Viewer>) -> Result<()> {
             // Later frames need earlier ones, so decode them all, but show only the newest.
             Taken::Items(frames) => {
                 for arrived in frames {
+                    if must_start_over && !arrived.frame.keyframe {
+                        if let Some(link) = viewer.link() {
+                            link.rejected(arrived.frame.id);
+                        }
+                        continue;
+                    }
+                    must_start_over = false;
                     let row = Row {
                         id: arrived.frame.id,
                         bytes: arrived.frame.data.len(),
@@ -74,6 +106,7 @@ pub fn run(viewer: &Arc<Viewer>) -> Result<()> {
                     let decoded = match decoder.decode(&arrived.frame) {
                         Ok(decoded) => decoded,
                         Err(_) => {
+                            gpu.check()?;
                             if let Some(link) = viewer.link() {
                                 link.rejected(row.id);
                             }

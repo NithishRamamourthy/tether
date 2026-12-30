@@ -4,11 +4,11 @@
 //! none. This one is a device like any other, and what it plays can be recorded. The driver
 //! belongs to Valve, so it is installed from the copy that comes with Steam.
 
-use crate::device::{SoundThread, id_of};
+use crate::device::{SoundThread, adapter_of, id_of};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
-use windows::Win32::Foundation::{E_FAIL, ERROR_FILE_NOT_FOUND, PROPERTYKEY};
+use windows::Win32::Foundation::{E_FAIL, ERROR_FILE_NOT_FOUND};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
@@ -24,11 +24,6 @@ const STEAM: &str = "Steam Streaming";
 const HARDWARE_ID: &str = r"ROOT\SteamStreamingSpeakers";
 const INF: &str = r"Steam\drivers\Windows10\x64\SteamStreamingSpeakers.inf";
 const APPEARS: Duration = Duration::from_secs(20);
-/// PKEY_DeviceInterface_FriendlyName: the name of the adapter, which people cannot change.
-const ADAPTER: PROPERTYKEY = PROPERTYKEY {
-    fmtid: GUID::from_u128(0x026e516e_b814_414b_83cd_856d6fef4822),
-    pid: 2,
-};
 /// Windows keeps a usual device for each.
 const ROLES: [ERole; 3] = [eConsole, eMultimedia, eCommunications];
 
@@ -71,10 +66,9 @@ fn outputs() -> Result<Vec<Output>> {
         let devices = enumerator()?.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         let read = |n| -> Result<Output> {
             let device = devices.Item(n)?;
-            let adapter = device.OpenPropertyStore(STGM_READ)?.GetValue(&ADAPTER)?;
             Ok(Output {
                 id: String::from_utf16_lossy(&id_of(&device)?),
-                adapter: adapter.to_string(),
+                adapter: adapter_of(&device)?,
             })
         };
         Ok((0..devices.GetCount()?)
@@ -136,6 +130,16 @@ pub fn has_output() -> bool {
 pub fn note() -> Result<Usual> {
     let _thread = SoundThread::new();
     Ok(original(usual()?, &outputs()?))
+}
+
+/// Whether programs play to the virtual speaker, where nobody hears them.
+pub fn is_usual() -> Result<bool> {
+    let _thread = SoundThread::new();
+    let outputs = outputs()?;
+    Ok(
+        find(&outputs)
+            .is_some_and(|speaker| usual().is_ok_and(|usual| usual.contains(&speaker.id))),
+    )
 }
 
 /// Lets programs play to the virtual speaker, at full volume.

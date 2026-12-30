@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 /// Movements this close together share a packet.
 const MOVE_INTERVAL: Duration = Duration::from_millis(1);
+/// Sticks tremble all the time, and would fill the air with packets.
+const PAD_INTERVAL: Duration = Duration::from_millis(4);
 const MIN_RESEND: Duration = Duration::from_millis(10);
 /// Beyond this many unconfirmed events, movements are dropped. Keys never are.
 const MAX_WAITING: usize = 1000;
@@ -68,10 +70,19 @@ impl Outbox {
         let elapsed = self.sent_at.map(|at| now.saturating_duration_since(at));
         let new = self.sent < self.events.len() && self.sent < InputPacket::MAX_EVENTS;
         let resend = (round_trip + round_trip / 2).max(MIN_RESEND);
+        let only_pads = || {
+            let mut unsent = self.events.iter().skip(self.sent);
+            unsent.all(|event| matches!(event, InputEvent::Pad { .. }))
+        };
         let due = if self.events.is_empty() {
             false
         } else if new {
-            self.urgent || elapsed.is_none_or(|e| e >= MOVE_INTERVAL)
+            let interval = if only_pads() {
+                PAD_INTERVAL
+            } else {
+                MOVE_INTERVAL
+            };
+            self.urgent || elapsed.is_none_or(|e| e >= interval)
         } else {
             elapsed.is_none_or(|e| e >= resend)
         };
@@ -168,6 +179,24 @@ mod tests {
             extended: false,
             down,
         }
+    }
+
+    #[test]
+    fn trembling_sticks_share_packets_but_a_button_goes_at_once() {
+        let mut outbox = Outbox::default();
+        let start = Instant::now();
+        let mut sent = 0;
+        let pad = |change| InputEvent::Pad { pad: 0, change };
+        for ms in 0..100u64 {
+            let (x, right) = (ms as i16, false);
+            outbox.push(pad(PadChange::Stick { right, x, y: 0 }));
+            let now = start + Duration::from_millis(ms);
+            sent += usize::from(outbox.packet(RTT, now, &mut Vec::new()));
+        }
+        assert_eq!(sent, 25);
+        outbox.push(pad(PadChange::Buttons(1)));
+        let now = start + Duration::from_millis(100);
+        assert!(outbox.packet(RTT, now, &mut Vec::new()));
     }
 
     #[test]

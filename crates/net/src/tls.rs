@@ -16,8 +16,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Protocols are kept apart by ALPN, so a pairing connection can never become a session.
-pub const SESSION: &[u8] = b"tether-session/4";
-/// The same without [`proto::wire::InputEvent::Text`]. Each side still accepts it.
+pub const SESSION: &[u8] = b"tether-session/5";
+/// Before 0.4.7, where a [`proto::wire::Control`] that is not known ends the session. Each side still
+/// accepts the older ones.
+pub const SESSION_WITHOUT_MORE: &[u8] = b"tether-session/4";
+/// The same without [`proto::wire::InputEvent::Text`].
 pub const SESSION_WITHOUT_TEXT: &[u8] = b"tether-session/3";
 pub const PAIRING: &[u8] = b"tether-pairing/1";
 /// Two paired devices that tell each other how to wake them.
@@ -29,6 +32,20 @@ pub const PANEL: &[u8] = b"tether-panel/1";
 
 /// Two paired computers that share a mouse and a keyboard. It is no session either.
 pub const MOUSE: &[u8] = b"tether-mouse/1";
+/// Only between programs on one machine, see [`crate::local`].
+pub const LOCAL: &[u8] = b"tether-local/1";
+
+/// What a [`crate::Node`] answers to.
+pub const ALL: &[&[u8]] = &[
+    SESSION,
+    SESSION_WITHOUT_MORE,
+    SESSION_WITHOUT_TEXT,
+    PAIRING,
+    GREETING,
+    WAKING,
+    PANEL,
+    MOUSE,
+];
 
 #[derive(Debug)]
 struct Verifier {
@@ -150,7 +167,7 @@ fn transport() -> Result<Arc<quinn::TransportConfig>> {
     Ok(Arc::new(transport))
 }
 
-pub fn server(identity: &Identity) -> Result<quinn::ServerConfig> {
+pub fn server(identity: &Identity, protocols: &[&[u8]]) -> Result<quinn::ServerConfig> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(Verifier {
         provider: provider.clone(),
@@ -165,17 +182,7 @@ pub fn server(identity: &Identity) -> Result<quinn::ServerConfig> {
             identity.key.clone_key().into(),
         )
         .map_err(failed)?;
-    tls.alpn_protocols = [
-        SESSION,
-        SESSION_WITHOUT_TEXT,
-        PAIRING,
-        GREETING,
-        WAKING,
-        PANEL,
-        MOUSE,
-    ]
-    .map(<[u8]>::to_vec)
-    .into();
+    tls.alpn_protocols = protocols.iter().map(|p| p.to_vec()).collect();
     let tls = QuicServerConfig::try_from(tls).map_err(failed)?;
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(tls));
     config.transport_config(transport()?);

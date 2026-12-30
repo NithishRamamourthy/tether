@@ -6,7 +6,7 @@ mod shell;
 use crate::link::{self, Copied, Offered};
 use crate::object::DataObject;
 use crate::read::{names, number};
-use crate::wire::{Format, Formats, Hello, MAX_INLINE, Offer, Request, Wanted};
+use crate::wire::{Format, Formats, Hello, MAX_INLINE, Offer, Request, Wanted, parse_listing};
 use crate::{Error, Result};
 use net::media::Role;
 use net::{Connection, Event, Node, Store};
@@ -160,6 +160,7 @@ fn copied(formats: &[Format]) -> Copied {
         formats: formats.iter().copied().collect(),
         text: None,
         files: Vec::new(),
+        cut: None,
         read: Arc::new(|format| Ok(vec![format as u8; 300_000])),
     }
 }
@@ -385,6 +386,45 @@ async fn a_folder_arrives_whole() {
     let arrived = tree(&folder.0.join("to"));
     assert_eq!(arrived, tree(&folder.0.join("from")));
     assert_eq!(arrived.len(), 8);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cut_files_go_once_the_last_has_arrived() {
+    let folder = Folder::new();
+    let cut = [
+        folder.write("from\\a.bin", &noise(300_000)),
+        folder.write("from\\empty", b""),
+        folder.write("from\\b.bin", &noise(9)),
+    ];
+    let (gone, mut goes) = unbounded_channel();
+    let (_devices, mut viewer, host) = connected(BOTH, BOTH).await;
+    host.copy(Copied {
+        cut: Some(Arc::new(move |files: &[PathBuf]| {
+            let _ = gone.send(files.to_vec());
+        })),
+        ..files(&cut)
+    });
+    let Offered { offer, remote } = viewer.offer().await;
+    let fetch = move |wanted| remote.fetch(offer.id, wanted).read_all(1 << 20);
+    let (number, entries) = spawn_blocking({
+        let fetch = fetch.clone();
+        move || parse_listing(&fetch(Wanted::Listing).unwrap()).unwrap()
+    })
+    .await
+    .unwrap();
+    let mut whole = (0u32..).zip(&entries).filter(|(_, entry)| entry.size > 0);
+    for is_last in [false, true] {
+        let index = whole.next().unwrap().0;
+        let fetch = fetch.clone();
+        let file = Wanted::File {
+            listing: number,
+            index,
+            offset: 0,
+        };
+        spawn_blocking(move || fetch(file).unwrap()).await.unwrap();
+        let wait = timeout(Duration::from_millis(500), goes.recv()).await;
+        assert_eq!(wait.is_ok(), is_last);
+    }
 }
 
 /// `cargo test -p clipboard -- --ignored --nocapture five_gigabytes`

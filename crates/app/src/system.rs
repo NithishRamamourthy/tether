@@ -11,10 +11,18 @@ use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId}
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumThreadWindows, EnumWindows, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL,
+    IsWindowVisible, MB_ICONERROR, MessageBoxW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
 use windows::core::{BOOL, HSTRING, w};
+
+/// For what goes wrong before there is a window.
+pub fn alarm(text: &str) {
+    // SAFETY: strings that outlive the call.
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), w!("Tether"), MB_ICONERROR);
+    }
+}
 
 /// Whether this machine has a battery.
 pub fn is_laptop() -> bool {

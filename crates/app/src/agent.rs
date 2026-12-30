@@ -13,9 +13,9 @@ pub mod pipe;
 
 use crate::deck::{Rights, User};
 use crate::mice::Mice;
-use crate::settings::Settings;
+use crate::settings::{Right, Settings};
 use crate::share::{self, Notice};
-use crate::{anywhere, own_name, rights, vault};
+use crate::{anywhere, helper, own_name, rights, vault};
 use message::{Answer, Paired, Request, Status};
 use net::discovery::Discovery;
 use net::{Device, Node, PORT, Store};
@@ -43,14 +43,14 @@ struct Agent {
     /// Go offline, and come back with the settings and devices as they are now.
     restart: Notify,
     second: host::second::SecondMonitor,
-    dismiss: Arc<Notify>,
+    dismiss: host::Dismiss,
     mice: Arc<Mice>,
 }
 
 #[derive(Default)]
 struct State {
     node: Option<Node>,
-    viewed_by: Option<Device>,
+    viewers: Vec<Device>,
     problem: Option<String>,
     paired: Paired,
 }
@@ -73,6 +73,11 @@ pub fn run() -> crate::Result<()> {
 }
 
 fn run_in(folder: PathBuf) -> crate::Result<()> {
+    host::speaker::start(&folder);
+    host::desktop::on_news({
+        let folder = folder.clone();
+        move |line| vault::log(&folder, line)
+    });
     media::process::prepare()?;
     let agent = Arc::new(Agent {
         store: vault::store(&folder),
@@ -83,7 +88,7 @@ fn run_in(folder: PathBuf) -> crate::Result<()> {
         second: Default::default(),
         dismiss: Default::default(),
         // The window asks how it is.
-        mice: Mice::new(|_| {}),
+        mice: Mice::new(|_| {}, Some(helper::clipboard())),
     });
     if agent.store.id()?.is_none() {
         return Err("there is no identity; turn the service off and on again in Tether".into());
@@ -154,8 +159,8 @@ impl Agent {
                 self.restart.notify_one();
                 Answer::Done
             }),
-            Request::Disconnect => {
-                self.dismiss.notify_waiters();
+            Request::Disconnect(id) => {
+                self.dismiss.ask(Some(id));
                 Ok(Answer::Done)
             }
             Request::PauseMouse(paused) => {
@@ -191,7 +196,7 @@ impl Agent {
         Ok(Answer::Status(Box::new(Status {
             id,
             devices,
-            viewed_by: state.viewed_by.clone(),
+            viewers: state.viewers.clone(),
             problem: state.problem.clone(),
             paired: state.paired.clone(),
             settings,
@@ -211,6 +216,16 @@ impl Agent {
             settings.save(&self.folder)?;
             if settings.share != old.share {
                 self.restart.notify_one();
+            }
+            // What a device has lost must not go on until its session ends by itself.
+            for device in &lock(&self.state).viewers {
+                if settings.takes_from(&old, device.id) {
+                    self.dismiss.ask(Some(device.id));
+                }
+            }
+            let mouse = self.mice.now().map(|mouse| mouse.id);
+            if mouse.is_some_and(|id| settings.takes_from(&old, id)) {
+                self.mice.stop();
             }
         }
         Ok(Answer::Done)
@@ -253,27 +268,30 @@ impl Agent {
             state.problem = None;
         }
         // Each option is named here on purpose, so that a new one needs a decision. This process has
-        // all rights. Whatever reads files or the clipboard for the viewer must stay off here: it
-        // would reach what the user at the screen may not.
-        let options = || {
+        // all rights. Whatever reads files or the clipboard for the viewer must run elsewhere: here
+        // it would reach what the user at the screen may not.
+        let options = |id| {
             let settings = lock(&self.settings);
-            host::Options {
+            settings.allows(id, Right::See).then(|| host::Options {
                 display: settings.share_display,
                 max_fps: settings.share_fps,
                 max_mbps: settings.share_mbps,
-                view_only: settings.share_view_only,
-                clipboard: false,
+                view_only: !settings.allows(id, Right::Control),
+                clipboard: settings.allows(id, Right::Clipboard),
+                clipboard_helper: Some(helper::clipboard()),
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
-            }
+                // It never is.
+                shut_out: Default::default(),
+            })
         };
         let rights = {
             let agent = self.clone();
             move |id| {
                 let settings = lock(&agent.settings);
                 let known = agent.store.find(id).is_ok_and(|device| device.is_some());
-                (settings.share_panel && known).then_some(Rights {
-                    view_only: settings.share_view_only,
+                (settings.allows(id, Right::Panel) && known).then_some(Rights {
+                    view_only: !settings.allows(id, Right::Control),
                 })
             }
         };
@@ -281,11 +299,12 @@ impl Agent {
             let (agent, own) = (self.clone(), node.id());
             move |link: net::Mouse| {
                 agent.log(&format!("{} shares its mouse", link.device.name));
-                let settings = agent.clone();
+                let (settings, id) = (agent.clone(), link.device.id);
                 let options = move || {
                     let settings = lock(&settings.settings);
-                    // This process must not touch the clipboard, as above.
-                    (!settings.share_view_only).then(|| (settings.mouse_options(), false))
+                    let clipboard = settings.allows(id, Right::Clipboard);
+                    let allowed = settings.allows(id, Right::Control);
+                    allowed.then(|| (settings.mouse_options(), clipboard))
                 };
                 agent.mice.accept(link, own, options);
             }
@@ -302,7 +321,7 @@ impl Agent {
         {
             let mut state = lock(&self.state);
             state.node = None;
-            state.viewed_by = None;
+            state.viewers.clear();
         }
         let _ = timeout(GOODBYE_LIMIT, node.shut_down()).await;
         Ok(())
@@ -319,22 +338,22 @@ impl Agent {
                     "a device was paired".into()
                 }
                 Notice::PairingFailed(error) => {
-                    // An administrator decides whether there is another try.
-                    if let Some(node) = &state.node {
-                        node.hide_pin();
+                    // Anyone on the network can send a wrong code. Only the last one ends it.
+                    if !state.node.as_ref().is_some_and(net::Node::is_pairing) {
+                        state.paired.number += 1;
+                        state.paired.worked = false;
+                        state.paired.words = error.to_string();
                     }
-                    state.paired.number += 1;
-                    state.paired.worked = false;
-                    state.paired.words = error.to_string();
                     format!("pairing failed: {error}")
                 }
                 Notice::Viewing(device, address) => {
                     let line = format!("{} is viewing, from {address}", device.name);
-                    state.viewed_by = Some(device);
+                    state.viewers.push(device);
                     line
                 }
-                Notice::Left(name, error) => {
-                    state.viewed_by = None;
+                Notice::Left(device, error) => {
+                    state.viewers.retain(|other| other.id != device.id);
+                    let name = device.name;
                     match error {
                         Some(error) => format!("{name} left: {error}"),
                         None => format!("{name} left"),
@@ -367,7 +386,7 @@ mod tests {
             restart: Notify::new(),
             second: Default::default(),
             dismiss: Default::default(),
-            mice: Mice::new(|_| {}),
+            mice: Mice::new(|_| {}, None),
         }
     }
 

@@ -93,8 +93,7 @@ fn read(folder: &Path) -> Option<Kept> {
 fn write(folder: &Path, kept: &Kept) -> io::Result<()> {
     let sealed = protect(&serde_json::to_vec(kept)?)?;
     let temporary: PathBuf = folder.join(format!("{FILE}.{}.tmp", std::process::id()));
-    std::fs::write(&temporary, sealed)?;
-    std::fs::rename(temporary, folder.join(FILE))
+    crate::config::replace(&temporary, &folder.join(FILE), &sealed)
 }
 
 fn blob(bytes: &[u8]) -> CRYPT_INTEGER_BLOB {

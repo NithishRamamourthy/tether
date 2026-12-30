@@ -54,6 +54,20 @@ pub fn is_system() -> bool {
     })
 }
 
+/// Whether the person at this machine sees a desktop that this process may not open: the lock
+/// screen or a permission prompt.
+pub fn is_out_of_reach() -> bool {
+    // SAFETY: a plain call. What it opens is closed once.
+    unsafe {
+        let input = OpenInputDesktop(
+            DESKTOP_CONTROL_FLAGS(0),
+            false,
+            DESKTOP_ACCESS_FLAGS(GENERIC_ALL.0),
+        );
+        input.map(|desktop| CloseDesktop(desktop)).is_err()
+    }
+}
+
 /// Keeps the current thread on the desktop that the person at this machine sees.
 ///
 /// The thread must own no windows and no hooks, or Windows does not let it move.
@@ -67,10 +81,11 @@ pub struct Follower {
 }
 
 impl Follower {
-    /// Call it often. Most calls do nothing.
-    pub fn follow(&mut self) {
+    /// Call it often. Most calls do nothing. Returns false if the thread cannot move, for example
+    /// because a driver has made a window on it. A new thread can.
+    pub fn follow(&mut self) -> bool {
         if !is_system() || self.checked.is_some_and(|at| at.elapsed() < INTERVAL) {
-            return;
+            return true;
         }
         self.checked = Some(Instant::now());
         // SAFETY: plain calls. Whichever desktop the thread does not use afterwards is closed.
@@ -81,17 +96,28 @@ impl Follower {
                 false,
                 DESKTOP_ACCESS_FLAGS(GENERIC_ALL.0),
             ) else {
-                return;
+                return true;
             };
             let own = GetThreadDesktop(GetCurrentThreadId()).ok();
-            if name(input) == own.and_then(name) || SetThreadDesktop(input).is_err() {
+            if name(input) == own.and_then(name) {
                 let _ = CloseDesktop(input);
+            } else if SetThreadDesktop(input).is_err() {
+                let _ = CloseDesktop(input);
+                return false;
             } else if let Some(previous) = self.current.replace(input) {
                 let _ = CloseDesktop(previous);
             } else {
                 self.first = own;
             }
         }
+        true
+    }
+
+    /// The name of the desktop that this thread is on.
+    pub fn place(&self) -> String {
+        // SAFETY: a plain call. The handle needs no closing.
+        let own = unsafe { GetThreadDesktop(GetCurrentThreadId()) }.ok();
+        String::from_utf16_lossy(&own.and_then(name).unwrap_or_default())
     }
 }
 
@@ -125,6 +151,21 @@ fn name(desktop: HDESK) -> Option<Vec<u16>> {
     Some(text.into_iter().take_while(|&c| c != 0).collect())
 }
 
+type Tell = Box<dyn Fn(&str) + Send + Sync>;
+static NEWS: OnceLock<Tell> = OnceLock::new();
+
+/// Hears which desktop is shown to viewers. Without the lines, a log would not tell why a picture
+/// stood still.
+pub fn on_news(tell: impl Fn(&str) + Send + Sync + 'static) {
+    let _ = NEWS.set(Box::new(tell));
+}
+
+pub(crate) fn news(line: &str) {
+    if let Some(tell) = NEWS.get() {
+        tell(line);
+    }
+}
+
 static ATTENTION: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 /// Says how to press Ctrl+Alt+Del. Only a Windows service can, so without one nothing happens.
@@ -147,7 +188,7 @@ mod tests {
     fn a_normal_process_stays_where_it_is() {
         assert!(!is_system());
         let mut follower = Follower::default();
-        follower.follow();
+        assert!(follower.follow());
         assert!(follower.current.is_none() && follower.checked.is_none());
     }
 

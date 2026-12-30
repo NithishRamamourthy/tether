@@ -50,6 +50,8 @@ pub struct Mice {
     current: Mutex<Option<Current>>,
     count: Mutex<u64>,
     tell: Box<dyn Fn(News) + Send + Sync>,
+    /// Does the clipboard's work if this process has too many rights for it.
+    helper: Option<clipboard::Helper>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -58,11 +60,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Mice {
     /// `tell` must not lock what is locked while one of the methods here is called.
-    pub fn new(tell: impl Fn(News) + Send + Sync + 'static) -> Arc<Self> {
+    pub fn new(
+        tell: impl Fn(News) + Send + Sync + 'static,
+        helper: Option<clipboard::Helper>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             current: Mutex::default(),
             count: Mutex::default(),
             tell: Box::new(tell),
+            helper,
         })
     }
 
@@ -246,9 +252,10 @@ impl Mice {
             current.requests = Some(sender);
             current.shared.connected = true;
         });
-        let clipboard = options()
-            .1
-            .then(|| clipboard::start(&link.connection, role, false));
+        let clipboard = options().1.then(|| match &self.helper {
+            Some(helper) => clipboard::start_through(&link.connection, role, false, helper),
+            None => clipboard::start(&link.connection, role, false),
+        });
         let placed = Mutex::new(place);
         let end = mouse::run(
             link,
@@ -300,14 +307,17 @@ mod tests {
     #[tokio::test]
     async fn what_cannot_work_is_given_up_and_the_rest_tried_again() {
         let over = Arc::new(Mutex::new(None));
-        let mice = Mice::new({
-            let over = over.clone();
-            move |news| {
-                if let News::Over(why) = news {
-                    *lock(&over) = why;
+        let mice = Mice::new(
+            {
+                let over = over.clone();
+                move |news| {
+                    if let News::Over(why) = news {
+                        *lock(&over) = why;
+                    }
                 }
-            }
-        });
+            },
+            None,
+        );
         let old = || async { Err(Error::TooOld) };
         mice.start(id("a"), old, || mouse::Side::Right, options);
         assert_eq!(mice.now().map(|now| now.id), Some(id("a")));
