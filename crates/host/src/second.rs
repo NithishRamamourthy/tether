@@ -285,6 +285,14 @@ impl SecondMonitor {
         lock(&self.0.stand_in).map(Display::named)
     }
 
+    /// The second monitor that this device has now.
+    pub(crate) fn display_of(&self, id: DeviceId) -> Option<Name> {
+        lock(&self.0.state)
+            .displays
+            .get(id)
+            .map(|display| display.name)
+    }
+
     /// Adds a display for this device, and installs the driver first if the person here agrees.
     /// Slow.
     pub(crate) fn open(&self, device: &Device, mode: Mode) -> Result<Opened> {

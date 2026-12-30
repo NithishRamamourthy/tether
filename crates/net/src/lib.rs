@@ -8,6 +8,7 @@ pub mod control;
 pub mod discovery;
 mod error;
 mod identity;
+pub mod local;
 pub mod media;
 mod node;
 mod pairing;

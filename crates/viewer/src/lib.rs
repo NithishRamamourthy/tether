@@ -11,6 +11,7 @@
 //! ```
 
 mod controls;
+mod drops;
 mod error;
 mod meter;
 mod pads;
@@ -188,6 +189,8 @@ struct Viewer {
     stop: Notify,
     /// The user wants Ctrl+Alt+Del to be pressed on the host.
     attention: Notify,
+    /// The user wants to see the host's next display.
+    next_display: Notify,
     say: Box<dyn Fn(&str) + Send + Sync>,
 }
 
@@ -247,6 +250,12 @@ impl Viewer {
         self.stopping.store(true, Relaxed);
         self.stop.notify_waiters();
         self.frames.close();
+    }
+
+    fn next_display(&self) {
+        if self.panel.choice().is_some() {
+            self.next_display.notify_one();
+        }
     }
 
     fn stopping(&self) -> bool {
@@ -360,6 +369,7 @@ pub fn run(
         stopping: AtomicBool::new(false),
         stop: Notify::new(),
         attention: Notify::new(),
+        next_display: Notify::new(),
         say: Box::new(say),
         options,
     });
@@ -627,6 +637,7 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
     }
     link.stop();
     reader.abort();
+    viewer.panel.set_choice(None);
     *lock(&viewer.link) = None;
     viewer.host_cursor_is(None);
     // The host counts from the start again.
@@ -669,6 +680,11 @@ async fn watch(
             () = viewer.attention.notified() => {
                 control::send(to_host, &Control::SecureAttention).await?;
             }
+            () = viewer.next_display.notified() => {
+                if let Some((shown, count)) = viewer.panel.choice() {
+                    control::send(to_host, &Control::Show((shown + 1) % count.max(1))).await?;
+                }
+            }
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(ViewerError::Host(reason)),
                 Some(Control::Removed) => {
@@ -685,6 +701,10 @@ async fn watch(
                 }
                 Some(Control::Notice(text)) => viewer.notice(&text),
                 Some(Control::CursorShape(shape)) => viewer.add_shape(&shape),
+                Some(Control::Displays { shown, sizes }) => {
+                    let count = sizes.len() as u8;
+                    viewer.panel.set_choice((count > 1).then_some((shown, count)));
+                }
                 Some(Control::Rumble { pad, large, small }) => {
                     viewer.pads.rumble(pad, (large, small));
                 }

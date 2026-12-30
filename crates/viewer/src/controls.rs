@@ -12,7 +12,7 @@
 
 use crate::panel::{Button, Opened, Place};
 use crate::window::{self, Window};
-use crate::{Viewer, lock};
+use crate::{Viewer, drops, lock};
 use input::TAG;
 use input::keys::{self, modifier};
 use media::Size;
@@ -26,6 +26,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Input::*;
+use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// The number of the shortcut that works anywhere while paused.
@@ -141,6 +142,8 @@ pub fn attach(viewer: Arc<Viewer>, window: &Window) -> Attached {
     // SAFETY: one valid structure of the stated size, for a window of this thread. Without it,
     // only the relative mode is missing.
     let _ = unsafe { RegisterRawInputDevices(&[device], size_of::<RAWINPUTDEVICE>() as u32) };
+    // SAFETY: a plain call for a window of this thread.
+    unsafe { DragAcceptFiles(controls.window, true) };
     controls.check_focus();
     Attached
 }
@@ -215,6 +218,9 @@ pub fn handle(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
             // SAFETY: the image cannot be destroyed while `shapes` is locked.
             unsafe { SetCursor(image) };
             return Some(LRESULT(1));
+        }
+        WM_DROPFILES => {
+            controls.dropped(HDROP(wparam.0 as *mut _));
         }
         WM_INPUT => {
             controls.raw(HRAWINPUT(lparam.0 as *mut _));
@@ -379,7 +385,9 @@ impl Controls {
         if self.panel.get() == Opened::No || self.taken.get() {
             return (false, None);
         }
-        Place::of(self.window).map_or((false, None), |place| place.hit(x, y))
+        Place::of(self.window).map_or((false, None), |place| {
+            place.hit(x, y, self.viewer.panel.choice())
+        })
     }
 
     fn under_pointer(&self) -> (bool, Option<Button>) {
@@ -418,6 +426,7 @@ impl Controls {
             WM_LBUTTONUP => match self.pressed.take().filter(|b| over == Some(*b)) {
                 Some(Button::Fullscreen) => window::toggle_fullscreen(self.window),
                 Some(Button::Pause) => self.pause(true),
+                Some(Button::Display) => self.viewer.next_display(),
                 Some(Button::Stop) => window::finish(self.window.0 as isize),
                 None => {}
             },
@@ -503,6 +512,41 @@ impl Controls {
         };
         // SAFETY: a valid local.
         let _ = unsafe { ClipCursor(Some(&rect)) };
+    }
+
+    /// Pastes files where they were dropped, with a click there first.
+    fn dropped(&self, files: HDROP) {
+        let viewer = self.viewer.clone();
+        if !viewer.options.clipboard || viewer.options.view_only {
+            viewer.notice("Files can be dropped here once the shared clipboard is on.");
+            return;
+        }
+        let at = drops::take(self.window, files);
+        let at = at.ok().and_then(|at| self.position_in_window(at.x, at.y));
+        let Some((x, y)) = at else { return };
+        std::thread::spawn(move || {
+            std::thread::sleep(drops::HEARD);
+            let Some(link) = viewer.link() else { return };
+            let click = |down| InputEvent::Button {
+                button: MouseButton::Left,
+                down,
+            };
+            let key = |scan, down| InputEvent::Key {
+                scan,
+                extended: false,
+                down,
+            };
+            link.inputs(&[InputEvent::MoveTo { x, y }, click(true), click(false)]);
+            // Whatever was clicked needs a moment to come to the front.
+            std::thread::sleep(Duration::from_millis(150));
+            // Ctrl and V.
+            link.inputs(&[
+                key(0x1d, true),
+                key(0x2f, true),
+                key(0x2f, false),
+                key(0x1d, false),
+            ]);
+        });
     }
 
     /// The point on the screen for a position in the picture.
@@ -656,6 +700,7 @@ impl Controls {
             match virtual_key {
                 VK_Z => self.toggle_mouse(),
                 VK_S => self.toggle_panel(),
+                VK_D => self.viewer.next_display(),
                 VK_X => {
                     self.send(InputEvent::ReleaseAll);
                     window::toggle_fullscreen(self.window);

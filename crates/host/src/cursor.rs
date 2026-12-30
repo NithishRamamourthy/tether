@@ -82,6 +82,7 @@ impl Shapes {
 pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     let mut shapes = Shapes::default();
     let mut checked: Option<Instant> = None;
+    let mut chosen = shared.chosen();
     let mut missing = 0;
     let mut returns = 0;
     let mut returned = Instant::now();
@@ -95,7 +96,9 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
         } else {
             DISPLAY_INTERVAL
         };
-        if checked.is_none_or(|at| at.elapsed() >= interval) {
+        let now_chosen = shared.chosen();
+        if now_chosen != chosen || checked.is_none_or(|at| at.elapsed() >= interval) {
+            chosen = now_chosen;
             checked = Some(Instant::now());
             // A program may have changed the image behind the same handle.
             shapes.current = None;

@@ -52,41 +52,34 @@ pub enum Button {
     Stop,
     /// Give the user this machine back, but stay connected.
     Pause,
+    /// Show the other device's next display.
+    Display,
 }
 
-pub(crate) const BUTTONS: [(Button, Rect); 3] = {
-    let (top, bottom) = (HEIGHT - PADDING - 44.0, HEIGHT - PADDING);
-    let middle = WIDTH / 2.0;
+/// Which display is shown and how many there are, if there is a choice.
+pub(crate) type Choice = Option<(u8, u8)>;
+
+pub(crate) fn buttons(choice: Choice) -> impl Iterator<Item = (Button, Rect)> {
+    let row = |up: f32| (HEIGHT - PADDING - 44.0 - up, HEIGHT - PADDING - up);
+    let place = |(top, bottom), left, right| Rect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let (first, last) = (PADDING, WIDTH - PADDING);
+    let (before, after) = (WIDTH / 2.0 - 4.0, WIDTH / 2.0 + 4.0);
+    let several = choice.is_some();
+    let end = if several { before } else { last };
     [
-        (
-            Button::Pause,
-            Rect {
-                left: PADDING,
-                top: top - 52.0,
-                right: WIDTH - PADDING,
-                bottom: bottom - 52.0,
-            },
-        ),
-        (
-            Button::Fullscreen,
-            Rect {
-                left: PADDING,
-                top,
-                right: middle - 4.0,
-                bottom,
-            },
-        ),
-        (
-            Button::Stop,
-            Rect {
-                left: middle + 4.0,
-                top,
-                right: WIDTH - PADDING,
-                bottom,
-            },
-        ),
+        Some((Button::Pause, place(row(52.0), first, end))),
+        several.then(|| (Button::Display, place(row(52.0), after, last))),
+        Some((Button::Fullscreen, place(row(0.0), first, before))),
+        Some((Button::Stop, place(row(0.0), after, last))),
     ]
-};
+    .into_iter()
+    .flatten()
+}
 
 /// Where the panel is in the window, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -151,7 +144,7 @@ impl Place {
     }
 
     /// Whether a point in the window is on the panel, and on which button.
-    pub(crate) fn hit(&self, x: i32, y: i32) -> (bool, Option<Button>) {
+    pub(crate) fn hit(&self, x: i32, y: i32, choice: Choice) -> (bool, Option<Button>) {
         let unscaled = |at: i32, edge: u32| (at as f32 + 0.5 - edge as f32) / self.scale;
         let (x, y) = (unscaled(x, self.at.0), unscaled(y, self.at.1));
         let inside = |r: &Rect| (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y);
@@ -161,8 +154,8 @@ impl Place {
             right: WIDTH,
             bottom: HEIGHT,
         };
-        let button = BUTTONS.iter().find(|(_, rect)| inside(rect));
-        (inside(&whole), button.map(|(button, _)| *button))
+        let button = buttons(choice).find(|(_, rect)| inside(rect));
+        (inside(&whole), button.map(|(button, _)| button))
     }
 }
 
@@ -205,6 +198,7 @@ struct Wanted {
     open: bool,
     buttons: bool,
     hovered: Option<Button>,
+    choice: Choice,
     /// There is a line to show while the panel is closed.
     noted: bool,
     /// The window has changed.
@@ -245,6 +239,18 @@ impl Panel {
             self.publish(None);
         }
         self.changed.notify_one();
+    }
+
+    pub fn choice(&self) -> Choice {
+        lock(&self.wanted).choice
+    }
+
+    pub fn set_choice(&self, choice: Choice) {
+        let mut wanted = lock(&self.wanted);
+        if wanted.choice != choice {
+            wanted.choice = choice;
+            self.changed.notify_one();
+        }
     }
 
     /// Shows a line about the connection for a while, or takes the last one away.
@@ -458,6 +464,7 @@ fn draw(
         numbers,
         buttons: wanted.buttons,
         hovered: wanted.hovered,
+        choice: wanted.choice,
         fullscreen: window::is_fullscreen(window),
     };
     let pixels = artist.draw(&place, &content)?;
@@ -536,23 +543,23 @@ mod tests {
             (size(200, 180), 96),
         ] {
             let place = place(client, dpi).unwrap();
-            for (button, rect) in BUTTONS {
+            for (button, rect) in buttons(Some((0, 2))) {
                 let pixel = |at: f32, edge: u32| edge as i32 + (at * place.scale) as i32;
                 let (x, y) = (
                     (rect.left + rect.right) / 2.0,
                     (rect.top + rect.bottom) / 2.0,
                 );
-                let hit = place.hit(pixel(x, place.at.0), pixel(y, place.at.1));
+                let hit = place.hit(pixel(x, place.at.0), pixel(y, place.at.1), Some((0, 2)));
                 assert_eq!(hit, (true, Some(button)));
             }
             let (left, top) = (place.at.0 as i32, place.at.1 as i32);
-            assert_eq!(place.hit(left, top), (true, None));
-            assert_eq!(place.hit(left - 1, top), (false, None));
+            assert_eq!(place.hit(left, top, None), (true, None));
+            assert_eq!(place.hit(left - 1, top, None), (false, None));
             assert_eq!(
-                place.hit(left + place.size.width as i32 + 1, top + 9),
+                place.hit(left + place.size.width as i32 + 1, top + 9, None),
                 (false, None)
             );
-            assert_eq!(place.hit(-5, i32::MAX), (false, None));
+            assert_eq!(place.hit(-5, i32::MAX, None), (false, None));
         }
     }
 

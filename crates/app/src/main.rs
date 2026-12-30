@@ -5,6 +5,7 @@ mod autostart;
 mod backend;
 mod deck;
 mod dialog;
+mod helper;
 mod icon;
 mod install;
 mod mice;
@@ -104,6 +105,7 @@ While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
   S   to show measurements and free the mouse for the buttons there, or to hide them
   X   to switch between the full screen and a window
+  D   to see the next display of the other machine
   Delete or End  to press Ctrl+Alt+Del on the other machine, if it can be reached
       before sign-in
   Q   to pause, and to go on. Meanwhile this machine has its keyboard and mouse, and
@@ -145,6 +147,7 @@ fn run() -> Result<()> {
                 max_mbps: arguments.value("--mbps")?,
                 view_only: arguments.flag("--view-only"),
                 clipboard: !arguments.flag("--no-clipboard"),
+                clipboard_helper: None,
                 second: Default::default(),
                 dismiss: Default::default(),
                 shut_out: Default::default(),
@@ -200,6 +203,14 @@ fn run() -> Result<()> {
             }
             let output = std::io::stdout();
             Ok(panel::run(folder()?, view_only, std::io::stdin(), output)?)
+        }
+        // For `helper`, which says on our input what to do.
+        "clipboard" => {
+            arguments.end()?;
+            if host::desktop::is_system() || rights::is_raised() {
+                return Err("this must only have the rights of a normal user".into());
+            }
+            helper::run_clipboard()
         }
         // Only the service starts it.
         "agent" => agent::run(),

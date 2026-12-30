@@ -15,7 +15,7 @@ use crate::deck::{Rights, User};
 use crate::mice::Mice;
 use crate::settings::{Right, Settings};
 use crate::share::{self, Notice};
-use crate::{anywhere, own_name, rights, vault};
+use crate::{anywhere, helper, own_name, rights, vault};
 use message::{Answer, Paired, Request, Status};
 use net::discovery::Discovery;
 use net::{Device, Node, PORT, Store};
@@ -88,7 +88,7 @@ fn run_in(folder: PathBuf) -> crate::Result<()> {
         second: Default::default(),
         dismiss: Default::default(),
         // The window asks how it is.
-        mice: Mice::new(|_| {}),
+        mice: Mice::new(|_| {}, Some(helper::clipboard())),
     });
     if agent.store.id()?.is_none() {
         return Err("there is no identity; turn the service off and on again in Tether".into());
@@ -268,8 +268,8 @@ impl Agent {
             state.problem = None;
         }
         // Each option is named here on purpose, so that a new one needs a decision. This process has
-        // all rights. Whatever reads files or the clipboard for the viewer must stay off here: it
-        // would reach what the user at the screen may not.
+        // all rights. Whatever reads files or the clipboard for the viewer must run elsewhere: here
+        // it would reach what the user at the screen may not.
         let options = |id| {
             let settings = lock(&self.settings);
             settings.allows(id, Right::See).then(|| host::Options {
@@ -277,7 +277,8 @@ impl Agent {
                 max_fps: settings.share_fps,
                 max_mbps: settings.share_mbps,
                 view_only: !settings.allows(id, Right::Control),
-                clipboard: false,
+                clipboard: settings.allows(id, Right::Clipboard),
+                clipboard_helper: Some(helper::clipboard()),
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
                 // It never is.
@@ -301,9 +302,9 @@ impl Agent {
                 let (settings, id) = (agent.clone(), link.device.id);
                 let options = move || {
                     let settings = lock(&settings.settings);
-                    // This process must not touch the clipboard, as above.
+                    let clipboard = settings.allows(id, Right::Clipboard);
                     let allowed = settings.allows(id, Right::Control);
-                    allowed.then(|| (settings.mouse_options(), false))
+                    allowed.then(|| (settings.mouse_options(), clipboard))
                 };
                 agent.mice.accept(link, own, options);
             }
@@ -385,7 +386,7 @@ mod tests {
             restart: Notify::new(),
             second: Default::default(),
             dismiss: Default::default(),
-            mice: Mice::new(|_| {}),
+            mice: Mice::new(|_| {}, None),
         }
     }
 

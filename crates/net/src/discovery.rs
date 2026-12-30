@@ -37,11 +37,43 @@ impl Kind {
     }
 }
 
+/// Which Tether a device has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Version([u16; 3]);
+
+impl Version {
+    pub fn own() -> Option<Self> {
+        Self::parse(env!("CARGO_PKG_VERSION"))
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split('.');
+        let version = [parts.next()?, parts.next()?, parts.next()?].map(str::parse);
+        match (version, parts.next()) {
+            ([Ok(a), Ok(b), Ok(c)], None) => Some(Self([a, b, c])),
+            _ => None,
+        }
+    }
+
+    pub fn is_newer(self) -> bool {
+        Self::own().is_some_and(|own| self > own)
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let [a, b, c] = self.0;
+        write!(f, "{a}.{b}.{c}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
     pub device: Device,
     /// Older versions do not tell.
     pub kind: Option<Kind>,
+    /// Unknown before 0.4.7.
+    pub version: Option<Version>,
     pub addresses: Vec<SocketAddr>,
 }
 
@@ -138,6 +170,7 @@ fn announce(
         ("id", text.as_str()),
         ("name", name.as_str()),
         ("kind", kind),
+        ("version", env!("CARGO_PKG_VERSION")),
     ];
     let service =
         ServiceInfo::new(SERVICE, &label, &host, "", port, &properties[..])?.enable_addr_auto();
@@ -155,6 +188,7 @@ fn read(service: &ResolvedService) -> Option<Found> {
     )?;
     Some(Found {
         kind: property("kind").and_then(Kind::parse),
+        version: property("version").and_then(Version::parse),
         ..found
     })
 }
@@ -183,6 +217,7 @@ fn found(
             name: clean_name(name),
         },
         kind: None,
+        version: None,
         addresses,
     })
 }
@@ -197,6 +232,18 @@ mod tests {
 
     fn id(byte: &str) -> DeviceId {
         byte.repeat(32).parse().unwrap()
+    }
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        let version = |text| Version::parse(text);
+        assert!(version("0.10.0") > version("0.9.12"));
+        assert_eq!(version("1.2.3").unwrap().to_string(), "1.2.3");
+        for bad in ["", "1.2", "1.2.3.4", "1.2.x", "1.2.99999"] {
+            assert_eq!(version(bad), None, "{bad}");
+        }
+        assert!(!Version::own().unwrap().is_newer());
+        assert!(version("999.0.0").unwrap().is_newer());
     }
 
     #[test]

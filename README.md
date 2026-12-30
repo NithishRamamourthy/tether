@@ -11,7 +11,7 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Remote control** with sound, keyboard, mouse and gamepads.
 - **From a phone or TV** too: play with an on-screen gamepad or a real controller, type, and use the whole desktop.
 - **A panel for your desk**: the phone shows how the PC is doing, what is playing and more, and has buttons for the PC.
-- **Copy and paste** text, pictures, files and folders in both directions.
+- **Copy and paste** text, pictures, files and folders in both directions, or drop files on the picture of the other PC.
 - **Works away from home** through [Tailscale](https://tailscale.com), and can wake a sleeping PC.
 - **Lock screen and permission prompts** can be reached too, if you turn that on.
 - **Your devices in one list.** See which are online or when they were last seen, who is connected now, and rename, remove or disconnect them.
@@ -65,6 +65,8 @@ On **Home**, choose what the other machine is for, then **Start**:
 - **Second monitor**: this screen becomes an extra display of the other machine.
 - **Control**: see and use the other machine's screen.
 
+Files dropped on the picture are pasted at that place. Files that you cut go to the recycle bin of the machine they came from, once all of them have arrived.
+
 **Pause** gives each machine its own mouse and keyboard back, and **Resume** goes on where you were. A paused video window waits in the taskbar. Meanwhile both machines may turn their screens off and sleep, as usual.
 
 If something goes wrong, **Save a report** in the settings puts a file on your desktop that tells what has happened. It is not sent to anyone.
@@ -81,6 +83,7 @@ These work while viewing:
 | Key | What it does |
 |---|---|
 | `S` | Shows the delay and other measurements, with buttons to pause, for full screen and to stop |
+| `D` | Shows the next screen of the other machine, if it has several |
 | `X` | Switches between full screen and a window |
 | `W` | Stops |
 | `End` or `Delete` | Presses Ctrl+Alt+Del on the other machine, if it can be reached before sign-in |
@@ -95,7 +98,7 @@ The measurements in the picture are from one laptop viewing itself.
 
 ![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
 
-**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. The app follows the light or dark mode of the phone.
+**Play** shows the PC with a gamepad around the picture. A connected controller takes over from it. **Trackpad** makes the phone a touchpad and keyboard for the desktop. The Back gesture opens the menu, and a second one disconnects. Pinch the picture to zoom in on it. If the PC has several screens, the menu switches between them. The app follows the light or dark mode of the phone.
 
 Tether asks for your finger, face or the phone's code when you open it, and again after five minutes away. **App lock** in the settings turns that off. A phone without a screen lock is not asked.
 
@@ -192,12 +195,14 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - The panel does not work while Tether runs as administrator.
 - Sharing the mouse has been tried with a stand-in for the second machine, not between two real ones yet. It works between Windows machines only, and not while one views the other. Files cannot be dragged across.
 - While a program with administrator rights is in front, the shared mouse and keyboard may not reach it, or may not leave it.
-- Up to four devices can use one machine at once, each with its own quality. They share its one mouse and keyboard. A fifth is turned away. Each sees one display of that machine.
+- Up to four devices can use one machine at once, each with its own quality. They share its one mouse and keyboard. A fifth is turned away. Each sees one display at a time, and can switch.
 - A display driver installed by version 0.4.4 or older has one display, so only one device at a time can have a second monitor. **Allow several** on the page about that machine changes this.
-- Cut (`Ctrl+X`) only copies, and files cannot be dragged into the viewer.
+- Cut files (`Ctrl+X`) are only copied when the machine they come from has **Reach this device before sign-in** on, when they are on a network or USB drive, and when something in them could not be copied.
+- Files can be dropped on the picture, but not dragged out of it.
+- Choosing the screen, and the clipboard together with access before sign-in, need Tether 0.4.7 on both machines.
+- A PC without any screen can only be seen if Tether's display driver is installed on it.
 - Without access before sign-in, a locked machine shows its wallpaper at most: the picture stands still when Windows asks for the PIN or password, and Tether then says so. Turn on **Reach this device before sign-in** on that machine to unlock it from afar.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.
-- With access before sign-in turned on, that machine does not share its clipboard.
 - No HDR.
 
 ## Build it yourself

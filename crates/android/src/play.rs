@@ -20,7 +20,7 @@ use stream::phase::Phase;
 use stream::sound::Sound;
 use stream::typing::{self, By};
 use stream::{Link, Sink, link};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task;
 use tokio::time::{interval, sleep, timeout};
 
@@ -141,6 +141,8 @@ pub struct Shared {
     shown: AtomicBool,
     stopping: AtomicBool,
     stop: Notify,
+    /// The user wants to see this display of the PC.
+    wanted_display: watch::Sender<u8>,
     news: News,
 }
 
@@ -240,6 +242,11 @@ pub struct Play {
 }
 
 impl Play {
+    /// Asks for another display of the PC, by its index.
+    pub fn show(&self, display: u8) {
+        self.shared.wanted_display.send_replace(display);
+    }
+
     pub fn start(
         app: &App,
         host: DeviceId,
@@ -263,6 +270,7 @@ impl Play {
             shown: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             stop: Notify::new(),
+            wanted_display: watch::Sender::new(0),
             news,
         });
         let mut threads = Vec::new();
@@ -529,7 +537,8 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
             }
         }
     });
-    let result = watch(shared, &link, &session.connection, &mut messages).await;
+    let to_host = &mut session.control.0;
+    let result = follow(shared, &link, &session.connection, to_host, &mut messages).await;
     if shared.stopping() {
         // Nothing may stay held. It is repeated until the host confirms, so give it a moment.
         link.input(InputEvent::ReleaseAll);
@@ -544,12 +553,14 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
     result
 }
 
-async fn watch(
+async fn follow(
     shared: &Shared,
     link: &link::Link,
     connection: &net::Connection,
+    to_host: &mut net::SendStream,
     messages: &mut mpsc::Receiver<Control>,
 ) -> Result<(), String> {
+    let mut display = shared.wanted_display.subscribe();
     let mut check = interval(Duration::from_millis(100));
     // What the host said last, and when. It tells why it ends a session right before it does.
     let mut said: Option<(String, Instant)> = None;
@@ -565,6 +576,10 @@ async fn watch(
                 return Ok(());
             }
             () = shared.stop.notified() => return Ok(()),
+            Ok(()) = display.changed() => {
+                let show = Control::Show(*display.borrow_and_update());
+                control::send(to_host, &show).await.map_err(words)?;
+            }
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(reason),
                 Some(Control::Removed) => {
@@ -575,6 +590,10 @@ async fn watch(
                 }
                 Some(Control::Notice(text)) => {
                     said = Some((shared.note(&text), Instant::now()));
+                }
+                Some(Control::Displays { shown, sizes }) => {
+                    let [shown, count] = [shown.into(), sizes.len()].map(|n: usize| n.to_string());
+                    shared.news.tell(&["displays", &shown, &count]);
                 }
                 Some(Control::CursorShape(shape)) => {
                     let mut shapes = lock(&shared.shapes);

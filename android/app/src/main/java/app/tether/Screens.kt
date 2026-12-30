@@ -175,6 +175,9 @@ fun Home() {
                     Modifier.padding(24.dp, 5.dp).widthIn(max = 460.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     align = TextAlign.Center,
                 )
+                Model.newer?.let {
+                    Words("This app is older than Tether $it on your PC, so update it soon.", Modifier.padding(24.dp, 2.dp).widthIn(max = 460.dp), align = TextAlign.Center)
+                }
                 PcPicture(
                     pc?.name ?: "A PC", picture, asleep,
                     Modifier.weight(1f).padding(start = 30.dp, top = 12.dp, end = 30.dp, bottom = 44.dp).widthIn(max = 460.dp).fillMaxSize(),

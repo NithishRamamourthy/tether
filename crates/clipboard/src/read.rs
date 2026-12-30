@@ -1,23 +1,30 @@
 //! Reads Windows' clipboard.
 
-use crate::link::Copied;
+use crate::link::{Copied, Finish};
 use crate::wire::{Format, Formats, MAX_CONTENT, MAX_INLINE};
 use crate::{Error, Result};
-use std::path::PathBuf;
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::thread::sleep;
 use std::time::Duration;
 use windows::Win32::Foundation::HGLOBAL;
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
-    OpenClipboard, RegisterClipboardFormatW,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{
+    CF_DIB, CF_HDROP, CF_UNICODETEXT, DROPEFFECT_COPY, DROPEFFECT_MOVE,
+};
+use windows::Win32::System::WindowsProgramming::DRIVE_FIXED;
 use windows::Win32::UI::Shell::{
-    CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, CFSTR_PREFERREDDROPEFFECT, DragQueryFileW, HDROP,
+    CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW, CFSTR_PREFERREDDROPEFFECT, DragQueryFileW,
+    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING, HDROP,
+    SHFILEOPSTRUCTW, SHFileOperationW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -186,6 +193,7 @@ fn nothing() -> Copied {
         formats: Formats::default(),
         text: None,
         files: Vec::new(),
+        cut: None,
         read: Arc::new(|_| Err(Error::Gone)),
     }
 }
@@ -214,6 +222,60 @@ pub fn look(seen: &Seen, first: bool) -> Option<Copied> {
     Some(copied)
 }
 
+/// Set where nobody can know whether the files have really arrived.
+pub static ONLY_COPY: AtomicBool = AtomicBool::new(false);
+
+fn is_cut(open: &Open) -> bool {
+    let effect = open.bytes(names().effect).unwrap_or_default();
+    let effect = effect
+        .first_chunk()
+        .map_or(0, |bytes| u32::from_le_bytes(*bytes));
+    // Explorer allows both after a copy.
+    effect & (DROPEFFECT_MOVE.0 | DROPEFFECT_COPY.0) == DROPEFFECT_MOVE.0 && !ONLY_COPY.load(SeqCst)
+}
+
+/// Puts the files into the recycle bin and empties the clipboard, if it still has this `copy`.
+fn clear_away(copy: u32) -> Finish {
+    Arc::new(move |files| {
+        // Other places have no recycle bin, and a mistake there could not be undone.
+        if !files.iter().all(|file| is_on_own_disk(file)) {
+            return;
+        }
+        let mut list: Vec<u16> = Vec::new();
+        for file in files {
+            list.extend(file.as_os_str().encode_wide().chain([0]));
+        }
+        list.push(0);
+        let flags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT;
+        let mut work = SHFILEOPSTRUCTW {
+            wFunc: FO_DELETE,
+            pFrom: PCWSTR(list.as_ptr()),
+            fFlags: flags.0 as u16,
+            ..Default::default()
+        };
+        // SAFETY: a list of names that ends with an empty one, and outlives the call.
+        unsafe { SHFileOperationW(&mut work) };
+        if let Ok(open) = Open::new()
+            && open.sequence() == copy
+        {
+            // SAFETY: the clipboard is open.
+            let _ = unsafe { EmptyClipboard() };
+        }
+    })
+}
+
+fn is_on_own_disk(file: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = file.components().next() else {
+        return false;
+    };
+    let Prefix::Disk(letter) = prefix.kind() else {
+        return false;
+    };
+    let root = [letter.into(), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: a string that ends with a zero.
+    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_FIXED }
+}
+
 fn describe(open: &Open, seen: &Seen) -> Result<Copied> {
     if open.is_private() {
         return Ok(nothing());
@@ -226,6 +288,7 @@ fn describe(open: &Open, seen: &Seen) -> Result<Copied> {
         return Ok(Copied {
             formats: [Format::Files].into_iter().collect(),
             files,
+            cut: is_cut(open).then(|| clear_away(open.sequence())),
             ..nothing()
         });
     }
@@ -255,6 +318,7 @@ fn describe(open: &Open, seen: &Seen) -> Result<Copied> {
         formats,
         text,
         files: Vec::new(),
+        cut: None,
         read: Arc::new(read),
     })
 }
