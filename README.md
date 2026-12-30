@@ -34,9 +34,6 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 
 There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
-> [!TIP]
-> This repository is private, so the links only work while you are signed in to GitHub.
-
 The phone and TV apps stay at 0.4.0 for now, and work with 0.4.9 on the PC, without what is marked as next app. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
 
 ### If Chrome or Windows warns
