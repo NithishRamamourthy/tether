@@ -18,17 +18,17 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.4.0. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.4.1 on Windows, and 0.4.0 on phone and TV. Video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking, Tailscale and access before sign-in are built, but have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.0-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-0.4.0-x64.msi) |
+| Windows PC or laptop | [Tether-0.4.1-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.1/Tether-0.4.1-x64.msi) |
 | Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
 | Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
 
-There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-0.4.0-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.1/Tether-0.4.1-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 > [!TIP]
 > This repository is private, so the links only work while you are signed in to GitHub.
