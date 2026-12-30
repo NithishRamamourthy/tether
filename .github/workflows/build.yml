@@ -1,5 +1,6 @@
 # Builds the downloads for Windows, Android phone and Android TV. They are under the finished run on the page Actions.
-# Starts only by hand there, or by pushing a branch named build: a private repository has a limited number of free minutes.
+# Starts only by hand there, or by pushing a branch named build, and never for a pull request, so that nobody
+# else can reach the secret below.
 name: Build
 on:
   workflow_dispatch:

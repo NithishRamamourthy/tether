@@ -16,4 +16,4 @@ Tether's own code is under the [MIT License](LICENSE). It uses the following, ea
 
 Sunshine, Moonlight and TailRemote inspired Tether, and [PhoneBox](https://github.com/ersinkoc/phonebox) its panel. No code was copied from them.
 
-**Before giving releases to other people:** the licences of the Rust libraries ask for their texts to come along, and the releases do not contain them yet. `cargo about` can collect them.
+All these licence texts are in one file beside the downloads, from 0.4.9 on: `Tether-0.4.9-licences.txt`. `python scripts/licences.py OUT.txt` writes it, and each release needs its own.
