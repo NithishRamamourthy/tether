@@ -49,12 +49,24 @@ impl State {
         }
         let known = settings.addresses.get(&device.id.to_string());
         let mut all = known.cloned().unwrap_or_default();
+        self.add_tailscale(&mut all, settings, device);
+        all
+    }
+
+    fn add_tailscale(&self, all: &mut Vec<SocketAddr>, settings: &Settings, device: &Device) {
         if let Some(peer) = self.on_tailscale(device, settings) {
             let address = SocketAddr::from((peer.address, PORT));
             if !all.contains(&address) {
                 all.push(address);
             }
         }
+    }
+
+    /// Every place where a device may be, for one that has just been lost. It can have left this
+    /// network before discovery notices.
+    pub(super) fn anywhere(&self, settings: &Settings, device: &Device) -> Vec<SocketAddr> {
+        let mut all = self.addresses(settings, device);
+        self.add_tailscale(&mut all, settings, device);
         all
     }
 
@@ -186,7 +198,11 @@ impl Shared {
                 () = self.ask_tailscale.notified() => true,
             };
             let is_due = asked.is_none_or(|at| at.elapsed() >= TAILSCALE_INTERVAL);
-            if !(hurry || is_due && system::window_is_visible()) {
+            let is_lost = || {
+                let state = lock(&self.state);
+                state.viewing.as_ref().is_some_and(|v| !v.connected)
+            };
+            if !(hurry || is_due && (system::window_is_visible() || is_lost())) {
                 continue;
             }
             asked = Some(Instant::now());
@@ -199,6 +215,7 @@ impl Shared {
             };
             if lock(&self.state).away.peers != peers {
                 self.update(|state| state.away.peers = peers);
+                self.tell_viewer_where();
             }
         }
     }
@@ -272,6 +289,7 @@ mod tests {
             addresses: vec![near],
         });
         assert_eq!(state.addresses(&settings, &pc), [near]);
+        assert_eq!(state.anywhere(&settings, &pc), [near, far]);
         assert_eq!(state.route(), None);
     }
 }

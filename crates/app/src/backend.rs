@@ -20,7 +20,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::runtime::Runtime;
@@ -73,6 +73,8 @@ pub enum Pairing {
 /// What the viewer reads from its input.
 pub const PAUSE: &str = "pause";
 pub const RESUME: &str = "resume";
+/// Its addresses follow, separated by commas.
+pub const MOVED: &str = "at ";
 
 pub struct Viewing {
     pub id: DeviceId,
@@ -86,6 +88,8 @@ pub struct Viewing {
     at: Option<IpAddr>,
     /// The number of its process.
     process: u32,
+    /// Where the viewer looks for the device when the connection breaks.
+    addresses: Vec<SocketAddr>,
     /// Dropping it asks the viewer to quit.
     input: Option<ChildStdin>,
 }
@@ -110,6 +114,11 @@ impl Viewing {
             None => line,
         };
     }
+}
+
+fn list(addresses: &[SocketAddr]) -> String {
+    let texts: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+    texts.join(",")
 }
 
 /// The two numbers that matter most, if the line has the viewer's measurements.
@@ -151,6 +160,8 @@ struct Shared {
     ask_tailscale: Notify,
     second: host::second::SecondMonitor,
     dismiss: Arc<Notify>,
+    /// A viewer could not see the lock screen here.
+    shut_out: Arc<AtomicBool>,
     mice: Arc<Mice>,
     /// The user has stopped sharing the mouse, so it must not start by itself.
     mouse_is_over: AtomicBool,
@@ -188,6 +199,7 @@ impl Backend {
             ask_tailscale: Notify::new(),
             second: Default::default(),
             dismiss: Arc::default(),
+            shut_out: Arc::default(),
             changes: Changes::default(),
             installed_copy: reach::is_installed_copy(),
         });
@@ -323,6 +335,15 @@ impl Backend {
         self.forget(old);
     }
 
+    /// Whether a viewer could not see the lock screen here, and the user has not decided yet.
+    pub fn was_shut_out(&self) -> bool {
+        self.shared.shut_out.load(Ordering::Relaxed)
+    }
+
+    pub fn forget_shut_out(&self) {
+        self.shared.shut_out.store(false, Ordering::Relaxed);
+    }
+
     /// Ends the session of whoever views this device.
     pub fn dismiss(&self) {
         if !self.dismiss_at_agent() {
@@ -356,7 +377,6 @@ impl Backend {
         if addresses.is_empty() {
             return state.fail("This device was not found on the network.");
         }
-        let addresses: Vec<String> = addresses.iter().map(ToString::to_string).collect();
         let mut options = settings.view_options();
         if second_monitor {
             options.push("--second-monitor".into());
@@ -364,7 +384,7 @@ impl Backend {
         let started = std::env::current_exe().and_then(|program| {
             Command::new(program)
                 .args(["view", "--quit-with-input", "--device", &id.to_string()])
-                .args(["--at", &addresses.join(",")])
+                .args(["--at", &list(&addresses)])
                 .args(options)
                 .env("TETHER_FOLDER", &self.shared.folder)
                 .stdin(Stdio::piped())
@@ -385,6 +405,7 @@ impl Backend {
             paused: false,
             at: None,
             process: child.id(),
+            addresses,
             input: child.stdin.take(),
         });
         let (Some(output), Some(errors)) = (child.stdout.take(), child.stderr.take()) else {
@@ -732,6 +753,7 @@ impl Shared {
                 clipboard: settings.share_clipboard,
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
+                shut_out: self.shut_out.clone(),
             }
         };
         let rights = {
@@ -801,6 +823,7 @@ impl Shared {
                             .found
                             .sort_by(|a, b| a.device.name.cmp(&b.device.name));
                     });
+                    self.tell_viewer_where();
                 }
                 Change::Lost(id) => self.update(|state| {
                     state.found.retain(|f| f.device.id != id);
@@ -809,6 +832,28 @@ impl Shared {
                     state.read_wakeable();
                 }),
             }
+        }
+    }
+
+    /// A device that was asleep or changed networks can come back with another address, so the
+    /// viewer has to know the newest ones.
+    fn tell_viewer_where(&self) {
+        use std::io::Write;
+        let settings = lock(&self.settings).clone();
+        let mut state = lock(&self.state);
+        let Some(id) = state.viewing.as_ref().map(|viewing| viewing.id) else {
+            return;
+        };
+        let device = state.devices.iter().find(|d| d.id == id);
+        let new = device.map_or(vec![], |device| state.anywhere(&settings, device));
+        if let Some(viewing) = &mut state.viewing
+            && !new.is_empty()
+            && viewing.addresses != new
+            && let Some(input) = &mut viewing.input
+        {
+            // If it is gone, that is about to be noticed anyway.
+            let _ = writeln!(input, "{MOVED}{}", list(&new));
+            viewing.addresses = new;
         }
     }
 
@@ -848,12 +893,15 @@ impl Shared {
                 if let Some(note) = line.strip_prefix(viewer::NOTE) {
                     state.tell(note);
                 } else if let Some(viewing) = &mut state.viewing {
-                    if away::connected_to(&line).is_some() {
+                    let was_connected = viewing.connected;
+                    let is_new = away::connected_to(&line).is_some();
+                    viewing.hear(line);
+                    if is_new || was_connected && !viewing.connected {
                         self.ask_tailscale.notify_one();
                     }
-                    viewing.hear(line);
                 }
             });
+            self.tell_viewer_where();
         }
     }
 }

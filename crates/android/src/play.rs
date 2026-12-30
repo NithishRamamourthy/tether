@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use stream::assembler::Frame;
 use stream::clock::{self, Ns};
 use stream::handoff::Handoff;
@@ -29,6 +29,7 @@ const PREPARE_LIMIT: Duration = Duration::from_secs(180);
 /// The host answers 40 times a second, so this long without a word means it is gone.
 const SILENCE_LIMIT: Duration = Duration::from_millis(2500);
 const RETRY_INTERVAL: Duration = Duration::from_millis(500);
+const LOOK_LIMIT: Duration = Duration::from_secs(3);
 /// Twice as many as the host remembers.
 const MAX_SHAPES: usize = 128;
 
@@ -182,9 +183,11 @@ impl Shared {
             .tell(&["size", &width.to_string(), &height.to_string()]);
     }
 
-    fn note(&self, text: &str) {
+    /// Returns what it told.
+    fn note(&self, text: &str) -> String {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         self.news.tell(&["note", &text]);
+        text
     }
 }
 
@@ -367,9 +370,16 @@ impl Play {
 
 /// Connects, and connects again whenever the connection is lost.
 async fn sessions(shared: Arc<Shared>, node: Node, host: DeviceId, reach: Reach) {
-    let addresses = reach.addresses(host).await;
+    let mut addresses = Vec::new();
     let mut connected_before = false;
     while !shared.stopping() {
+        // The host may have got another address meanwhile. Looking up a name can take long while
+        // there is no network, and then the old ones have to do.
+        if let Ok(now) = timeout(LOOK_LIMIT, reach.addresses(host)).await
+            && !now.is_empty()
+        {
+            addresses = now;
+        }
         let connected = tokio::select! {
             result = node.connect(&addresses, host) => result,
             () = shared.stop.notified() => return,
@@ -452,7 +462,9 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
         match message.map_err(words)? {
             Control::Started { port } => break port,
             Control::Failed(reason) => return Err(reason),
-            Control::Notice(text) => shared.note(&text),
+            Control::Notice(text) => {
+                shared.note(&text);
+            }
             Control::Preparing => limit = PREPARE_LIMIT,
             _ => return Err(words(Error::Protocol)),
         }
@@ -509,6 +521,8 @@ async fn watch(
     messages: &mut mpsc::Receiver<Control>,
 ) -> Result<(), String> {
     let mut check = interval(Duration::from_millis(100));
+    // What the host said last, and when. It tells why it ends a session right before it does.
+    let mut said: Option<(String, Instant)> = None;
     loop {
         tokio::select! {
             _ = connection.closed() => {
@@ -524,10 +538,14 @@ async fn watch(
             message = messages.recv() => match message {
                 Some(Control::Failed(reason)) => return Err(reason),
                 Some(Control::Removed) => {
-                    shared.fail("The other device went back to its own screen.");
+                    let why = said.filter(|(_, at)| at.elapsed() < Duration::from_secs(1));
+                    let why = why.map(|(text, _)| text);
+                    shared.fail(why.as_deref().unwrap_or("The other device went back to its own screen."));
                     return Ok(());
                 }
-                Some(Control::Notice(text)) => shared.note(&text),
+                Some(Control::Notice(text)) => {
+                    said = Some((shared.note(&text), Instant::now()));
+                }
                 Some(Control::CursorShape(shape)) => {
                     let mut shapes = lock(&shared.shapes);
                     shapes.insert(shape.id, shape);
