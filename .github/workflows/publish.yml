@@ -1,11 +1,10 @@
-# Puts the files of a finished build into a release. The run, version and commit are written in.
+# Puts files into a release. Which ones is written in.
 name: Publish
 on:
   push:
     branches: [publish]
 permissions:
   contents: write
-  actions: read
 jobs:
   publish:
     runs-on: ubuntu-24.04
@@ -13,26 +12,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RUN: "52707657857"
-      BUILT: 6c1326aa583abe46e10a23222c1c24ffe3d732ef
-      MERGED: 37c677980aab15c3245bdf1f801b38543fbcc588
-      V: 0.4.9
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: |
-          test "$(gh run view "$RUN" --json conclusion,headSha -q '.conclusion + " " + .headSha')" = "success $BUILT"
-          # Only words may be newer than what was built.
-          test "$(git diff --name-only "$BUILT" "$MERGED")" = "README.md"
-          gh run download "$RUN" -n Tether-Windows -D files
-          find files -type f -exec ls -l {} +
-          mv "$(find files -name 'tether.zip')" "Tether-$V-portable.zip"
-          mv "$(find files -name "Tether-$V-x64.msi")" .
-          unzip -tq "Tether-$V-portable.zip"
-          unzip -l "Tether-$V-portable.zip" | grep -E 'tether.exe|avcodec|MttVDD.inf'
-          { echo '```text'; sha256sum "Tether-$V-x64.msi" "Tether-$V-portable.zip"; echo '```'; } > sums
-          cat sums
-          sed -i -e '/^SUMS$/{r sums' -e 'd}' notes.md
-          grep -c "Tether-$V-x64.msi" notes.md
-          gh release create "v$V" --target "$MERGED" --latest --title "Tether $V for Windows" --notes-file notes.md "Tether-$V-x64.msi" "Tether-$V-portable.zip"
+      # The downloads of 0.4.9 are out. This only lays the licence texts beside them.
+      - run: gh release upload v0.4.9 Tether-0.4.9-licences.txt
