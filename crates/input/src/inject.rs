@@ -2,8 +2,9 @@
 
 use crate::TAG;
 use crate::keys::PAUSE;
+use crate::touch::Touch;
 use proto::wire::{InputEvent, MouseButton};
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -15,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub struct Injector {
     keys: Vec<(u8, bool)>,
     buttons: Vec<MouseButton>,
+    touch: Touch,
 }
 
 impl Injector {
@@ -47,15 +49,13 @@ impl Injector {
                 send_button(button, down);
             }
             InputEvent::MoveTo { x, y } => {
-                let pixel = |at: u16, start: i32, end: i32| {
-                    let last = i64::from((end - start - 1).max(0));
-                    start + ((i64::from(at) * last + 32767) / 65535) as i32
-                };
-                move_to(
-                    pixel(x, display.left, display.right),
-                    pixel(y, display.top, display.bottom),
-                );
+                let at = pixel(x, y, display);
+                move_to(at.x, at.y);
             }
+            InputEvent::Touch { x, y, .. } | InputEvent::PenAt { x, y } => {
+                self.touch.apply(event, pixel(x, y, display));
+            }
+            InputEvent::Pen(_) => self.touch.apply(event, POINT::default()),
             InputEvent::MoveBy { dx, dy } => {
                 send_mouse(MOUSEEVENTF_MOVE, dx.into(), dy.into(), 0);
             }
@@ -79,7 +79,13 @@ impl Injector {
         move_to(x, y);
     }
 
+    /// Call often: what rests on the screen has to be told to Windows again and again.
+    pub fn go_on(&mut self) {
+        self.touch.go_on();
+    }
+
     pub fn release_all(&mut self) {
+        self.touch.release_all();
         for (scan, extended) in self.keys.drain(..) {
             send_key(scan, extended, false);
         }
@@ -208,6 +214,18 @@ fn send_mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: u32) {
             },
         },
     });
+}
+
+/// The desktop pixel for a place in the picture of `display`.
+fn pixel(x: u16, y: u16, display: RECT) -> POINT {
+    let pixel = |at: u16, start: i32, end: i32| {
+        let last = i64::from((end - start - 1).max(0));
+        start + ((i64::from(at) * last + 32767) / 65535) as i32
+    };
+    POINT {
+        x: pixel(x, display.left, display.right),
+        y: pixel(y, display.top, display.bottom),
+    }
 }
 
 /// Moves the pointer to a desktop pixel.

@@ -9,7 +9,7 @@ use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JObject, JString};
 use jni::sys::{jboolean, jfloatArray, jint, jintArray, jlong, jstring};
 use ndk::native_window::NativeWindow;
-use proto::wire::{InputEvent, MouseButton, VideoCodec};
+use proto::wire::{InputEvent, MouseButton, Pen, Phase, VideoCodec};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
 
@@ -183,6 +183,7 @@ extern "system" fn Java_app_tether_Core_play(
     width: jint,
     height: jint,
     second: jboolean,
+    hdr: jboolean,
 ) -> jboolean {
     let (Some(app), Ok(id)) = (APP.get(), text(&mut env, &id).parse()) else {
         return 0;
@@ -205,6 +206,7 @@ extern "system" fn Java_app_tether_Core_play(
         audio: audio != 0,
         second_monitor: size.filter(|_| second != 0),
         match_display: size.filter(|_| second == 0),
+        hdr: hdr != 0,
     };
     app.play(id, window, wishes);
     1
@@ -272,6 +274,59 @@ extern "system" fn Java_app_tether_Core_moveTo(_: JNIEnv, _: JClass, x: jint, y:
     send(InputEvent::MoveTo { x, y });
 }
 
+/// The phases are down, move, up and cancel, from 0 on.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_touch(
+    _: JNIEnv,
+    _: JClass,
+    finger: jint,
+    phase: jint,
+    x: jint,
+    y: jint,
+) {
+    let finger = positive(finger);
+    if usize::from(finger) >= InputEvent::FINGERS {
+        return;
+    }
+    send(InputEvent::Touch {
+        finger: finger as u8,
+        phase: match phase {
+            0 => Phase::Down,
+            1 => Phase::Move,
+            2 => Phase::Up,
+            _ => Phase::Cancel,
+        },
+        x: positive(x),
+        y: positive(y),
+    });
+}
+
+/// `bits` are near, down, button and eraser, from 1 on.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+extern "system" fn Java_app_tether_Core_pen(
+    _: JNIEnv,
+    _: JClass,
+    bits: jint,
+    pressure: jint,
+    tilt_x: jint,
+    tilt_y: jint,
+    x: jint,
+    y: jint,
+) {
+    let angle = |degrees: jint| degrees.clamp(-90, 90) as i8;
+    send(InputEvent::Pen(Pen {
+        near: bits & 1 != 0,
+        down: bits & 2 != 0,
+        barrel: bits & 4 != 0,
+        eraser: bits & 8 != 0,
+        pressure: positive(pressure).min(Pen::MAX_PRESSURE),
+        tilt: (angle(tilt_x), angle(tilt_y)),
+    }));
+    let (x, y) = (positive(x), positive(y));
+    send(InputEvent::PenAt { x, y });
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_tether_Core_wheel(
     _: JNIEnv,
@@ -288,6 +343,14 @@ extern "system" fn Java_app_tether_Core_wheel(
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_tether_Core_releaseAll(_: JNIEnv, _: JClass) {
     send(InputEvent::ReleaseAll);
+}
+
+/// Lets the PC hear this device's microphone, or no longer.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_speak(_: JNIEnv, _: JClass, on: jboolean) {
+    if let Some(app) = APP.get() {
+        app.with_play(|play| play.speak(on != 0));
+    }
 }
 
 /// Asks for another display of the PC.

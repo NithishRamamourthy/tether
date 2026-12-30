@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
 use windows::core::{Interface, PCWSTR};
@@ -77,6 +78,12 @@ impl Display {
         }
     }
 
+    /// Whether it shows HDR now.
+    pub fn is_hdr(&self) -> bool {
+        let output = find_output(|desc| desc.DeviceName == self.0);
+        output.is_ok_and(|found| found.is_some_and(|(_, output)| is_hdr(&output)))
+    }
+
     /// Its place on the desktop, in pixels. `None` if it was removed.
     pub fn rect(&self) -> Option<RECT> {
         let mode = self.mode()?;
@@ -89,6 +96,15 @@ impl Display {
             bottom: at.y + mode.dmPelsHeight as i32,
         })
     }
+}
+
+/// Whether the display shows HDR now.
+pub fn is_hdr(output: &IDXGIOutput1) -> bool {
+    let desc = output.cast::<IDXGIOutput6>().and_then(|output| {
+        // SAFETY: plain COM call on a live output.
+        unsafe { output.GetDesc1() }
+    });
+    desc.is_ok_and(|desc| desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
 }
 
 fn find_display(index: u32) -> Result<(IDXGIAdapter1, IDXGIOutput1)> {

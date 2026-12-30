@@ -44,6 +44,7 @@ fn parse_args() -> Result<Args> {
             },
             fps: 60,
             bitrate_bps: 50_000_000,
+            look: Default::default(),
         },
         seconds: 10,
         out: PathBuf::new(),
@@ -124,6 +125,7 @@ fn main() -> Result<()> {
         pattern.draw(id)?;
         let captured = clock::now();
         let frame = CapturedFrame {
+            hdr: false,
             texture: pattern.texture.clone(),
             size: config.size,
             id,

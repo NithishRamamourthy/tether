@@ -6,6 +6,7 @@ pub mod cursor;
 pub mod gamepad;
 pub mod inject;
 pub mod keys;
+mod touch;
 
 pub use gamepad::Pads;
 pub use inject::Injector;

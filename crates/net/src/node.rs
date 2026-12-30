@@ -3,14 +3,14 @@
 use crate::error::Close;
 use crate::identity::Identity;
 use crate::pairing::{self, Desk};
-use crate::{Device, DeviceId, Error, Pin, Result, Store, tls, wake};
+use crate::{Device, DeviceId, Error, Pin, Result, Store, cable, tls, wake};
 use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 /// The usual port, for connecting by address when discovery cannot reach.
 pub const PORT: u16 = 48710;
@@ -276,8 +276,8 @@ impl Node {
 }
 
 impl Inner {
-    /// Tries all addresses at once and keeps the first that answers. The losers are dropped
-    /// before they say anything, so the other side ignores them.
+    /// Tries all addresses at once, except that cables go first, and keeps the first that answers.
+    /// The losers are dropped before they say anything, so the other side ignores them.
     async fn dial(
         &self,
         addresses: &[SocketAddr],
@@ -286,21 +286,32 @@ impl Inner {
     ) -> Result<Connection> {
         let config = tls::client(&self.identity, protocols, expected)?;
         let mut dials = JoinSet::new();
-        for &address in addresses {
-            // An address that cannot be used at all is the same as one that does not answer.
-            if let Ok(connecting) = self
-                .endpoint
-                .connect_with(config.clone(), address, "tether")
-            {
-                dials.spawn(timeout(HANDSHAKE_LIMIT, connecting));
+        let (cables, others) = cable::sort(addresses);
+        let head_start = if cables.is_empty() {
+            Duration::ZERO
+        } else {
+            cable::HEAD_START
+        };
+        for (addresses, wait) in [(cables, Duration::ZERO), (others, head_start)] {
+            for address in addresses {
+                let (endpoint, config) = (self.endpoint.clone(), config.clone());
+                dials.spawn(async move {
+                    sleep(wait).await;
+                    // One that cannot be used at all is the same as one that does not answer.
+                    let connecting = endpoint
+                        .connect_with(config, address, "tether")
+                        .map_err(|_| Error::Unreachable)?;
+                    let connection = timeout(HANDSHAKE_LIMIT, connecting).await;
+                    Ok(connection.map_err(|_| Error::Unreachable)??)
+                });
             }
         }
         let mut problem = Error::Unreachable;
         while let Some(result) = dials.join_next().await {
             match result {
-                Ok(Ok(Ok(connection))) => return Ok(connection),
-                Ok(Ok(Err(error))) => problem = error.into(),
-                _ => {}
+                Ok(Ok(connection)) => return Ok(connection),
+                Ok(Err(Error::Unreachable)) | Err(_) => {}
+                Ok(Err(error)) => problem = error,
             }
         }
         Err(problem)

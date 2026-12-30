@@ -17,14 +17,16 @@ use input::TAG;
 use input::keys::{self, modifier};
 use media::Size;
 use media::present::fit;
-use proto::wire::{CursorState, InputEvent, MouseButton};
+use proto::wire::{CursorState, InputEvent, MouseButton, Pen, Phase};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::Pointer::*;
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::Shell::{DragAcceptFiles, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -65,6 +67,8 @@ struct Controls {
     hovered: Cell<Option<Button>>,
     pressed: Cell<Option<Button>>,
     paused_at: Cell<Option<Instant>>,
+    /// Windows' number for each finger that the host knows.
+    fingers: Cell<[Option<u32>; InputEvent::FINGERS]>,
 }
 
 /// Its scan code.
@@ -124,6 +128,7 @@ pub fn attach(viewer: Arc<Viewer>, window: &Window) -> Attached {
         hovered: Cell::default(),
         pressed: Cell::default(),
         paused_at: Cell::default(),
+        fingers: Cell::default(),
     });
     if controls.viewer.options.measurements {
         controls.panel.set(Opened::Quietly);
@@ -218,6 +223,10 @@ pub fn handle(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
             // SAFETY: the image cannot be destroyed while `shapes` is locked.
             unsafe { SetCursor(image) };
             return Some(LRESULT(1));
+        }
+        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERLEAVE => {
+            // Otherwise Windows makes a mouse of it.
+            return controls.touch(message, wparam).then_some(LRESULT(0));
         }
         WM_DROPFILES => {
             controls.dropped(HDROP(wparam.0 as *mut _));
@@ -512,6 +521,91 @@ impl Controls {
         };
         // SAFETY: a valid local.
         let _ = unsafe { ClipCursor(Some(&rect)) };
+    }
+
+    /// Passes fingers and pens on. Returns whether this one is taken care of.
+    fn touch(&self, message: u32, wparam: WPARAM) -> bool {
+        let viewer = &self.viewer;
+        let id = u32::from(low(wparam.0 as isize));
+        let mut kind = PT_POINTER;
+        let mut touch = POINTER_INFO::default();
+        // SAFETY: the pointer of the current message, and valid locals.
+        let known = unsafe {
+            GetPointerType(id, &mut kind).is_ok() && GetPointerInfo(id, &mut touch).is_ok()
+        };
+        if !known || viewer.options.view_only || !viewer.takes_touch.load(Relaxed) {
+            return false;
+        }
+        let origin = self.on_screen(0, 0);
+        let at = touch.ptPixelLocation;
+        let at = (at.x - origin.x, at.y - origin.y);
+        let Some((x, y)) = self.position_in_window(at.0, at.1) else {
+            return false;
+        };
+        let Some(link) = viewer.link() else {
+            return false;
+        };
+        let mut fingers = self.fingers.get();
+        let slot = fingers.iter().position(|finger| *finger == Some(id));
+        if kind == PT_PEN {
+            let mut pen = POINTER_PEN_INFO::default();
+            // SAFETY: as above, and the pointer is a pen.
+            let known = unsafe { GetPointerPenInfo(id, &mut pen) }.is_ok();
+            if !known || self.on_panel(at.0, at.1).0 {
+                return false;
+            }
+            let flags = touch.pointerFlags;
+            link.inputs(&[
+                InputEvent::Pen(Pen {
+                    near: message != WM_POINTERLEAVE && flags.contains(POINTER_FLAG_INRANGE),
+                    down: message != WM_POINTERLEAVE && flags.contains(POINTER_FLAG_INCONTACT),
+                    barrel: pen.penFlags & PEN_FLAG_BARREL != 0,
+                    eraser: pen.penFlags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER) != 0,
+                    pressure: pen.pressure.min(Pen::MAX_PRESSURE.into()) as u16,
+                    tilt: (
+                        pen.tiltX.clamp(-90, 90) as i8,
+                        pen.tiltY.clamp(-90, 90) as i8,
+                    ),
+                }),
+                InputEvent::PenAt { x, y },
+            ]);
+            return true;
+        }
+        if kind != PT_TOUCH {
+            return false;
+        }
+        let (slot, phase) = match (slot, message) {
+            (None, WM_POINTERDOWN) => {
+                if self.on_panel(at.0, at.1).0 {
+                    return false;
+                }
+                let Some(free) = fingers.iter().position(Option::is_none) else {
+                    return true;
+                };
+                fingers[free] = Some(id);
+                (free, Phase::Down)
+            }
+            (Some(slot), WM_POINTERUPDATE) => (slot, Phase::Move),
+            (Some(slot), WM_POINTERUP | WM_POINTERLEAVE) => {
+                fingers[slot] = None;
+                let is_canceled = touch.pointerFlags.contains(POINTER_FLAG_CANCELED);
+                let phase = if is_canceled {
+                    Phase::Cancel
+                } else {
+                    Phase::Up
+                };
+                (slot, phase)
+            }
+            _ => return false,
+        };
+        self.fingers.set(fingers);
+        link.input(InputEvent::Touch {
+            finger: slot as u8,
+            phase,
+            x,
+            y,
+        });
+        true
     }
 
     /// Pastes files where they were dropped, with a click there first.

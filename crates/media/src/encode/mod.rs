@@ -5,13 +5,14 @@
 //! a QSV frame that is only a mapping of it.
 //!
 //! The stream is BT.709 matrix, primaries and transfer, limited range, 8-bit 4:2:0, with chroma
-//! at the codecs' default position: on the even luma columns, halfway between two rows.
+//! at the codecs' default position: on the even luma columns, halfway between two rows. With a
+//! [`Look`] it is 10-bit HDR, or two pictures in one, or both.
 
 mod convert;
 
 use crate::ff::{self, Buffer, CodecContext, Frame, Packet, check};
 use crate::gpu::Vendor;
-use crate::{CapturedFrame, Codec, EncodedFrame, Gpu, MediaError, Result, Size, clock};
+use crate::{CapturedFrame, Codec, EncodedFrame, Gpu, Look, MediaError, Result, Size, clock};
 use convert::Converter;
 pub(crate) use convert::{compile, created};
 use ffmpeg_sys_next as sys;
@@ -32,6 +33,7 @@ pub struct EncoderConfig {
     pub size: Size,
     pub fps: u32,
     pub bitrate_bps: u64,
+    pub look: Look,
 }
 
 /// 0.1 bits per pixel, kept within 10 to 150 Mbps. That is 12 Mbps for 1080p60,
@@ -74,6 +76,9 @@ impl Encoder {
 
     fn open(gpu: &Gpu, config: &EncoderConfig, name: &'static CStr) -> Result<Self> {
         let Size { width, height } = config.size;
+        if config.look.hdr && config.codec != Codec::Hevc {
+            return Err(MediaError::Unsupported("HDR needs HEVC".into()));
+        }
         // D3D11 textures end at 16384. Checking first also keeps the arithmetic below in range.
         if width == 0 || height == 0 || width > 16384 || height > 16384 {
             return Err(MediaError::Unsupported("size out of range".into()));
@@ -86,13 +91,14 @@ impl Encoder {
         }
 
         let device = ff::hw_device(gpu)?;
-        let frames = texture_pool(&device, config.size)?;
+        let frames = texture_pool(&device, coded_size(config), config.look.hdr)?;
         let texture_frame = Frame::new()?;
         // SAFETY: `frames` is an initialised frame pool and `texture_frame` is blank.
         check("av_hwframe_get_buffer", unsafe {
             sys::av_hwframe_get_buffer(frames.as_ptr(), texture_frame.as_ptr(), 0)
         })?;
-        let converter = Converter::new(gpu, config.size, &frame_texture(&texture_frame)?)?;
+        let texture = frame_texture(&texture_frame)?;
+        let converter = Converter::new(gpu, config.size, config.look, &texture)?;
 
         let (input, frames) = if gpu.vendor == Vendor::Intel {
             map_to_qsv(&device, &frames, &texture_frame)?
@@ -221,16 +227,18 @@ fn encoder_name(vendor: Vendor, codec: Codec) -> Result<&'static CStr> {
     }
 }
 
-/// 4:2:0 video has even dimensions, so an odd edge is repeated once.
-fn coded_size(size: Size) -> Size {
+/// 4:2:0 video has even dimensions, so an odd edge is repeated once. Two pictures in one have whole
+/// blocks each, so that they share none.
+fn coded_size(config: &EncoderConfig) -> Size {
+    let (block, halves) = if config.look.sharp { (16, 2) } else { (2, 1) };
     Size {
-        width: size.width.next_multiple_of(2),
-        height: size.height.next_multiple_of(2),
+        width: config.size.width.next_multiple_of(block),
+        height: config.size.height.next_multiple_of(block) * halves,
     }
 }
 
-/// A pool holding a single NV12 render target, padded to whole 16-pixel blocks.
-fn texture_pool(device: &Buffer, size: Size) -> Result<Buffer> {
+/// A pool holding a single NV12 or P010 render target, padded to whole 16-pixel blocks.
+fn texture_pool(device: &Buffer, size: Size, hdr: bool) -> Result<Buffer> {
     // SAFETY: the context is freshly allocated for a D3D11VA device, so `hwctx` has the type
     // used here, and it is configured before it is initialised.
     unsafe {
@@ -240,7 +248,11 @@ fn texture_pool(device: &Buffer, size: Size) -> Result<Buffer> {
         )?;
         let context = (*frames.as_ptr()).data.cast::<sys::AVHWFramesContext>();
         (*context).format = sys::AVPixelFormat::AV_PIX_FMT_D3D11;
-        (*context).sw_format = sys::AVPixelFormat::AV_PIX_FMT_NV12;
+        (*context).sw_format = if hdr {
+            sys::AVPixelFormat::AV_PIX_FMT_P010LE
+        } else {
+            sys::AVPixelFormat::AV_PIX_FMT_NV12
+        };
         (*context).width = size.width.next_multiple_of(16) as c_int;
         (*context).height = size.height.next_multiple_of(16) as c_int;
         (*context).initial_pool_size = 1;
@@ -317,7 +329,7 @@ fn open_codec(
     if codec.is_null() {
         return Err(MediaError::Unsupported("missing from this FFmpeg".into()));
     }
-    let size = coded_size(config.size);
+    let size = coded_size(config);
     let rate = RateControl::new(name, config);
 
     let context = CodecContext::new(codec)?;
@@ -342,9 +354,15 @@ fn open_codec(
             den: 1,
         };
         c.color_range = sys::AVColorRange::AVCOL_RANGE_MPEG;
-        c.colorspace = sys::AVColorSpace::AVCOL_SPC_BT709;
-        c.color_primaries = sys::AVColorPrimaries::AVCOL_PRI_BT709;
-        c.color_trc = sys::AVColorTransferCharacteristic::AVCOL_TRC_BT709;
+        if config.look.hdr {
+            c.colorspace = sys::AVColorSpace::AVCOL_SPC_BT2020_NCL;
+            c.color_primaries = sys::AVColorPrimaries::AVCOL_PRI_BT2020;
+            c.color_trc = sys::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084;
+        } else {
+            c.colorspace = sys::AVColorSpace::AVCOL_SPC_BT709;
+            c.color_primaries = sys::AVColorPrimaries::AVCOL_PRI_BT709;
+            c.color_trc = sys::AVColorTransferCharacteristic::AVCOL_TRC_BT709;
+        }
         c.chroma_sample_location = sys::AVChromaLocation::AVCHROMA_LOC_LEFT;
         // AMF holds back one frame without this flag.
         c.flags |= sys::AV_CODEC_FLAG_LOW_DELAY as c_int;
@@ -378,8 +396,8 @@ impl RateControl {
             // honours it in VBR, which FFmpeg selects when the target is below the maximum. The
             // buffer then adds no delay. It only caps the packet, and a packet over the cap
             // fails the encode, so allow for a frame that does not compress at all.
-            let Size { width, height } = coded_size(config.size);
-            let raw_bits = width as u64 * height as u64 * 12;
+            let Size { width, height } = coded_size(config);
+            let raw_bits = width as u64 * height as u64 * if config.look.hdr { 24 } else { 12 };
             Self {
                 target: max - 1,
                 max,
@@ -423,6 +441,14 @@ fn set_options(context: &CodecContext, options: &[(&CStr, &CStr)]) -> Result<()>
 }
 
 fn options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'static CStr)> {
+    let mut options = usual_options(name, config);
+    if config.look.hdr {
+        options.push((c"profile", c"main10"));
+    }
+    options
+}
+
+fn usual_options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'static CStr)> {
     if name == c"hevc_nvenc" {
         return vec![
             (c"preset", c"p1"),
@@ -478,7 +504,7 @@ fn options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'static 
 /// AMF raises the level for the frame size but not for the frame rate. HEVC and AV1 have the
 /// same limits on luma samples per second.
 fn amf_level(config: &EncoderConfig) -> &'static CStr {
-    let size = coded_size(config.size);
+    let size = coded_size(config);
     match size.width as u64 * size.height as u64 * config.fps as u64 {
         0..=1_069_547_520 => c"5.2",
         1_069_547_521..=2_139_095_040 => c"6.1",

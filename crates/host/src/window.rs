@@ -64,7 +64,13 @@ impl Held {
             down,
         } = event
         else {
-            return !matches!(event, InputEvent::Pad { .. });
+            return !matches!(
+                event,
+                InputEvent::Pad { .. }
+                    | InputEvent::Touch { .. }
+                    | InputEvent::Pen(_)
+                    | InputEvent::PenAt { .. }
+            );
         };
         let side = 1 << u8::from(extended);
         let set = |keys: &mut u8| {
@@ -121,7 +127,10 @@ impl Gate {
             }
             InputEvent::Key { down: true, .. } | InputEvent::Text(_) => self.is_in_front(),
             InputEvent::Button { .. } | InputEvent::Key { .. } | InputEvent::ReleaseAll => true,
-            InputEvent::Pad { .. } => false,
+            InputEvent::Pad { .. }
+            | InputEvent::Touch { .. }
+            | InputEvent::Pen(_)
+            | InputEvent::PenAt { .. } => false,
         }
     }
 

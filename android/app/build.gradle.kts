@@ -12,8 +12,8 @@ android {
         applicationId = "app.tether"
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.4.7"
+        versionCode = 15
+        versionName = "0.4.8"
     }
     // GitHub gets the key as a file. Elsewhere it is the usual debug.keystore of this computer. An app
     // with another key cannot update an installed one.

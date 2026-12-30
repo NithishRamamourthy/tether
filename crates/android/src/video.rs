@@ -55,6 +55,7 @@ impl std::ops::Deref for Codec {
 struct Decoder {
     codec: Arc<Codec>,
     size: (u16, u16),
+    hdr: bool,
     stop: Arc<AtomicBool>,
     show: Option<std::thread::JoinHandle<()>>,
 }
@@ -82,7 +83,11 @@ pub fn run(shared: &Arc<Shared>, window: &NativeWindow) {
         for arrived in frames {
             let frame = arrived.frame;
             let size = (frame.header.width, frame.header.height);
-            if frame.header.keyframe && decoder.as_ref().is_none_or(|d| d.size != size) {
+            if frame.header.keyframe
+                && decoder
+                    .as_ref()
+                    .is_none_or(|d| (d.size, d.hdr) != (size, is_ten_bit(&frame.data)))
+            {
                 // The surface takes only one decoder at a time.
                 drop(decoder.take());
                 match open(shared, window, &frame) {
@@ -121,6 +126,7 @@ fn open(shared: &Arc<Shared>, window: &NativeWindow, frame: &Frame) -> Result<De
         VideoCodec::Av1 => "video/av01",
     };
     let size = (frame.header.width, frame.header.height);
+    let hdr = is_ten_bit(&frame.data);
     let mut problem = "This device has no decoder for the video.".to_string();
     // Some decoders refuse words that they do not know, although they should not.
     for eager in [true, false] {
@@ -135,6 +141,12 @@ fn open(shared: &Arc<Shared>, window: &NativeWindow, frame: &Frame) -> Result<De
         format.set_i32("max-input-size", 4 << 20);
         if wishes.codec == VideoCodec::Hevc {
             format.set_buffer("csd-0", parameter_sets(&frame.data));
+        }
+        if hdr {
+            // BT.2020, PQ and the limited range, as MediaFormat numbers them.
+            format.set_i32("color-standard", 6);
+            format.set_i32("color-transfer", 6);
+            format.set_i32("color-range", 2);
         }
         if eager {
             format.set_i32("priority", 0);
@@ -158,6 +170,7 @@ fn open(shared: &Arc<Shared>, window: &NativeWindow, frame: &Frame) -> Result<De
         return Ok(Decoder {
             codec,
             size,
+            hdr,
             stop,
             show: Some(show.map_err(|error| error.to_string())?),
         });
@@ -231,6 +244,16 @@ fn show(shared: &Shared, codec: &MediaCodec, stop: &AtomicBool) {
     }
 }
 
+/// Whether an HEVC keyframe is of the profile Main 10. Tether sends that for HDR only.
+fn is_ten_bit(data: &[u8]) -> bool {
+    let set = data
+        .windows(4)
+        .position(|w| w[..3] == [0, 0, 1] && w[3] >> 1 & 0x3f == 33);
+    // After the start code come two bytes of header, one with other things, and the profile.
+    set.and_then(|at| data.get(at + 6))
+        .is_some_and(|profile| profile & 0x1f == 2)
+}
+
 /// The part of a keyframe before the picture itself: the video, sequence and picture parameter
 /// sets, which some decoders want in advance.
 fn parameter_sets(data: &[u8]) -> &[u8] {
@@ -250,4 +273,22 @@ fn parameter_sets(data: &[u8]) -> &[u8] {
         end = data.len();
     }
     &data[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hdr_is_seen_in_the_sequence_parameters() {
+        let keyframe = |profile| {
+            let video = [0, 0, 0, 1, 0x40, 1, 0x0c, 1, 2];
+            let sequence = [0, 0, 0, 1, 0x42, 1, 1, profile, 0x60];
+            [video, sequence].concat()
+        };
+        assert!(!is_ten_bit(&keyframe(0x01)));
+        // The high tier has a bit of its own.
+        assert!(is_ten_bit(&keyframe(0x22)));
+        assert!(!is_ten_bit(&[0, 0, 1, 0x42]));
+    }
 }

@@ -47,6 +47,8 @@ pub struct Wishes {
     pub second_monitor: Option<(u16, u16)>,
     /// Let the host's display have this size meanwhile.
     pub match_display: Option<(u16, u16)>,
+    /// Ask for HDR. The screen and the decoder can do it.
+    pub hdr: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -143,6 +145,9 @@ pub struct Shared {
     stop: Notify,
     /// The user wants to see this display of the PC.
     wanted_display: watch::Sender<u8>,
+    /// The user wants to be heard, and the PC can hear.
+    speaks: AtomicBool,
+    is_heard: AtomicBool,
     news: News,
 }
 
@@ -156,6 +161,11 @@ pub struct Pad {
 }
 
 impl Shared {
+    /// Whether to send the microphone now.
+    pub fn speaks(&self) -> bool {
+        self.speaks.load(Relaxed) && self.is_heard.load(Relaxed)
+    }
+
     pub fn stopping(&self) -> bool {
         self.stopping.load(Relaxed)
     }
@@ -242,6 +252,10 @@ pub struct Play {
 }
 
 impl Play {
+    pub fn speak(&self, on: bool) {
+        self.shared.speaks.store(on, Relaxed);
+    }
+
     /// Asks for another display of the PC, by its index.
     pub fn show(&self, display: u8) {
         self.shared.wanted_display.send_replace(display);
@@ -271,6 +285,8 @@ impl Play {
             stopping: AtomicBool::new(false),
             stop: Notify::new(),
             wanted_display: watch::Sender::new(0),
+            speaks: AtomicBool::new(false),
+            is_heard: AtomicBool::new(false),
             news,
         });
         let mut threads = Vec::new();
@@ -289,6 +305,8 @@ impl Play {
         if shared.sound.is_some() {
             spawn("sound", Box::new(sound::run));
         }
+        // It only sleeps until the user turns the microphone on.
+        spawn("microphone", Box::new(sound::speak));
         let work = sessions(shared.clone(), app.node.clone(), host, reach);
         Self {
             sessions: app.runtime.spawn(work),
@@ -507,6 +525,15 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
             _ => return Err(words(Error::Protocol)),
         }
     };
+    if session.more && wishes.hdr {
+        let look = Control::Look {
+            hdr: true,
+            sharp: false,
+        };
+        control::send(&mut session.control.0, &look)
+            .await
+            .map_err(words)?;
+    }
     let (sender, receiver) = net::media::open(&session, Role::Viewer, Some(port)).map_err(words)?;
     if let Some(sound) = &shared.sound {
         lock(sound).new_connection();
@@ -594,6 +621,11 @@ async fn follow(
                 Some(Control::Displays { shown, sizes }) => {
                     let [shown, count] = [shown.into(), sizes.len()].map(|n: usize| n.to_string());
                     shared.news.tell(&["displays", &shown, &count]);
+                }
+                Some(Control::Abilities { touch, microphone }) => {
+                    shared.is_heard.store(microphone, Relaxed);
+                    let [touch, microphone] = [touch, microphone].map(|on| if on { "1" } else { "0" });
+                    shared.news.tell(&["abilities", touch, microphone]);
                 }
                 Some(Control::CursorShape(shape)) => {
                     let mut shapes = lock(&shared.shapes);

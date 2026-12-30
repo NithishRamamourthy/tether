@@ -41,9 +41,12 @@ pub enum Problem {
     },
 }
 
+/// Records what an output plays, instead of what an input hears.
+const PLAYED: u32 = AUDCLNT_STREAMFLAGS_LOOPBACK;
+
 /// Why a recording ended without an error.
 #[derive(PartialEq)]
-enum End {
+pub(crate) enum End {
     Stopped,
     DeviceChanged,
     /// Programs play, but the recording is silent.
@@ -59,7 +62,7 @@ pub fn run(
 ) {
     let _thread = SoundThread::new();
     let mut failures = 0u32;
-    if DefaultDevice::open().is_err_and(|e| e.code() == ERROR_NOT_FOUND.to_hresult()) {
+    if DefaultDevice::open(eRender).is_err_and(|e| e.code() == ERROR_NOT_FOUND.to_hresult()) {
         on_problem(Problem::NoOutput);
     }
     // Some machines record programs without an error, and yet without any sound.
@@ -69,15 +72,16 @@ pub fn run(
         let started = Instant::now();
         let mut result = Err(Error::empty());
         if programs_work {
-            result = programs::open()
-                .and_then(|client| record(&client, None, &stopping, &mut on_slice, || true));
+            result = programs::open().and_then(|client| {
+                record(&client, PLAYED, None, &stopping, &mut on_slice, || true)
+            });
             if matches!(result, Ok(End::Deaf)) {
                 programs_work = false;
             }
         }
         // An error means that the device is gone, or that there is none.
         if !matches!(result, Ok(End::Stopped)) {
-            result = DefaultDevice::open().and_then(|device| {
+            result = DefaultDevice::open(eRender).and_then(|device| {
                 // SAFETY: a live object.
                 let client = unsafe { device.device.Activate(CLSCTX_ALL, None) }?;
                 // There is nothing left to try, so it goes on.
@@ -89,7 +93,14 @@ pub fn run(
                     }
                     false
                 };
-                record(&client, Some(&device), &stopping, &mut on_slice, deaf)
+                record(
+                    &client,
+                    PLAYED,
+                    Some(&device),
+                    &stopping,
+                    &mut on_slice,
+                    deaf,
+                )
             });
         }
         if started.elapsed() > GOOD_WHILE {
@@ -108,8 +119,9 @@ pub fn run(
 
 /// Returns when the device, if there is one, is no longer the usual one, or when the recording
 /// is silent although programs play and `give_up` agrees.
-fn record(
+pub(crate) fn record(
     client: &IAudioClient,
+    source: u32,
     device: Option<&DefaultDevice>,
     stopping: &impl Fn() -> bool,
     on_slice: &mut impl FnMut(&Slice, Ns),
@@ -120,7 +132,7 @@ fn record(
     let capture = unsafe {
         client.Initialize(
             AUDCLNT_SHAREMODE_SHARED,
-            AUDCLNT_STREAMFLAGS_LOOPBACK
+            source
                 | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                 | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
@@ -188,7 +200,7 @@ pub(crate) fn loudest(client: &IAudioClient, time: Duration) -> Result<f32> {
         peak = slice.iter().fold(peak, |a, b| a.max(b.abs()));
     };
     let stopping = || Instant::now() >= end;
-    record(client, None, &stopping, &mut on_slice, || false)?;
+    record(client, PLAYED, None, &stopping, &mut on_slice, || false)?;
     Ok(peak)
 }
 
