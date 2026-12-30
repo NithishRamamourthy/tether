@@ -1,4 +1,4 @@
-# Used once, for v0.4.1: puts the files of a finished build into a release.
+# Puts the files of a finished build into a release. The run, version and commit are written in.
 name: Publish
 on:
   push:
@@ -13,14 +13,25 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      RUN: "52703054943"
+      BUILT: 9bb9e0715222a51d9faad69d25e4101fbde9d363
+      MERGED: 66393b7d61fc7ba9da09cde31584c57940eb1dbd
+      V: 0.4.7
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: |
-          gh run download 52670482369 -n Tether-Windows -D files
+          test "$(gh run view "$RUN" --json conclusion,headSha -q '.conclusion + " " + .headSha')" = "success $BUILT"
+          test "$(git rev-parse "$MERGED^{tree}")" = "$(git rev-parse "$BUILT^{tree}")"
+          gh run download "$RUN" -n Tether-Windows -D files
           find files -type f -exec ls -l {} +
-          mv "$(find files -name 'tether.zip')" Tether-0.4.1-portable.zip
-          mv "$(find files -name 'Tether-0.4.1-x64.msi')" .
-          unzip -tq Tether-0.4.1-portable.zip
-          unzip -l Tether-0.4.1-portable.zip | grep -E 'tether.exe|avcodec|MttVDD.inf'
-          sha256sum Tether-0.4.1-*
-          gh release create v0.4.1 --target a9e80a65aacbfb6b4c03e4d9c38584c6af7db8e6 --latest --title "Tether 0.4.1 for Windows" --notes-file notes.md Tether-0.4.1-x64.msi Tether-0.4.1-portable.zip
+          mv "$(find files -name 'tether.zip')" "Tether-$V-portable.zip"
+          mv "$(find files -name "Tether-$V-x64.msi")" .
+          unzip -tq "Tether-$V-portable.zip"
+          unzip -l "Tether-$V-portable.zip" | grep -E 'tether.exe|avcodec|MttVDD.inf'
+          { echo '```text'; sha256sum "Tether-$V-x64.msi" "Tether-$V-portable.zip"; echo '```'; } > sums
+          cat sums
+          sed -i -e '/^SUMS$/{r sums' -e 'd}' notes.md
+          grep -c "Tether-$V-x64.msi" notes.md
+          gh release create "v$V" --target "$MERGED" --latest --title "Tether $V for Windows" --notes-file notes.md "Tether-$V-x64.msi" "Tether-$V-portable.zip"
