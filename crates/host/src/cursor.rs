@@ -19,6 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const INTERVAL: Duration = Duration::from_millis(2);
 /// How often to check whether the display has moved or changed its resolution.
 const DISPLAY_INTERVAL: Duration = Duration::from_millis(500);
+/// The same for a window, which is moved more often. Clicks have to follow it.
+const WINDOW_INTERVAL: Duration = Duration::from_millis(20);
 /// The same, while the display is missing.
 const MISSING_INTERVAL: Duration = Duration::from_millis(100);
 /// A change of resolution can hide a display for a moment.
@@ -88,6 +90,8 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
         desktop.follow();
         let interval = if missing > 0 {
             MISSING_INTERVAL
+        } else if shared.shown.window.is_some() {
+            WINDOW_INTERVAL
         } else {
             DISPLAY_INTERVAL
         };
@@ -96,17 +100,17 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             // A program may have changed the image behind the same handle.
             shapes.current = None;
             // Displays come and go, for example when a driver restarts.
-            if let Some(rect) = shared.source().ok().and_then(|d| d.rect()) {
+            if let Some(rect) = shared.place() {
                 *lock(&shared.display) = Some(rect);
                 missing = 0;
                 if returned.elapsed() > GOOD_WHILE {
                     returns = 0;
                 }
-            } else if shared.second.or(shared.matched).is_some() {
+            } else if shared.shown.second.is_some() || shared.shown.stands_in {
                 missing += 1;
                 if missing >= MISSING_CHECKS {
                     // If someone here removed it, asking for it again would undo that.
-                    if returns >= MAX_RETURNS || !shared.options.second.bring_back() {
+                    if returns >= MAX_RETURNS || !shared.options.second.bring_back(shared.device) {
                         let _ = say.send(Control::Removed);
                         return Ok(());
                     }
@@ -134,7 +138,7 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             // Usually the viewer moves the pointer itself, so movements need no message. On a
             // second monitor the mouse of this machine does.
             let same_look = (previous.visible, previous.shape) == (state.visible, state.shape);
-            if !same_look || shared.second.is_some() && previous != state {
+            if !same_look || shared.shown.second.is_some() && previous != state {
                 shared.send_status();
             }
         }

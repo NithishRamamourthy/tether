@@ -43,7 +43,8 @@ pub struct State {
     pub found: Vec<Found>,
     /// Why nobody can view this device, although the user allows it.
     pub share_problem: Option<String>,
-    pub viewed_by: Option<Device>,
+    /// Who views this device now.
+    pub viewers: Vec<Device>,
     pub pin: Option<(Pin, Instant)>,
     pub pairing: Pairing,
     pub viewing: Option<Viewing>,
@@ -132,6 +133,8 @@ fn measurements(line: &str) -> Option<String> {
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Monitor {
     pub installed: bool,
+    /// The driver has one display, but could have one for each viewer.
+    pub only_one: bool,
     pub in_use: bool,
     /// The virtual speaker is installed.
     pub speaker: bool,
@@ -159,7 +162,7 @@ struct Shared {
     /// The user is about to need fresh news from Tailscale.
     ask_tailscale: Notify,
     second: host::second::SecondMonitor,
-    dismiss: Arc<Notify>,
+    dismiss: host::Dismiss,
     /// A viewer could not see the lock screen here.
     shut_out: Arc<AtomicBool>,
     mice: Arc<Mice>,
@@ -198,7 +201,7 @@ impl Backend {
             share_changed: Notify::new(),
             ask_tailscale: Notify::new(),
             second: Default::default(),
-            dismiss: Arc::default(),
+            dismiss: Default::default(),
             shut_out: Arc::default(),
             changes: Changes::default(),
             installed_copy: reach::is_installed_copy(),
@@ -234,9 +237,10 @@ impl Backend {
         };
         self.shared.save(&new);
         // What a device has lost must not go on until its session ends by itself.
-        let viewer = self.state().viewed_by.as_ref().map(|device| device.id);
-        if viewer.is_some_and(|id| new.takes_from(&old, id)) {
-            self.shared.dismiss.notify_waiters();
+        for device in &self.state().viewers {
+            if new.takes_from(&old, device.id) {
+                self.shared.dismiss.ask(Some(device.id));
+            }
         }
         let mouse = self.shared.mice.now().map(|mouse| mouse.id);
         if mouse.is_some_and(|id| new.takes_from(&old, id)) {
@@ -353,18 +357,16 @@ impl Backend {
         self.shared.shut_out.store(false, Ordering::Relaxed);
     }
 
-    /// Ends the session of whoever views this device.
-    pub fn dismiss(&self) {
-        if !self.dismiss_at_agent() {
-            self.shared.dismiss.notify_waiters();
+    /// Ends the session of a device that views this one.
+    pub fn dismiss(&self, id: DeviceId) {
+        if !self.dismiss_at_agent(id) {
+            self.shared.dismiss.ask(Some(id));
         }
     }
 
     pub fn forget(&self, id: DeviceId) {
         // The agent ends its sessions by itself then.
-        if self.state().viewed_by.as_ref().is_some_and(|d| d.id == id) {
-            self.shared.dismiss.notify_waiters();
-        }
+        self.shared.dismiss.ask(Some(id));
         if !self.forget_at_agent(id) {
             self.shared.forget(id);
         }
@@ -469,6 +471,17 @@ impl Backend {
             let page = input::gamepad::DRIVER_PAGE;
             self.state().fail(format!("Could not open {page}."));
         }
+    }
+
+    /// Lets several devices have a second monitor here at once.
+    pub fn prepare_driver(&self) {
+        self.monitor_work(
+            "Several devices can have a second monitor here now.",
+            || match host::second::prepare()? {
+                monitor::Several::Yes(_) => Ok(()),
+                _ => Err("The driver still has one display. Restarting Windows may help.".into()),
+            },
+        );
     }
 
     pub fn uninstall_driver(&self) {
@@ -581,7 +594,7 @@ impl State {
         let mut all: Vec<_> = self.found.iter().map(|f| f.device.id).collect();
         all.extend(&self.away.awake);
         all.extend(viewing);
-        all.extend(self.viewed_by.as_ref().map(|d| d.id));
+        all.extend(self.viewers.iter().map(|d| d.id));
         all.retain(|&id| self.devices.iter().any(|d| d.id == id));
         all.sort_by_key(ToString::to_string);
         all.dedup();
@@ -600,14 +613,14 @@ impl State {
                 self.hide_pin();
                 self.fail(format!("Pairing failed: {error}."));
             }
-            Notice::Viewing(device, _) => self.viewed_by = Some(device),
-            Notice::Left(name, error) => {
-                self.viewed_by = None;
+            Notice::Viewing(device, _) => self.viewers.push(device),
+            Notice::Left(device, error) => {
+                self.viewers.retain(|other| other.id != device.id);
                 // Most sessions end with a closed connection. That is no problem.
                 if let Some(error) = error
                     && !matches!(error, host::HostError::Net(_))
                 {
-                    self.fail(format!("{name} was disconnected: {error}."));
+                    self.fail(format!("{} was disconnected: {error}.", device.name));
                 }
             }
         }
@@ -618,6 +631,7 @@ impl Monitor {
     fn look() -> Self {
         Self {
             installed: monitor::is_installed(),
+            only_one: monitor::several() == monitor::Several::No,
             in_use: monitor::is_attached(),
             speaker: audio::speaker::is_installed(),
             busy: false,
@@ -937,7 +951,7 @@ impl Drop for Offline<'_> {
             state.node = None;
             state.pin = None;
             state.found.clear();
-            state.viewed_by = None;
+            state.viewers.clear();
             state.away.awake.clear();
         });
     }

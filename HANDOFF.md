@@ -140,6 +140,7 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Quick Sync uses VBR with a large buffer on purpose: CBR disables `low_delay_brc`, and a one-frame buffer makes large keyframes fail.
 - NVENC (`hevc_nvenc`) needs driver 570 or newer with this FFmpeg. `delay=0` is a must, or it holds frames back, and a `gop_size` of 0 would make every frame a keyframe. **Not yet tried on a real NVIDIA PC.** AV1 is not offered there.
 - The process must be per-monitor DPI aware.
+- Windows allows one capture of a display per process. `media/src/hub.rs` lets several viewers share it: whoever waits first captures for all. Each viewer has its own encoder. `app/src/share.rs` allows four. **Not yet tried with two real viewers.**
 
 - FFmpeg can change a running bitrate for Quick Sync and NVENC only, and that costs a keyframe. For AMD the encoder restarts. So `Steps` makes few, coarse changes.
 

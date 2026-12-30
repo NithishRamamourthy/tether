@@ -11,6 +11,7 @@
 use crate::second::{Result, SecondError, as_administrator, wait_for_end};
 use crate::shared::{Shared, lock};
 use audio::speaker::{self, Usual};
+use net::DeviceId;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -33,13 +34,42 @@ static NOTE: OnceLock<PathBuf> = OnceLock::new();
 /// Windows has one usual device, however many sessions there are.
 static STATE: Mutex<State> = Mutex::new(State {
     switched: None,
-    uses: 0,
+    listeners: Listeners {
+        all: Vec::new(),
+        uses: 0,
+    },
 });
 
 struct State {
     switched: Option<Switched>,
-    /// Counts the sessions, so that a waiting restoration notices a new one.
+    listeners: Listeners,
+}
+
+/// The devices that play this machine's sound.
+struct Listeners {
+    /// Each with whether it is a second monitor. Whoever has one sits here.
+    all: Vec<(DeviceId, bool)>,
+    /// Counts the arrivals, so that a waiting restoration notices a new one.
     uses: u64,
+}
+
+impl Listeners {
+    fn add(&mut self, id: DeviceId, is_monitor: bool) {
+        self.uses += 1;
+        self.all.retain(|(other, _)| *other != id);
+        self.all.push((id, is_monitor));
+    }
+
+    /// Returns whether this was the last one.
+    fn remove(&mut self, id: DeviceId) -> bool {
+        let before = self.all.len();
+        self.all.retain(|(other, _)| *other != id);
+        before > 0 && self.all.is_empty()
+    }
+
+    fn someone_sits_here(&self) -> bool {
+        self.all.iter().any(|(_, is_monitor)| *is_monitor)
+    }
 }
 
 struct Switched {
@@ -106,9 +136,10 @@ pub(crate) fn open(shared: &Shared) {
         return;
     }
     let mut state = lock(&STATE);
-    state.uses += 1;
-    // Whoever has a second monitor sits here, and wants to hear this machine's own speakers.
-    if shared.start.second_monitor.is_some() && speaker::has_output() {
+    let is_monitor = shared.start.second_monitor.is_some();
+    state.listeners.add(shared.device, is_monitor);
+    // Whoever has a second monitor wants to hear this machine's own speakers.
+    if state.listeners.someone_sits_here() && speaker::has_output() {
         state.switched = None;
         // Restoring may just have happened, so look again.
         if speaker::has_output() {
@@ -150,17 +181,20 @@ fn switch() -> Result<Switched> {
     Ok(switched)
 }
 
-/// Brings the usual device back now, or soon unless a viewer returns.
-pub(crate) fn release(now: bool) {
+/// Brings the usual device back if nobody else listens, now or soon unless a viewer returns.
+pub(crate) fn release(id: DeviceId, now: bool) {
     let mut state = lock(&STATE);
+    if !state.listeners.remove(id) {
+        return;
+    }
     if now {
         state.switched = None;
     } else if state.switched.is_some() {
-        let uses = state.uses;
+        let uses = state.listeners.uses;
         std::thread::spawn(move || {
             std::thread::sleep(GRACE);
             let mut state = lock(&STATE);
-            if state.uses == uses {
+            if state.listeners.uses == uses {
                 state.switched = None;
             }
         });
@@ -212,6 +246,24 @@ pub fn advice() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_one_who_leaves_ends_it() {
+        let [a, b] = ['a', 'b'].map(|d| d.to_string().repeat(64).parse().unwrap());
+        let mut listeners = Listeners {
+            all: Vec::new(),
+            uses: 0,
+        };
+        assert!(!listeners.remove(a), "it had no sound");
+        listeners.add(a, false);
+        listeners.add(b, true);
+        listeners.add(b, true);
+        assert!(listeners.someone_sits_here());
+        assert!(!listeners.remove(b));
+        assert!(!listeners.someone_sits_here());
+        assert!(!listeners.remove(b));
+        assert!(listeners.remove(a));
+    }
 
     #[test]
     fn noted_devices_are_read_back() {

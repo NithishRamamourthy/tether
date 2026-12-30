@@ -1,17 +1,18 @@
 //! Captures and encodes the desktop.
 
 use crate::desktop::{self, Follower};
-use crate::rate::Steps;
 use crate::shared::{Shared, lock};
 use crate::{HostError, Result};
-use media::capture::{CaptureEvent, Capturer};
-use media::clock::{self, Ns};
+use media::capture::CaptureEvent;
+use media::clock;
 use media::encode::{Encoder, EncoderConfig, default_bitrate_mbps};
-use media::{CapturedFrame, Codec, FrameTimes, Gpu, MediaError, Size};
-use proto::wire::{Control, VideoCodec};
+use media::{CapturedFrame, FrameTimes, Gpu, MediaError, Size};
+use proto::wire::Control;
 use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
+use stream::pacing::{Debt, Pacer};
+use stream::rate::Steps;
 use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Foundation::E_ACCESSDENIED;
 
@@ -24,8 +25,6 @@ const REFINE_INTERVAL: Duration = Duration::from_millis(16);
 const SILENCE_LIMIT: Duration = Duration::from_millis(1500);
 /// A keyframe is large, so do not answer a bad moment with many.
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(30);
-/// How far the encoder may overshoot before frames are skipped.
-const MAX_DEBT: Duration = Duration::from_millis(50);
 const RETRIES: u32 = 10;
 
 /// Changes of the desktop and of the display's mode are over by then.
@@ -60,6 +59,9 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             Ok(End::Moved) => continue,
             Err(error) => error,
         };
+        if matches!(error, HostError::Media(MediaError::WindowGone)) {
+            return Err(error);
+        }
         if is_denied(&error) && desktop::is_out_of_reach() {
             // That can last, and ends without us.
             if door.look(true, Instant::now(), say) {
@@ -140,15 +142,16 @@ fn stream(
     }
     let mut place = desktop.place();
     desktop::news(&format!("showing {place}"));
-    let gpu = Gpu::of(&shared.source()?)?;
-    let mut capturer = Capturer::new(&gpu)?;
-    let refresh_hz = capturer.refresh_hz().max(1);
+    // Others may view the same display.
+    let mut view = shared.view()?;
+    let gpu = view.gpu().clone();
+    let refresh_hz = view.refresh_hz();
     let wanted = shared.options.max_fps.unwrap_or(u32::MAX);
     let fps = refresh_hz
         .min(wanted)
         .min(u32::from(shared.start.max_fps))
         .max(1);
-    let mut size = capturer.size();
+    let mut size = view.size();
     let mut max = limit(shared, size, fps);
     let mut steps = Steps::new(max, Instant::now());
     let mut encoder = Some(create(&gpu, shared, size, fps, steps.current())?);
@@ -214,8 +217,8 @@ fn stream(
         } else {
             CAPTURE_TIMEOUT
         };
-        let event = capturer.next_frame(timeout)?;
-        if door.look(capturer.is_shut_out(), Instant::now(), say) {
+        let event = view.next_frame(timeout)?;
+        if door.look(view.is_shut_out(), Instant::now(), say) {
             shared.options.shut_out.store(true, Relaxed);
         }
         let mut frame = match event {
@@ -230,13 +233,12 @@ fn stream(
                     refinements = refinements.saturating_sub(1);
                     let now = clock::now();
                     CapturedFrame {
-                        texture: last.texture.clone(),
                         times: FrameTimes {
                             composed: now,
                             captured: now,
                             ..Default::default()
                         },
-                        ..*last
+                        ..last.clone()
                     }
                 }
                 _ => continue,
@@ -277,24 +279,14 @@ fn stream(
 
 /// Sets and returns the most that the encoder may produce.
 fn limit(shared: &Shared, size: Size, fps: u32) -> u64 {
-    let own = shared.options.max_mbps;
-    let theirs = Some(u32::from(shared.start.max_mbps)).filter(|&mbps| mbps > 0);
-    let mbps = match (own, theirs) {
-        (Some(a), Some(b)) => a.min(b),
-        (Some(limit), None) | (None, Some(limit)) => limit,
-        (None, None) => default_bitrate_mbps(size, fps),
-    };
-    let max = u64::from(mbps.clamp(3, 500)) * 1_000_000;
+    let max = shared.limit(shared.options.max_mbps, default_bitrate_mbps(size, fps));
     lock(&shared.rate).set_max(max);
     max
 }
 
 fn create(gpu: &Gpu, shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> Result<Encoder> {
     let config = EncoderConfig {
-        codec: match shared.start.codec {
-            VideoCodec::Hevc => Codec::Hevc,
-            VideoCodec::Av1 => Codec::Av1,
-        },
+        codec: shared.start.codec.into(),
         size,
         fps,
         bitrate_bps,
@@ -302,78 +294,9 @@ fn create(gpu: &Gpu, shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) ->
     Ok(Encoder::new(gpu, &config)?)
 }
 
-/// Spaces captures when the wanted rate is below the refresh rate.
-struct Pacer {
-    period: Ns,
-    due: Ns,
-}
-
-impl Pacer {
-    fn new(fps: u32) -> Self {
-        Self {
-            period: 1_000_000_000 / Ns::from(fps.max(1)),
-            due: 0,
-        }
-    }
-
-    /// Moves all captures from now on, so that they suit the viewer's display.
-    fn shift(&mut self, by: i32) {
-        self.due = self.due.saturating_add_signed(by.into());
-    }
-
-    fn wait(&self, now: Ns) -> Duration {
-        Duration::from_nanos(self.due.saturating_sub(now))
-    }
-
-    /// Keeps the average rate, but does not make up for time lost while the screen was still.
-    fn captured(&mut self, now: Ns) {
-        let next = self.due + self.period;
-        self.due = if next < now { now + self.period } else { next };
-    }
-}
-
-/// Bits sent ahead of the bitrate. Encoders overshoot, and a keyframe always does.
-#[derive(Default)]
-struct Debt {
-    bits: f64,
-    at: Option<Instant>,
-}
-
-impl Debt {
-    fn add(&mut self, bits: u64) {
-        self.bits += bits as f64;
-    }
-
-    /// How long to pause so that the debt is acceptable again.
-    fn excess(&mut self, bps: u64, now: Instant) -> Duration {
-        // Encoders miss their target by a tenth or so without harm.
-        let bps = bps as f64 * 1.25;
-        if let Some(at) = self.at.replace(now) {
-            self.bits = (self.bits - (now - at).as_secs_f64() * bps).max(0.0);
-        }
-        Duration::from_secs_f64(self.bits / bps.max(1.0)).saturating_sub(MAX_DEBT)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn debt_allows_a_keyframe_but_not_a_lasting_excess() {
-        let (mut debt, mut now) = (Debt::default(), Instant::now());
-        debt.excess(10_000_000, now);
-        debt.add(500_000); // 40 ms at 12.5 Mbit/s
-        assert_eq!(debt.excess(10_000_000, now), Duration::ZERO);
-        let mut paused = Duration::ZERO;
-        for _ in 0..90 {
-            debt.add(222_222); // 20 Mbit/s at 90 fps
-            let pause = debt.excess(10_000_000, now);
-            paused += pause;
-            now += pause + Duration::from_nanos(11_111_111);
-        }
-        assert!(paused > Duration::from_millis(500), "{paused:?}");
-    }
 
     #[test]
     fn a_locked_machine_is_told_once_and_a_passing_change_never() {
@@ -394,19 +317,5 @@ mod tests {
         // It arrives whole.
         let notice = Control::Notice(SHUT_OUT.into());
         assert_eq!(Control::parse(&notice.encode()).unwrap(), notice);
-    }
-
-    #[test]
-    fn the_pacer_keeps_the_average_and_does_not_catch_up() {
-        let mut pacer = Pacer::new(100);
-        pacer.captured(1_000_000_000);
-        assert_eq!(pacer.due, 1_010_000_000);
-        pacer.captured(1_012_000_000);
-        assert_eq!(pacer.due, 1_020_000_000);
-        pacer.captured(5_000_000_000);
-        assert_eq!(pacer.due, 5_010_000_000);
-        pacer.shift(-3_000_000);
-        pacer.captured(5_007_100_000);
-        assert_eq!(pacer.due, 5_017_000_000);
     }
 }

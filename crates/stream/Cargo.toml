@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 net.workspace = true
 proto.workspace = true
+tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

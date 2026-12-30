@@ -35,7 +35,7 @@ pub(super) struct Now {
     wakeable: Vec<DeviceId>,
     waking: Option<DeviceId>,
     route: Option<Route>,
-    pub viewed_by: Option<Device>,
+    pub viewers: Vec<Device>,
     twins: Option<(DeviceId, DeviceId)>,
 }
 
@@ -66,6 +66,10 @@ impl Now {
         !self.is_online(id) && self.viewing.is_none() && self.wakeable.contains(&id)
     }
 
+    fn is_viewer(&self, id: DeviceId) -> bool {
+        self.viewers.iter().any(|d| d.id == id)
+    }
+
     pub fn device(&self, id: DeviceId) -> Option<&Device> {
         self.devices.iter().find(|d| d.id == id)
     }
@@ -78,7 +82,7 @@ impl Now {
     /// The few words that fit below a device's name on Home.
     fn short(&self, device: &Device) -> String {
         let id = device.id;
-        if self.viewed_by.as_ref().is_some_and(|d| d.id == id) || self.shares_mouse(id) {
+        if self.is_viewer(id) || self.shares_mouse(id) {
             "Connected now".into()
         } else if self.is_online(id) {
             "Online".into()
@@ -132,7 +136,7 @@ impl Now {
     fn words(&self, device: &Device, this: &str) -> String {
         let id = device.id;
         let seen = self.last_seen(id);
-        let is_viewer = self.viewed_by.as_ref().is_some_and(|d| d.id == id);
+        let is_viewer = self.is_viewer(id);
         let mut words = if is_viewer {
             "Connected now".to_string()
         } else if !self.is_viewable(id) {
@@ -203,7 +207,7 @@ impl App {
             wakeable: state.away.wakeable.clone(),
             waking: state.away.waking.map(|(id, _)| id),
             route: state.route(),
-            viewed_by: state.viewed_by.clone(),
+            viewers: state.viewers.clone(),
             twins: state.twins,
             settings,
         }
@@ -546,11 +550,7 @@ impl App {
             let width = match device {
                 Some(device) => {
                     let name = now.settings.name(device);
-                    let more = if now.viewed_by.as_ref().is_some_and(|d| d.id == device.id) {
-                        120.0
-                    } else {
-                        0.0
-                    };
+                    let more = if now.is_viewer(device.id) { 120.0 } else { 0.0 };
                     theme::chip_width(ui, &name, &now.short(device)) + more
                 }
                 None => theme::chip_width(ui, PAIR, ""),
@@ -586,9 +586,9 @@ impl App {
                             self.shown = Some(id);
                         }
                     }
-                    let is_viewer = now.viewed_by.as_ref().is_some_and(|d| d.id == id);
+                    let is_viewer = now.is_viewer(id);
                     if is_viewer && ui.button(dismiss).clicked() {
-                        self.backend.dismiss();
+                        self.backend.dismiss(id);
                     }
                 }
             });
@@ -909,7 +909,7 @@ mod tests {
             wakeable: vec![],
             waking: None,
             route: None,
-            viewed_by: Some(phone.clone()),
+            viewers: vec![phone.clone()],
             twins: None,
         };
         let words = |now: &Now, device| now.words(device, "this laptop");

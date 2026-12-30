@@ -1,11 +1,12 @@
-//! Puts the virtual display on the desktop and takes it off again.
+//! Reads the desktop's layout from Windows, and puts virtual displays on it and takes them off.
 
-use crate::{Mode, MonitorError, Name, Result};
+use crate::plan::{Screens, Source};
+use crate::{Mode, MonitorError, Name, Result, turn};
 use std::mem::size_of;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use windows::Win32::Devices::Display::*;
-use windows::Win32::Foundation::{ERROR_SUCCESS, POINTL};
+use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Graphics::Gdi::*;
 use windows::core::PCWSTR;
 
@@ -33,7 +34,7 @@ fn virtual_displays() -> Vec<(Name, bool)> {
     all
 }
 
-fn text(utf16: &[u16]) -> String {
+pub(crate) fn text(utf16: &[u16]) -> String {
     let end = utf16.iter().position(|&c| c == 0).unwrap_or(utf16.len());
     String::from_utf16_lossy(&utf16[..end])
 }
@@ -58,6 +59,7 @@ pub fn wait_until(limit: Duration, done: impl Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Default)]
 pub(crate) struct Layout {
     pub paths: Vec<DISPLAYCONFIG_PATH_INFO>,
     pub modes: Vec<DISPLAYCONFIG_MODE_INFO>,
@@ -136,73 +138,85 @@ fn name_of(path: &DISPLAYCONFIG_PATH_INFO) -> Option<Name> {
     (code == 0).then_some(source.viewGdiDeviceName)
 }
 
-fn is_virtual(path: &DISPLAYCONFIG_PATH_INFO, displays: &[(Name, bool)]) -> bool {
-    name_of(path).is_some_and(|name| displays.iter().any(|(n, _)| text(n) == text(&name)))
-}
-
-/// The top right corner of the desktop's rightmost display.
-fn right_edge(layout: &Layout) -> POINTL {
-    let edges = layout.modes.iter().filter_map(|mode| {
-        // SAFETY: every side of the union is plain numbers, and the type says which one is set.
-        let source = (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
-            .then_some(unsafe { mode.Anonymous.sourceMode })?;
-        Some(POINTL {
-            x: source.position.x + source.width as i32,
-            y: source.position.y,
+impl Screens {
+    /// The layout as it is now.
+    pub fn read() -> Result<Self> {
+        let displays = virtual_displays();
+        let all = Layout::read(QDC_ALL_PATHS)?.paths;
+        let mut seen = Vec::new();
+        let mut virtuals = Vec::new();
+        // Each source is there once for each target that it could go to.
+        for path in &all {
+            let (adapter, id) = (path.sourceInfo.adapterId, path.sourceInfo.id);
+            if seen.contains(&(adapter, id)) {
+                continue;
+            }
+            seen.push((adapter, id));
+            if let Some(name) = name_of(path)
+                && displays.iter().any(|(n, _)| text(n) == text(&name))
+            {
+                virtuals.push(Source { adapter, id, name });
+            }
+        }
+        Ok(Self {
+            active: Layout::read(QDC_ONLY_ACTIVE_PATHS)?,
+            all,
+            virtuals,
         })
-    });
-    edges.max_by_key(|at| at.x).unwrap_or_default()
+    }
 }
 
-/// The desktop must not contain the virtual display yet.
-pub fn attach(mode: Mode) -> Result<Name> {
-    let displays = virtual_displays();
-    let mut layout = Layout::read(QDC_ONLY_ACTIVE_PATHS)?;
-    let mut path = Layout::read(QDC_ALL_PATHS)?
-        .paths
+/// The virtual displays that are part of the desktop.
+pub fn attached() -> Vec<Name> {
+    virtual_displays()
         .into_iter()
-        .find(|p| p.targetInfo.targetAvailable.as_bool() && is_virtual(p, &displays))
-        .ok_or(MonitorError::NotStarted)?;
-    path.flags |= DISPLAYCONFIG_PATH_ACTIVE;
-    path.sourceInfo.Anonymous.modeInfoIdx = layout.modes.len() as u32;
-    // Lets Windows work out the signal from the refresh rate.
-    path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-    path.targetInfo.refreshRate = DISPLAYCONFIG_RATIONAL {
-        Numerator: mode.hz,
-        Denominator: 1,
-    };
-    path.targetInfo.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
-    layout.modes.push(DISPLAYCONFIG_MODE_INFO {
-        infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
-        id: path.sourceInfo.id,
-        adapterId: path.sourceInfo.adapterId,
-        Anonymous: DISPLAYCONFIG_MODE_INFO_0 {
-            sourceMode: DISPLAYCONFIG_SOURCE_MODE {
-                width: mode.width,
-                height: mode.height,
-                pixelFormat: DISPLAYCONFIG_PIXELFORMAT_32BPP,
-                position: right_edge(&layout),
-            },
-        },
-    });
-    layout.paths.push(path);
-    // Not saved, so that a restart brings back the layout without it.
-    layout.apply(SET_DISPLAY_CONFIG_FLAGS(0))?;
-    wait_until(PATIENCE, is_attached)?;
+        .filter_map(|(name, attached)| attached.then_some(name))
+        .collect()
+}
 
-    let name = virtual_displays()
+/// All of the driver's displays, whether they are in use or not.
+pub fn names() -> Vec<Name> {
+    virtual_displays()
         .into_iter()
-        .find_map(|(name, attached)| attached.then_some(name))
-        .ok_or(MonitorError::NotStarted)?;
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// How many displays the driver has plugged in.
+pub fn count() -> usize {
+    Screens::read().map_or(0, |screens| screens.count())
+}
+
+/// A virtual display that is not part of the desktop, and not `taken`.
+pub fn free(taken: &[Name]) -> Result<Name> {
+    let screens = Screens::read()?;
+    match screens.free(taken).first() {
+        Some(&(name, _)) => Ok(name),
+        None if screens.count() == 0 => Err(MonitorError::NotStarted),
+        None => Err(MonitorError::NoneFree),
+    }
+}
+
+/// Extends the desktop onto one of the free displays, to the right of all others. After an error
+/// it may be there in another mode.
+pub fn attach(name: &Name, mode: Mode) -> Result<()> {
+    let screens = Screens::read()?;
+    let path = screens.free(&[]).into_iter().find(|(n, _)| n == name);
+    let (_, path) = path.ok_or(MonitorError::NoneFree)?;
+    // Not saved, so that a restart brings back the layout without it.
+    screens
+        .with(path, mode)
+        .apply(SET_DISPLAY_CONFIG_FLAGS(0))?;
+    wait_until(PATIENCE, || attached().contains(name))?;
     let start = Instant::now();
-    while current_mode(&name) != Some(mode) {
+    while current_mode(name) != Some(mode) {
         if start.elapsed() > PATIENCE {
             return Err(MonitorError::NoSuchMode(mode));
         }
-        change_mode(&name, mode);
+        change_mode(name, mode);
         sleep(Duration::from_millis(200));
     }
-    Ok(name)
+    Ok(())
 }
 
 pub fn current_mode(name: &Name) -> Option<Mode> {
@@ -242,50 +256,52 @@ fn change_mode(name: &Name, mode: Mode) {
     };
 }
 
-/// Turns every other display off, so that the desktop is on the virtual one. Not saved.
-pub(crate) fn leave_only_virtual() -> Result<()> {
-    let displays = virtual_displays();
-    let mut layout = Layout::read(QDC_ONLY_ACTIVE_PATHS)?;
-    for path in &mut layout.paths {
-        if !is_virtual(path, &displays) {
-            path.flags &= !DISPLAYCONFIG_PATH_ACTIVE;
-            continue;
-        }
-        // SAFETY: Windows filled in the index, and the check covers a path without one.
-        let index = unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize;
-        if let Some(mode) = layout.modes.get_mut(index)
-            && mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
-        {
-            // The first display of a desktop is where its coordinates begin.
-            mode.Anonymous.sourceMode.position = POINTL::default();
-        }
-    }
-    if !layout.paths.iter().any(is_active) {
-        return Err(MonitorError::NotStarted);
-    }
-    layout.apply(SET_DISPLAY_CONFIG_FLAGS(0))
+/// Turns the real displays off, so that the desktop begins on the virtual one. Other virtual ones
+/// belong to other viewers and stay, to its right. Not saved.
+pub(crate) fn leave_only_virtual(name: &Name) -> Result<()> {
+    let layout = Screens::read()?.alone(name);
+    layout
+        .ok_or(MonitorError::NotStarted)?
+        .apply(SET_DISPLAY_CONFIG_FLAGS(0))
 }
 
-pub fn detach() -> Result<bool> {
-    if !is_attached() {
+/// Takes virtual displays off the desktop. Their windows move to the others. Returns whether any
+/// was there.
+pub fn detach(names: &[Name]) -> Result<bool> {
+    let screens = Screens::read()?;
+    let (gone, stay): (Vec<Name>, Vec<Name>) = screens
+        .attached()
+        .into_iter()
+        .partition(|n| names.contains(n));
+    if gone.is_empty() {
         return Ok(false);
     }
-    let displays = virtual_displays();
-    let mut layout = Layout::read(QDC_ONLY_ACTIVE_PATHS)?;
-    for path in &mut layout.paths {
-        if is_virtual(path, &displays) {
-            path.flags &= !DISPLAYCONFIG_PATH_ACTIVE;
+    let are_gone = || attached().iter().all(|name| !gone.contains(name));
+    if let Some(layout) = screens.without(&gone) {
+        // Windows may have saved a layout with a virtual display, for example when the user
+        // arranged them. This one becomes the usual one again, but only if it is.
+        let usual = stay.is_empty() && !turn::is_taken();
+        layout.apply(if usual {
+            SDC_SAVE_TO_DATABASE
+        } else {
+            SET_DISPLAY_CONFIG_FLAGS(0)
+        })?;
+        wait_until(PATIENCE, are_gone)?;
+        return Ok(true);
+    }
+    // It took the place of the real ones for a viewer. The saved layout is the one with them.
+    let modes: Vec<_> = stay
+        .iter()
+        .filter_map(|name| Some((*name, current_mode(name)?)))
+        .collect();
+    apply_saved()?;
+    wait_until(PATIENCE, are_gone).map_err(|_| MonitorError::OnlyDisplay)?;
+    for (name, mode) in modes {
+        // If this fails, the session that shows it notices and tries again.
+        if !attached().contains(&name) {
+            let _ = attach(&name, mode);
         }
     }
-    if !layout.paths.iter().any(is_active) {
-        // It took the place of the others for a viewer. The saved layout is the one with them.
-        apply_saved()?;
-        return wait_until(PATIENCE, || !is_attached())
-            .map(|()| true)
-            .map_err(|_| MonitorError::OnlyDisplay);
-    }
-    layout.apply(SDC_SAVE_TO_DATABASE)?;
-    wait_until(PATIENCE, || !is_attached())?;
     Ok(true)
 }
 
@@ -298,10 +314,28 @@ mod tests {
         let layout = Layout::read(QDC_ONLY_ACTIVE_PATHS).unwrap();
         assert!(layout.paths.iter().all(is_active));
         assert!(name_of(&layout.paths[0]).is_some());
-        assert!(right_edge(&layout).x > 0);
-        let flags = SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG;
-        // SAFETY: only checks what Windows itself has just returned.
-        let code = unsafe { SetDisplayConfig(Some(&layout.paths), Some(&layout.modes), flags) };
-        assert_eq!(code, 0);
+        assert_eq!(validate(&layout), 0);
+    }
+
+    /// Asks Windows whether it would take a layout, and changes nothing.
+    fn validate(layout: &Layout) -> i32 {
+        let flags = SDC_VALIDATE | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES;
+        // SAFETY: only checks.
+        unsafe { SetDisplayConfig(Some(&layout.paths), Some(&layout.modes), flags) }
+    }
+
+    /// Does nothing on a machine without the driver.
+    #[test]
+    fn windows_would_accept_our_plans() {
+        let screens = Screens::read().unwrap();
+        let mut planned = screens.clone();
+        for (name, path) in screens.free(&[]) {
+            let mode = Mode::new(1920, 1080, 60).unwrap();
+            planned.active = planned.with(path, mode);
+            assert_eq!(validate(&planned.active), 0);
+            assert_eq!(validate(&planned.alone(&name).unwrap()), 0);
+            assert_eq!(validate(&planned.without(&[name]).unwrap()), 0);
+            assert_eq!(validate(&planned.usual(&screens.active, &[name])), 0);
+        }
     }
 }

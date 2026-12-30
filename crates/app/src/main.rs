@@ -91,6 +91,7 @@ The second monitor, on the machine that got one:
   tether display              tells whether it is there
   tether display remove       removes it; it also goes when the viewer leaves
   tether display install      installs the driver for it, which otherwise happens on first use
+  tether display prepare      lets several devices have a second monitor at once
   tether display uninstall    removes the driver
 
 Installing this copy for the whole machine:
@@ -332,6 +333,10 @@ fn display(mut arguments: Arguments) -> Result<()> {
             host::second::uninstall()?;
             println!("Removed the driver.");
         }
+        "prepare" => match host::second::prepare()? {
+            monitor::Several::Yes(count) => println!("The driver has {count} displays now."),
+            _ => println!("The driver still has one display. Restarting Windows may help."),
+        },
         // The rest is for our own use.
         "install-now" => {
             let mut number = || -> Result<u32> {
@@ -342,6 +347,9 @@ fn display(mut arguments: Arguments) -> Result<()> {
             };
             let mode = monitor::Mode::new(number()?, number()?, number()?).ok_or("no such mode")?;
             monitor::install(&monitor::driver_folder(), mode)?;
+        }
+        "prepare-now" => {
+            monitor::prepare()?;
         }
         "uninstall-now" => monitor::uninstall(&monitor::driver_folder())?,
         "guard" => host::second::guard(arguments.next().ok_or("which process?")?.parse()?)?,
@@ -427,8 +435,8 @@ async fn serve(options: host::Options) -> Result<()> {
             Notice::Viewing(device, address) => {
                 println!("{} is viewing, from {address}", device.name)
             }
-            Notice::Left(name, None) => println!("{name} left"),
-            Notice::Left(name, Some(error)) => println!("{name} left: {error}"),
+            Notice::Left(device, None) => println!("{} left", device.name),
+            Notice::Left(device, Some(error)) => println!("{} left: {error}", device.name),
         },
     );
     tokio::pin!(sharing);

@@ -2,45 +2,19 @@
 
 use crate::deck::{Deck, Rights, User};
 use net::{Device, DeviceId, Event};
-use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::Notify;
+use std::collections::HashMap;
 use tokio::sync::mpsc::Receiver;
 use tokio::task::JoinHandle;
-use tokio::time::timeout;
 
-/// Longer than a viewer that answers needs to say goodbye.
-const GOODBYE: Duration = Duration::from_secs(3);
+/// Encoders and gamepads end there.
+const MAX_VIEWERS: usize = 4;
 
 pub enum Notice {
     Paired(Device),
     PairingFailed(net::Error),
     /// Who, and the address it came from.
     Viewing(Device, String),
-    Left(String, Option<host::HostError>),
-}
-
-struct Current {
-    device: DeviceId,
-    connection: net::Connection,
-    replaced: Arc<Notify>,
-    serving: JoinHandle<()>,
-}
-
-impl Current {
-    /// Makes room for the next viewer.
-    async fn end(mut self, next: DeviceId) {
-        // Another device would come back at once, and the two would take turns without end. The
-        // same device has only lost its connection.
-        if next != self.device {
-            self.replaced.notify_one();
-            if timeout(GOODBYE, &mut self.serving).await.is_ok() {
-                return;
-            }
-        }
-        self.connection.close(0u32.into(), b"");
-        let _ = self.serving.await;
-    }
+    Left(Device, Option<host::HostError>),
 }
 
 /// Runs until the node is gone. `options` is asked again for each viewer, and gives nothing if it may
@@ -53,7 +27,7 @@ pub async fn run(
     share_mouse: impl Fn(net::Mouse),
     tell: impl Fn(Notice) + Clone + Send + 'static,
 ) {
-    let mut current: Option<Current> = None;
+    let mut viewers: HashMap<DeviceId, (net::Connection, JoinHandle<()>)> = HashMap::new();
     let mut deck = Deck::default();
     while let Some(event) = events.recv().await {
         match event {
@@ -62,35 +36,33 @@ pub async fn run(
             Event::Mouse(link) => share_mouse(link),
             Event::Panel(panel) => deck.open(panel, user.clone(), rights.clone()),
             Event::Connected(session) => {
-                let Some(options) = options(session.device.id) else {
+                let device = session.device.clone();
+                // The same device is back after its connection broke.
+                if let Some((connection, serving)) = viewers.remove(&device.id) {
+                    connection.close(0u32.into(), b"");
+                    let _ = serving.await;
+                }
+                viewers.retain(|_, (_, serving)| !serving.is_finished());
+                if viewers.len() >= MAX_VIEWERS {
+                    let why = "four devices use the other device already";
+                    tokio::spawn(host::refuse(session, why));
+                    continue;
+                }
+                let Some(options) = options(device.id) else {
                     let why = "you may not see the other device's screen";
                     tokio::spawn(host::refuse(session, why));
                     continue;
                 };
-                // One viewer at a time, and the newest wins.
-                if let Some(current) = current.take() {
-                    current.end(session.device.id).await;
-                }
-                let name = session.device.name.clone();
                 let connection = session.connection.clone();
                 let address = connection.remote_address().to_string();
-                tell(Notice::Viewing(session.device.clone(), address));
+                tell(Notice::Viewing(device.clone(), address));
                 let tell = tell.clone();
-                let device = session.device.id;
-                let replaced = Arc::new(Notify::new());
-                let serving = tokio::spawn({
-                    let replaced = replaced.clone();
-                    async move {
-                        let result = host::serve(session, options, replaced).await;
-                        tell(Notice::Left(name, result.err()));
-                    }
+                let id = device.id;
+                let serving = tokio::spawn(async move {
+                    let result = host::serve(session, options).await;
+                    tell(Notice::Left(device, result.err()));
                 });
-                current = Some(Current {
-                    device,
-                    connection,
-                    replaced,
-                    serving,
-                });
+                viewers.insert(id, (connection, serving));
             }
         }
     }

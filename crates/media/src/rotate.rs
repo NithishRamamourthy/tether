@@ -4,6 +4,7 @@
 //! rotated never come here.
 
 use crate::encode::{compile, created};
+use crate::gpu::Exclusive;
 use crate::{Gpu, Result, Size};
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -78,6 +79,7 @@ impl Rotator {
             gpu.device
                 .CreateRenderTargetView(target, None, Some(&mut output))?;
             let context = &gpu.context;
+            let _alone = Exclusive::of(context)?;
             context.ClearState();
             context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(&self.vertex, None);

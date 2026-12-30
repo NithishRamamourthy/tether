@@ -695,13 +695,15 @@ impl App {
         let before = settings.clone();
         let (explanation, can_pair, pin, monitor, gamepad_driver) = {
             let state = self.backend.state();
-            let explanation = match (&state.share_problem, &state.viewed_by) {
+            let explanation = match (&state.share_problem, &state.viewers[..]) {
                 _ if !settings.share => format!("Nobody can view {}.", self.this()),
                 (Some(problem), _) => problem.clone(),
-                (None, Some(device)) => {
-                    format!("{} is connected now.", settings.name(device))
+                (None, [device]) => format!("{} is connected now.", settings.name(device)),
+                (None, [_, ..]) => {
+                    let names: Vec<_> = state.viewers.iter().map(|d| settings.name(d)).collect();
+                    format!("Connected now: {}.", names.join(", "))
                 }
-                (None, None) => "Paired devices can view and control it.".into(),
+                (None, []) => "Paired devices can view and control it.".into(),
             };
             let can_pair = settings.share && state.share_problem.is_none() && !state.reach.busy;
             (
@@ -775,6 +777,18 @@ impl App {
                 }
             }
         });
+        if monitor.only_one {
+            let words = "The driver has one display, so one device at a time can have one.";
+            row(ui, "More second monitors", words, |ui| {
+                let ready = !monitor.in_use && !monitor.busy;
+                if ui
+                    .add_enabled(ready, Button::new("Allow several"))
+                    .clicked()
+                {
+                    self.backend.prepare_driver();
+                }
+            });
+        }
         let words = if monitor.speaker {
             "Installed. Carries this device's sound while another one controls it."
         } else {

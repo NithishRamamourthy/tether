@@ -12,6 +12,8 @@ pub enum MediaError {
     NoSuchDisplay(u32),
     #[error("the display is gone")]
     DisplayGone,
+    #[error("the window was closed")]
+    WindowGone,
     #[error("unsupported: {0}")]
     Unsupported(String),
 }

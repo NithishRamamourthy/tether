@@ -1,7 +1,7 @@
 //! Plays sound with as little buffering as the device allows.
 
 use crate::Sample;
-use crate::device::{DefaultDevice, Event, SoundThread, our_format};
+use crate::device::{Event, Place, SoundThread, our_format};
 use crate::meters::Output as Mixer;
 use media::opus::SAMPLE_RATE;
 use std::time::{Duration, Instant};
@@ -25,6 +25,15 @@ pub enum Problem {
 /// device. `on_problem` hears why nobody can hear it.
 pub fn run(
     stopping: impl Fn() -> bool,
+    fill: impl FnMut(&mut [Sample]),
+    on_problem: impl FnMut(Problem),
+) {
+    run_on(Place::Usual, stopping, fill, on_problem);
+}
+
+pub(crate) fn run_on(
+    place: Place,
+    stopping: impl Fn() -> bool,
     mut fill: impl FnMut(&mut [Sample]),
     mut on_problem: impl FnMut(Problem),
 ) {
@@ -34,13 +43,13 @@ pub fn run(
     while !stopping() {
         let on_start = || {
             failures = 0;
-            if !told && is_mute() {
+            if !told && place == Place::Usual && is_mute() {
                 told = true;
                 on_problem(Problem::Mute);
             }
         };
         // An error means that the device is gone, or that there is none.
-        if let Err(error) = play(&stopping, &mut fill, on_start) {
+        if let Err(error) = play(place, &stopping, &mut fill, on_start) {
             failures += 1;
             if failures == PROBLEM_AFTER {
                 on_problem(Problem::Failed(error));
@@ -71,16 +80,17 @@ struct Output {
 
 /// Returns when the device has changed.
 fn play(
+    place: Place,
     stopping: &impl Fn() -> bool,
     fill: &mut impl FnMut(&mut [Sample]),
     on_start: impl FnOnce(),
 ) -> Result<()> {
     let mut on_start = Some(on_start);
-    let device = DefaultDevice::open()?;
+    let device = place.open()?;
     let event = Event::new()?;
     // The quickest way does not convert the format, so not every device can use it.
-    let output = open_quickest(&device.device)
-        .and_then(|output| output.map_or_else(|| open_converting(&device.device), Ok))?;
+    let output = open_quickest(device.device())
+        .and_then(|output| output.map_or_else(|| open_converting(device.device()), Ok))?;
     let client = &output.client;
     // SAFETY: a live client that was just initialised, and an event that outlives it.
     let (render, size): (IAudioRenderClient, u32) = unsafe {

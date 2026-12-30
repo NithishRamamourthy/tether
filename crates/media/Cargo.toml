@@ -9,7 +9,15 @@ license.workspace = true
 ffmpeg-sys-next.workspace = true
 stream.workspace = true
 thiserror.workspace = true
-windows.workspace = true
+windows = { workspace = true, features = [
+  "Foundation",
+  "Graphics",
+  "Graphics_Capture",
+  "Graphics_DirectX",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+] }
 
 [lints]
 workspace = true

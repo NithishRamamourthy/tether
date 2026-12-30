@@ -9,6 +9,7 @@ pub mod capture;
 pub mod check;
 mod device;
 pub mod meters;
+pub mod microphone;
 pub mod playback;
 mod programs;
 pub mod speaker;

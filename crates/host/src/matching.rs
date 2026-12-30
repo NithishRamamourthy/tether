@@ -5,24 +5,24 @@
 //! host:           starts a guard -> changes the display -> restores -> stops the guard
 //! ```
 //!
-//! The guard holds a named mutex all the while. So nobody can mistake a changed layout for the
+//! The guard has the [`Turn`] all the while. So nobody can mistake a changed layout for the
 //! original one, not even a host that starts right after another one has crashed.
+//!
+//! The second monitors of other viewers stay as they are through all of this.
 
 use crate::Options;
-use crate::second::{Result, SecondError, SecondMonitor, wait_for_end};
-use crate::shared::lock;
-use media::Display;
-use monitor::{Mode, Name, Snapshot};
-use net::{Session, control};
+use crate::screens::{Original, Screens};
+use crate::second::{Result, SecondError, SecondMonitor, State, wait_for_end};
+use monitor::{Mode, Name, Snapshot, Turn};
+use net::{Device, Session, control};
 use proto::wire::{Control, Start};
 use std::io::{Error, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::Duration;
-use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
-use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW, WaitForSingleObject};
-use windows::core::w;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// The guard first waits for an earlier one to finish its work.
 const TURN_LIMIT: Duration = Duration::from_secs(8);
@@ -75,12 +75,21 @@ fn choose(wanted: Mode, current: Option<Mode>, offered: &[Mode], has_virtual: bo
 }
 
 /// How it went, as far as the session needs to know.
-#[derive(Clone, Default)]
-struct Outcome {
-    /// The virtual display, if that is the one to stream now.
-    display: Option<Name>,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Outcome {
+    /// The virtual display stands in for the real ones now, on this viewer's behalf.
+    pub stands_in: bool,
     /// Something that the person at the viewer should know.
-    notice: Option<String>,
+    pub notice: Option<String>,
+}
+
+impl Outcome {
+    fn unchanged(notice: String) -> Self {
+        Self {
+            stands_in: false,
+            notice: Some(notice),
+        }
+    }
 }
 
 /// A changed layout. Dropping it brings the original one back.
@@ -93,48 +102,43 @@ pub struct Matched {
     mode: Mode,
     is_virtual: bool,
     notice: Option<String>,
-    original: Snapshot,
-    guard: Child,
+    original: Box<dyn Original>,
+    screens: Arc<dyn Screens>,
 }
 
 impl Drop for Matched {
     fn drop(&mut self) {
-        // If this fails, the guard gets to try once this process ends.
-        if self.original.restore().is_ok() {
-            stop(&mut self.guard);
-        }
+        let mut keep = self.screens.attached();
+        keep.retain(|name| !self.is_virtual || *name != self.name);
+        let _ = self.original.restore(&keep);
     }
-}
-
-fn stop(guard: &mut Child) {
-    let _ = guard.kill();
-    let _ = guard.wait();
 }
 
 impl Matched {
     fn is_in_effect(&self) -> bool {
-        monitor::current_mode(&self.name) == Some(self.mode)
-            && (!self.is_virtual || monitor::is_attached())
+        self.screens.current_mode(&self.name) == Some(self.mode)
+            && (!self.is_virtual || self.screens.attached().contains(&self.name))
+    }
+
+    pub(crate) fn stand_in(&self) -> Option<Name> {
+        self.is_virtual.then_some(self.name)
     }
 
     fn outcome(&self) -> Outcome {
         Outcome {
-            display: self.is_virtual.then_some(self.name),
+            stands_in: self.is_virtual,
             notice: self.notice.clone(),
         }
     }
 
-    /// Changes one real display, or replaces them all by the virtual one without a `name`.
-    fn open(wanted: Mode, index: u32, change: Option<(Name, Mode)>) -> Result<Self> {
-        // First the guard, so that the layout is never changed without one.
-        let mut guard = start_guard()?;
-        let original = match Snapshot::take() {
-            Ok(original) => original,
-            Err(error) => {
-                stop(&mut guard);
-                return Err(error.into());
-            }
-        };
+    /// Changes one real display, or replaces them all by a virtual one that is not `taken`.
+    fn open(
+        screens: &Arc<dyn Screens>,
+        wanted: Mode,
+        index: u32,
+        change: Option<(Name, Mode)>,
+        taken: &[Name],
+    ) -> Result<Self> {
         // From here on, dropping it undoes whatever has happened.
         let mut matched = Self {
             wanted,
@@ -143,15 +147,18 @@ impl Matched {
             mode: wanted,
             is_virtual: change.is_none(),
             notice: None,
-            original,
-            guard,
+            original: screens.note()?,
+            screens: screens.clone(),
         };
         match change {
             Some((name, mode)) => {
-                monitor::switch(&name, mode)?;
+                screens.switch(&name, mode)?;
                 (matched.name, matched.mode) = (name, mode);
             }
-            None => matched.name = monitor::attach_alone(wanted)?,
+            None => {
+                matched.name = screens.attach_alone(wanted, taken)?;
+                matched.mode = screens.current_mode(&matched.name).unwrap_or(wanted);
+            }
         }
         Ok(matched)
     }
@@ -159,110 +166,159 @@ impl Matched {
 
 impl SecondMonitor {
     /// Slow. Whatever goes wrong, the viewer can still see the display as it is.
-    fn match_to(&self, index: u32, wanted: Mode) -> Outcome {
-        let mut state = lock(&self.0);
-        state.uses += 1;
-        state.display = None;
-        if let Some(matched) = &state.matched
+    fn match_to(&self, device: &Device, index: u32, wanted: Mode) -> Outcome {
+        self.0.change(|state| state.match_to(device, index, wanted))
+    }
+}
+
+impl State {
+    pub(crate) fn match_to(&mut self, device: &Device, index: u32, wanted: Mode) -> Outcome {
+        // One display has one size, and who came first decides.
+        let matched = self.matched.get().map(|m| (m.wanted, m.index));
+        if let Some(other) = self.matched.other(device.id) {
+            if matched == Some((wanted, index)) {
+                return Outcome::default();
+            }
+            return Outcome::unchanged(format!(
+                "The other screen keeps its size while {} is connected.",
+                other.name
+            ));
+        }
+        self.displays.clear(device.id);
+        if let Some(matched) = self.matched.resume(device.id)
             && (matched.wanted, matched.index) == (wanted, index)
             && matched.is_in_effect()
         {
             return matched.outcome();
         }
         // Compare with the original layout, not with what the last viewer wanted.
-        state.matched = None;
-        let (matched, notice) = change(index, wanted).unwrap_or_else(|error| {
+        self.matched.clear();
+        let (matched, notice) = self.change(index, wanted).unwrap_or_else(|error| {
             let notice = format!("The other screen kept its resolution: {error}.");
             (None, Some(notice))
         });
         let Some(mut matched) = matched else {
             return Outcome {
-                display: None,
+                stands_in: false,
                 notice,
             };
         };
         matched.notice = notice;
         let outcome = matched.outcome();
-        state.matched = Some(matched);
+        self.matched.give(matched, device);
         outcome
     }
-}
 
-fn change(index: u32, wanted: Mode) -> Result<(Option<Matched>, Option<String>)> {
-    let name = Display::find(index)?.name();
-    let current = monitor::current_mode(&name);
-    let offered = monitor::modes(&name);
-    let mut has_virtual = monitor::is_installed();
-    loop {
-        return Ok(match choose(wanted, current, &offered, has_virtual) {
-            Choice::Keep => (None, None),
-            Choice::Switch(mode) => (
-                Some(Matched::open(wanted, index, Some((name, mode)))?),
-                None,
-            ),
-            Choice::Virtual => {
-                let Ok(matched) = Matched::open(wanted, index, None) else {
-                    // Make the best of the real display instead.
-                    has_virtual = false;
-                    continue;
-                };
-                let notice = format!(
-                    "The other screen cannot show {wanted}, so a virtual one stands in. The real \
-                     ones stay dark until you leave."
-                );
-                (Some(matched), Some(notice))
-            }
-            Choice::SizeOnly(mode) => {
-                let matched = mode
-                    .map(|mode| Matched::open(wanted, index, Some((name, mode))))
-                    .transpose()?;
-                let notice = format!("The other screen has no {} Hz at this size.", wanted.hz);
-                (matched, Some(notice))
-            }
-            Choice::Impossible => {
-                let notice =
-                    format!("The other screen cannot show {wanted}, so it stays as it is.");
-                (None, Some(notice))
-            }
-        });
+    fn change(&mut self, index: u32, wanted: Mode) -> Result<(Option<Matched>, Option<String>)> {
+        let screens = self.screens.clone();
+        let name = screens.find(index)?;
+        let second = self
+            .displays
+            .all()
+            .find(|(display, ..)| display.name == name);
+        if let Some((_, owner, _)) = second {
+            let notice = format!(
+                "This screen belongs to {}, so it stays as it is.",
+                owner.name
+            );
+            return Ok((None, Some(notice)));
+        }
+        let current = screens.current_mode(&name);
+        let offered = screens.modes(&name);
+        let mut has_virtual = screens.is_installed();
+        // Who has the virtual display that would have been better.
+        let mut in_the_way = String::new();
+        loop {
+            let choice = choose(wanted, current, &offered, has_virtual);
+            let real = |mode| Matched::open(&screens, wanted, index, Some((name, mode)), &[]);
+            return Ok(match choice {
+                Choice::Keep => (None, None),
+                Choice::Switch(mode) => (Some(real(mode)?), None),
+                Choice::Virtual => {
+                    let matched = self
+                        .make_room()
+                        .and_then(|()| Matched::open(&screens, wanted, index, None, &self.taken()));
+                    let matched = match matched {
+                        Ok(matched) => matched,
+                        Err(error) => {
+                            if let SecondError::Taken(_) | SecondError::AllTaken(_) = error {
+                                in_the_way = format!(" No virtual one can stand in: {error}.");
+                            }
+                            // Make the best of the real display instead.
+                            has_virtual = false;
+                            continue;
+                        }
+                    };
+                    let notice = format!(
+                        "The other screen cannot show {wanted}, so a virtual one stands in. The \
+                         real ones stay dark until you leave."
+                    );
+                    (Some(matched), Some(notice))
+                }
+                Choice::SizeOnly(mode) => {
+                    let matched = mode.map(real).transpose()?;
+                    let hz = wanted.hz;
+                    let notice = format!("The other screen has no {hz} Hz at this size.");
+                    (matched, Some(notice + &in_the_way))
+                }
+                Choice::Impossible => {
+                    let notice =
+                        format!("The other screen cannot show {wanted}, so it stays as it is.");
+                    (None, Some(notice + &in_the_way))
+                }
+            });
+        }
     }
 }
 
-/// Changes the display if the viewer wants that, and tells it what came of it. Returns the
-/// virtual display, if that is the one to stream now.
+/// Changes the display if the viewer wants that, and tells it what came of it. Returns whether the
+/// virtual display now stands in for the real ones on its behalf.
 pub(crate) async fn open(
     session: &mut Session,
     second: &SecondMonitor,
     options: &Options,
     start: &Start,
-) -> crate::Result<Option<Display>> {
+) -> crate::Result<bool> {
     let Some((width, height)) = start.match_display else {
-        return Ok(None);
+        return Ok(false);
     };
+    let device = session.device.clone();
     // Whoever may only look must not change anything here either.
     if options.view_only {
         let second = second.clone();
-        let _ = tokio::task::spawn_blocking(move || second.release(true)).await;
+        let _ = tokio::task::spawn_blocking(move || second.release(device.id, true)).await;
         let notice = "The other device lets nobody change its screen.".into();
         control::send(&mut session.control.0, &Control::Notice(notice)).await?;
-        return Ok(None);
+        return Ok(false);
     }
     let wanted =
         Mode::new(width.into(), height.into(), start.max_fps.into()).ok_or(SecondError::Mode)?;
     control::send(&mut session.control.0, &Control::Preparing).await?;
     let (second, index) = (second.clone(), options.display);
-    let outcome = tokio::task::spawn_blocking(move || second.match_to(index, wanted))
+    let outcome = tokio::task::spawn_blocking(move || second.match_to(&device, index, wanted))
         .await
         .map_err(Error::other)?;
     if let Some(notice) = outcome.notice {
         control::send(&mut session.control.0, &Control::Notice(notice)).await?;
     }
-    Ok(outcome.display.map(Display::named))
+    Ok(outcome.stands_in)
+}
+
+/// The process that brings the real displays back if this one dies.
+#[derive(Debug)]
+pub(crate) struct LayoutGuard(Child);
+
+impl LayoutGuard {
+    /// Everything is as it was.
+    pub fn stop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
 }
 
 /// Starts this program once more, and returns when that one has noted the layout.
-fn start_guard() -> Result<Child> {
-    let mut guard = Command::new(std::env::current_exe()?)
+pub(crate) fn start_guard() -> Result<LayoutGuard> {
+    let mut process = Command::new(std::env::current_exe()?)
         .args(["display", "guard-layout", &std::process::id().to_string()])
         // Our own input may tell us when to end.
         .stdin(Stdio::null())
@@ -270,40 +326,35 @@ fn start_guard() -> Result<Child> {
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()?;
     let (tell, told) = channel();
-    if let Some(mut output) = guard.stdout.take() {
+    if let Some(mut output) = process.stdout.take() {
         std::thread::spawn(move || tell.send(output.read_exact(&mut [0; 1]).is_ok()));
     }
+    let mut guard = LayoutGuard(process);
     if told.recv_timeout(READY_LIMIT) == Ok(true) {
         return Ok(guard);
     }
-    stop(&mut guard);
+    guard.stop();
     Err(Error::other("it did not get ready").into())
 }
 
 /// Remembers the layout, waits for the host process to end in whatever way, and then brings the
-/// layout back.
+/// layout back. The host's virtual displays all go with it.
 pub fn guard(process: u32) -> Result<()> {
-    // SAFETY: a static name. The handle stays open until this process ends, and with it the
-    // mutex is free for the next guard.
-    let turn = unsafe {
-        let turn = CreateMutexW(None, false, w!("Local\\TetherDisplayLayout"))?;
-        WaitForSingleObject(turn, TURN_LIMIT.as_millis() as u32)
-    };
-    if turn != WAIT_OBJECT_0 && turn != WAIT_ABANDONED {
+    let Some(_turn) = Turn::take(TURN_LIMIT)? else {
         return Err(Error::other("another one is still at work").into());
-    }
+    };
     let original = Snapshot::take()?;
     let mut output = std::io::stdout();
     output.write_all(b"ready\n")?;
     output.flush()?;
     wait_for_end(process)?;
-    let mut result = original.restore();
+    let mut result = original.restore(&[]);
     for _ in 1..ATTEMPTS {
         if result.is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_secs(2));
-        result = original.restore();
+        result = original.restore(&[]);
     }
     Ok(result?)
 }
