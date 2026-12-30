@@ -212,6 +212,14 @@ impl Shared {
             .tell(&["size", &width.to_string(), &height.to_string()]);
     }
 
+    /// The host shows a single window, or no longer. Nobody has to ask it for that again.
+    fn has_one_window(&self, on: bool) {
+        self.one_window.send_if_modified(|wanted| {
+            *wanted = on;
+            false
+        });
+    }
+
     /// Returns what it told.
     fn note(&self, text: &str) -> String {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -277,6 +285,7 @@ impl Play {
 
     /// Asks for another display of the PC, by its index.
     pub fn show(&self, display: u8) {
+        self.shared.has_one_window(false);
         self.shared.wanted_display.send_replace(display);
     }
 
@@ -636,6 +645,17 @@ async fn follow(
 ) -> Result<(), String> {
     let mut display = shared.wanted_display.subscribe();
     let mut one_window = shared.one_window.subscribe();
+    // A new connection begins with the first display, and with all of it. This order, because
+    // another display ends the view of a window.
+    let shown = *display.borrow_and_update();
+    if shown != 0 {
+        let show = Control::Show(shown);
+        control::send(to_host, &show).await.map_err(words)?;
+    }
+    if *one_window.borrow_and_update() {
+        let only = Control::OneWindow(true);
+        control::send(to_host, &only).await.map_err(words)?;
+    }
     let mut check = interval(Duration::from_millis(100));
     // What the host said last, and when. It tells why it ends a session right before it does.
     let mut said: Option<(String, Instant)> = None;
@@ -680,6 +700,7 @@ async fn follow(
                     shared.news.tell(&["abilities", all[0], all[1], all[2]]);
                 }
                 Some(Control::OneWindow(on)) => {
+                    shared.has_one_window(on);
                     shared.news.tell(&["one-window", if on { "1" } else { "0" }]);
                 }
                 Some(Control::CursorShape(shape)) => {
