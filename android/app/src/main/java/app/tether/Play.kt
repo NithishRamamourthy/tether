@@ -92,7 +92,7 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
     val direction = LocalLayoutDirection.current
     val keyboard = WindowInsets.ime.getBottom(density)
     val cut = WindowInsets.displayCutout
-    val pad = Model.game && choices.showPad && !realPad && !Model.typing && !Board.open && !Model.tv
+    val pad = Model.game && !Model.second && choices.showPad && !realPad && !Model.typing && !Board.open && !Model.tv
     val strip = with(density) { STRIP.roundToPx() }
     val arrangement = Arrangement(
         pad,
@@ -241,7 +241,7 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
 private fun Tools(pad: Boolean, realPad: Boolean, size: Modifier) {
     val choices = Model.choices
     // With a real controller there is nothing to show.
-    if (!realPad) IconButton(Icons.PAD, "Gamepad", size, ground = if (pad) Look.soft else Color.Transparent) {
+    if (!realPad && !Model.second) IconButton(Icons.PAD, "Gamepad", size, ground = if (pad) Look.soft else Color.Transparent) {
         choices.showPad = !pad
         if (!pad) Model.game = true
     }
@@ -274,7 +274,7 @@ private fun TrackpadPage(pc: Pc, foot: Dp, leave: () -> Unit) = InInk(Look.onSky
             Spread.Center,
             Alignment.CenterHorizontally,
         ) {
-            val direct = Model.choices.direct
+            val direct = Model.direct
             // The picture is behind this then.
             if (!Model.zoomed) {
                 val fingers = Model.choices.fingers && Model.touches
@@ -445,18 +445,23 @@ private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, move: () -> Unit, lea
             }
             val (shown, count) = Model.displays
             if (count > 1) Pill("Screen ${shown + 1} of $count", wide) { Core.show((shown + 1) % count) }
+            if (Model.hasWindows) {
+                Pill(if (Model.oneWindow) "Show the whole screen" else "Only the window in front", wide) { Core.oneWindow(!Model.oneWindow) }
+            }
             if (Model.hears) MicrophoneSwitch()
-            val showsPad = Model.game && choices.showPad && !Model.tv
+            val showsPad = Model.game && !Model.second && choices.showPad && !Model.tv
             if (!Model.tv) {
                 val ways = listOf("Trackpad", "Mouse", "Fingers").take(if (Model.touches) 3 else 2)
-                val way = if (choices.fingers && Model.touches) 2 else if (choices.direct) 1 else 0
-                Choice("Touch", ways.mapIndexed { index, name -> index to name }, way) {
+                val way = if (choices.fingers && Model.touches) 2 else if (Model.direct) 1 else 0
+                Choice("Touch", ways.mapIndexed { index, name -> index to name }.drop(if (Model.second) 1 else 0), way) {
                     choices.fingers = it == 2
                     if (it != 2) choices.direct = it == 1
                 }
-                Switch("On-screen gamepad", "", Model.game && choices.showPad) {
-                    choices.showPad = it
-                    if (it) Model.game = true
+                if (!Model.second) {
+                    Switch("On-screen gamepad", "", Model.game && choices.showPad) {
+                        choices.showPad = it
+                        if (it) Model.game = true
+                    }
                 }
                 if (showsPad) {
                     Switch("Joysticks", "", choices.sticks) { choices.sticks = it }

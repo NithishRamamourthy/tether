@@ -112,28 +112,23 @@ fn open(shared: Arc<Shared>, gone: Arc<AtomicBool>) -> Result<AudioStream, Audio
     Ok(stream)
 }
 
-/// Compresses the microphone.
-struct Voice(NonNull<opusic_sys::OpusEncoder>);
+/// Compresses the microphone, or what this device plays.
+pub struct Voice(NonNull<opusic_sys::OpusEncoder>);
 
 // SAFETY: an encoder has no ties to the thread that made it, and `&mut` keeps others out.
 unsafe impl Send for Voice {}
 
 impl Voice {
-    fn new() -> Option<Self> {
+    /// `use_` is one of `OPUS_APPLICATION_…`.
+    pub fn new(use_: i32) -> Option<Self> {
         let mut error = 0;
-        // SAFETY: a valid rate and channel count. The pointer is a valid local.
-        let encoder = unsafe {
-            opusic_sys::opus_encoder_create(
-                SAMPLE_RATE as i32,
-                2,
-                opusic_sys::OPUS_APPLICATION_VOIP,
-                &mut error,
-            )
-        };
+        // SAFETY: a valid rate, channel count and use. The pointer is a valid local.
+        let encoder =
+            unsafe { opusic_sys::opus_encoder_create(SAMPLE_RATE as i32, 2, use_, &mut error) };
         NonNull::new(encoder).map(Self)
     }
 
-    fn encode(&mut self, slice: &[Sample]) -> Option<Vec<u8>> {
+    pub fn encode(&mut self, slice: &[Sample]) -> Option<Vec<u8>> {
         let mut out = vec![0; AudioPacket::MAX_SLICE];
         // SAFETY: the encoder is live, the slice has the stated number of frames of two samples,
         // and there is room for the stated number of bytes.
@@ -176,7 +171,7 @@ pub fn speak(shared: &Arc<Shared>) {
 }
 
 fn listen(shared: Arc<Shared>, gone: Arc<AtomicBool>) -> Result<AudioStream, AudioError> {
-    let mut voice = Voice::new();
+    let mut voice = Voice::new(opusic_sys::OPUS_APPLICATION_VOIP);
     let mut packets = SoundPackets::default();
     let mut waiting: Vec<Sample> = Vec::new();
     AudioStreamBuilder::new()?

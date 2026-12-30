@@ -20,6 +20,8 @@ const MAX_ADDRESSES: usize = 16;
 pub enum Kind {
     Laptop,
     Desktop,
+    Phone,
+    Tv,
 }
 
 impl Kind {
@@ -27,11 +29,13 @@ impl Kind {
         match self {
             Self::Laptop => "laptop",
             Self::Desktop => "desktop",
+            Self::Phone => "phone",
+            Self::Tv => "tv",
         }
     }
 
     pub fn parse(word: &str) -> Option<Self> {
-        [Self::Laptop, Self::Desktop]
+        [Self::Laptop, Self::Desktop, Self::Phone, Self::Tv]
             .into_iter()
             .find(|kind| kind.word() == word)
     }

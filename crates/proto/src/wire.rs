@@ -730,7 +730,12 @@ pub enum Control {
         touch: bool,
         /// The viewer's microphone.
         microphone: bool,
+        /// `OneWindow`.
+        windows: bool,
     },
+    /// Viewer to host: show only the window that is in front now, or the whole screen again. Host
+    /// to viewer: which of these it shows from now on.
+    OneWindow(bool),
     /// From a newer version. Ignore it.
     Unknown,
 }
@@ -799,9 +804,15 @@ impl Control {
             }
             Self::Show(index) => out.extend([11, *index]),
             Self::Look { hdr, sharp } => out.extend([12, u8::from(*hdr) | u8::from(*sharp) << 1]),
-            Self::Abilities { touch, microphone } => {
-                out.extend([13, u8::from(*touch) | u8::from(*microphone) << 1]);
+            Self::Abilities {
+                touch,
+                microphone,
+                windows,
+            } => {
+                let bits = [*touch, *microphone, *windows].map(u8::from);
+                out.extend([13, bits[0] | bits[1] << 1 | bits[2] << 2]);
             }
+            Self::OneWindow(on) => out.extend([14, u8::from(*on)]),
             Self::Unknown => out.push(0),
         }
         out
@@ -894,8 +905,10 @@ impl Control {
                 Self::Abilities {
                     touch: bits & 1 != 0,
                     microphone: bits & 2 != 0,
+                    windows: bits & 4 != 0,
                 }
             }
+            14 => Self::OneWindow(r.bool()?),
             _ => return Ok(Self::Unknown),
         };
         r.end()?;
@@ -1166,7 +1179,9 @@ mod tests {
             Control::Abilities {
                 touch: true,
                 microphone: false,
+                windows: true,
             },
+            Control::OneWindow(true),
             Control::Look {
                 hdr: false,
                 sharp: true,

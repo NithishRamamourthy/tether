@@ -13,6 +13,7 @@ pub enum Error {
     Lost,
     #[error("the other device sent something unexpected")]
     Protocol,
+    #[cfg(windows)]
     #[error("Windows: {0}")]
     Windows(#[from] windows::core::Error),
     #[error(transparent)]

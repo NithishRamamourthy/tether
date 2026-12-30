@@ -12,6 +12,7 @@
 
 mod error;
 pub mod fec;
+pub mod mouse;
 pub mod packet;
 pub mod wire;
 

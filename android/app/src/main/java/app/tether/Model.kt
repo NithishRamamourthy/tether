@@ -29,6 +29,10 @@ sealed interface Screen {
     data object Settings : Screen
     data object Controller : Screen
     data object MoveButtons : Screen
+
+    /** Pairs others with this device, and says what they may do here. */
+    data object Others : Screen
+    data class Remote(val tv: Pc) : Screen
     data class Play(val pc: Pc) : Screen
     data class Panel(val pc: Pc) : Screen
 }
@@ -51,6 +55,14 @@ class Choices(private val store: SharedPreferences) {
     var padSolid by number("pad-solid", 0.65f)
     var sound by flag("sound", true)
     var keepPicture by flag("picture", true)
+
+    /** Share the clipboard with the PC that is shown. See [Clip]. */
+    var clip by flag("clip", true)
+
+    /** When the last copy that went to a PC was made. */
+    var sentClip
+        get() = store.getLong("sent-clip", -1)
+        set(time) = store.edit { putLong("sent-clip", time) }
 
     /** Ask for the owner of the phone before anything else. See [Lock]. */
     var lock by flag("lock", true)
@@ -120,7 +132,28 @@ class Choices(private val store: SharedPreferences) {
         Core.know(id, all.joinToString(","))
     }
 
-    fun forget(id: String) = store.edit { remove("at.$id") }
+    fun forget(id: String) {
+        store.edit { for (name in listOf("at", "kind")) remove("$name.$id") }
+        letControl(id, false)
+    }
+
+    /** "laptop", "desktop", "phone" or "tv". Older versions on a PC do not tell. */
+    fun kind(id: String) = store.getString("kind.$id", null)
+
+    fun isA(id: String, kind: String) {
+        if (kind(id) != kind) store.edit { putString("kind.$id", kind) }
+    }
+
+    /** Those that may control this device. */
+    var control by mutableStateOf(store.getStringSet("control", null)?.toSet() ?: emptySet())
+        private set
+
+    fun letControl(id: String, on: Boolean) {
+        control = if (on) control + id else control - id
+        store.edit { putStringSet("control", control) }
+        Core.mayControl(control.joinToString(","))
+        Model.announce()
+    }
 
     private var lastState by mutableStateOf(store.getString("last", null))
 
@@ -168,14 +201,42 @@ object Model {
     lateinit var choices: Choices
         private set
     private lateinit var folder: File
+    private lateinit var app: Context
 
     var screen by mutableStateOf<Screen>(Screen.Home)
     var devices by mutableStateOf(listOf<Pc>())
         private set
 
+    /** Those that have a screen to show here. */
+    val pcs get() = devices.filter { choices.kind(it.id).let { kind -> kind != "phone" && kind != "tv" } }
+    val tvs get() = devices.filter { choices.kind(it.id) == "tv" }
+
+    /** Counts up when a device has paired with this one. */
+    var joins by mutableIntStateOf(0)
+        private set
+
+    /** How it goes with the device that this one is the remote of. */
+    var remote by mutableStateOf<Pair<String, String>?>(null)
+
+    /** The page is open on which others pair with this device. */
+    var open = false
+        set(value) {
+            field = value
+            announce()
+        }
+
+    /** Others see this device only while they can do something with it. */
+    fun announce() {
+        val seen = open || Showing.to != null || Hands.running != null && choices.control.isNotEmpty()
+        Core.announce(if (!seen) "" else if (tv) "tv" else "phone")
+    }
+
     /** The devices on this network that announce themselves, by id. */
     val found = mutableStateMapOf<String, Pc>()
     var pairing by mutableStateOf<Pairing>(Pairing.Idle)
+
+    /** What the found ones are, by id. */
+    val kinds = mutableMapOf<String, String>()
 
     /** The version of a paired PC, if it is newer than this app. */
     var newer by mutableStateOf<String?>(null)
@@ -192,6 +253,10 @@ object Model {
 
     /** The PC takes fingers and pens, and not only a mouse. */
     var touches by mutableStateOf(false)
+
+    /** The PC can show a single window, and does now. */
+    var hasWindows by mutableStateOf(false)
+    var oneWindow by mutableStateOf(false)
 
     /** The PC has a virtual microphone, which this device's can speak through. */
     var hears by mutableStateOf(false)
@@ -217,6 +282,9 @@ object Model {
     /** The PC shows a screen of its own here, beside the one that it has. */
     var second = false
         private set
+
+    /** A finger is where it touches. A monitor of one's own is touched like that anyway. */
+    val direct get() = choices.direct || second
     var typing by mutableStateOf(false)
     var panel by mutableStateOf(false)
 
@@ -268,17 +336,19 @@ object Model {
 
     /** Known to be asleep, or somewhere else, and not only not asked yet. */
     fun sleeps(pc: Pc?) = pc != null && pc.id !in found && awake[pc.id] == false
+    /** The PC waits to hear what was copied here. */
+    var onClip: () -> Unit = {}
     var onRumble: (pad: Int, large: Int, small: Int) -> Unit = { _, _, _ -> }
 
     val chosen: Pc?
-        get() = devices.find { it.id == choices.last } ?: devices.firstOrNull()
+        get() = pcs.run { find { it.id == choices.last } ?: firstOrNull() }
 
     private var started = false
 
     fun start(context: Context) {
         if (started) return
         started = true
-        val app = context.applicationContext
+        app = context.applicationContext
         folder = app.noBackupFilesDir
         tv = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
             app.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
@@ -299,6 +369,7 @@ object Model {
         if (problem != null) return
         readDevices()
         for (pc in devices) Core.know(pc.id, choices.addresses(pc.id).joinToString(","))
+        Core.mayControl(choices.control.joinToString(","))
         val main = Handler(Looper.getMainLooper())
         thread(name = "news", isDaemon = true) {
             while (true) {
@@ -319,20 +390,33 @@ object Model {
         when (news[0]) {
             "found" -> {
                 found[news[1]] = Pc(news[1], news[2])
+                news.getOrNull(5)?.ifEmpty { null }?.let { kinds[news[1]] = it }
                 if (devices.any { it.id == news[1] }) {
                     choices.seenAt(news[1], news[3].split(','))
                     news.getOrNull(4)?.ifEmpty { null }?.let { newer = it }
+                    news.getOrNull(5)?.ifEmpty { null }?.let { choices.isA(news[1], it) }
                 }
             }
             "lost" -> found.remove(news[1])
             "paired" -> {
                 choices.seenAt(news[1], news[3].split(','))
-                choices.last = news[1]
+                kinds[news[1]]?.let { choices.isA(news[1], it) }
                 readDevices()
+                if (pcs.any { it.id == news[1] }) choices.last = news[1]
                 pairing = Pairing.Idle
                 problem = null
                 if (screen == Screen.Pair) screen = Screen.Home
             }
+            // Somebody has typed the digits that this device showed, so they are to control it.
+            "joined" -> {
+                if (choices.kind(news[1]) == null) choices.isA(news[1], kinds[news[1]] ?: "phone")
+                choices.letControl(news[1], true)
+                readDevices()
+                joins++
+            }
+            "remote" -> remote = news[1] to news[2]
+            "hand" -> Hands.running?.take(news.drop(1))
+            "draw", "hear", "watched" -> Showing.take(news)
             "unpaired" -> pairing = Pairing.Failed(sentence(news[1]))
             "connected" -> {
                 choices.seenAt(news[1], news[3].split(','))
@@ -352,9 +436,16 @@ object Model {
             "panel-state" -> PanelModel.state(news[1], news.getOrElse(2) { "" })
             "size" -> picture = news[1].toInt() to news[2].toInt()
             "displays" -> displays = news[1].toInt() to news[2].toInt()
+            "clip" -> if (screen is Screen.Play) onClip()
+            // A text may hold anything.
+            "clip-text" -> Clip.arrived(app, news.drop(1).joinToString(Core.SEPARATOR.toString()))
+            "clip-picture" -> Clip.arrived(app, File(news[1]))
+            "clip-long" -> Clip.tooLong(app)
+            "one-window" -> oneWindow = news[1] == "1"
             "abilities" -> {
                 touches = news[1] == "1"
                 hears = news[2] == "1"
+                hasWindows = news[3] == "1"
                 // After a pause the connection is a new one.
                 if (speaks) Core.speak(hears)
             }
@@ -397,6 +488,8 @@ object Model {
         displays = 0 to 1
         touches = false
         hears = false
+        hasWindows = false
+        oneWindow = false
         speaks = false
         zoomed = false
         typing = false

@@ -12,7 +12,8 @@
 
 use crate::panel::{Button, Opened, Place};
 use crate::window::{self, Window};
-use crate::{Viewer, drops, lock};
+use crate::{Viewer, lock};
+use clipboard::drops;
 use input::TAG;
 use input::keys::{self, modifier};
 use media::Size;
@@ -795,6 +796,9 @@ impl Controls {
                 VK_Z => self.toggle_mouse(),
                 VK_S => self.toggle_panel(),
                 VK_D => self.viewer.next_display(),
+                VK_O if self.viewer.has_windows.load(Relaxed) => {
+                    self.viewer.change_window.notify_one();
+                }
                 VK_X => {
                     self.send(InputEvent::ReleaseAll);
                     window::toggle_fullscreen(self.window);

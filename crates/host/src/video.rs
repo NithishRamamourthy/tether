@@ -33,6 +33,7 @@ const SHUT_OUT_LIMIT: Duration = Duration::from_millis(1500);
 const SHUT_OUT: &str = "The other device is locked or asks for permission. To see that too, turn \
                         on \"Reach this device before sign-in\" there.";
 
+const WINDOW_GONE: &str = "That window was closed, so you see the whole screen again.";
 const NO_LOOK: &str = "The other device's graphics card cannot make this picture sharper or HDR. You see \
                        the usual one.";
 
@@ -63,7 +64,10 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             Err(error) => error,
         };
         if matches!(error, HostError::Media(MediaError::WindowGone)) {
-            return Err(error);
+            shared.show_one_window(false);
+            let _ = say.send(Control::OneWindow(false));
+            let _ = say.send(Control::Notice(WINDOW_GONE.into()));
+            continue;
         }
         if is_denied(&error) && desktop::is_out_of_reach() {
             // That can last, and ends without us.
@@ -152,7 +156,7 @@ fn stream(
     }
     let mut place = desktop.place();
     desktop::news(&format!("showing {place}"));
-    let chosen = shared.chosen();
+    let chosen = (shared.chosen(), shared.window());
     // Others may view the same display.
     let wanted_look = shared.look();
     let mut view = shared.view(wanted_look.hdr)?;
@@ -182,7 +186,7 @@ fn stream(
     let mut keyframe_at: Option<Instant> = None;
 
     while !shared.stopping() {
-        if shared.chosen() != chosen || shared.look() != wanted_look {
+        if (shared.chosen(), shared.window()) != chosen || shared.look() != wanted_look {
             return Ok(End::Moved);
         }
         if !desktop.follow() {

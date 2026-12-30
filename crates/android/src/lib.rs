@@ -13,8 +13,11 @@
 
 mod app;
 mod bridge;
+mod encoder;
+mod others;
 mod panel;
 mod play;
+mod shown;
 mod sound;
 mod video;
 
