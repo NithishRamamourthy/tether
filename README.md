@@ -309,8 +309,8 @@ Delay from capturing a frame on one machine to showing it on the other, over Wi-
 
 | Direction | Median | 95% of frames within |
 |---|---|---|
-| Laptop (Core i7-13700H, Iris Xe) to PC | 9.2 ms | 15.5 ms |
-| PC (Ryzen 7 9800X3D, RX 9070 XT) to laptop | 4.8 ms | 8.2 ms |
+| Laptop with Intel graphics to PC | 9.2 ms | 15.5 ms |
+| PC with an AMD graphics card to laptop | 4.8 ms | 8.2 ms |
 
 Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not been measured yet. More in [docs/benchmarks](docs/benchmarks/README.md).
 

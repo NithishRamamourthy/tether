@@ -7,14 +7,14 @@ throughput  280.0 fps
 late        7 frames started over 1 ms behind schedule
 packets     49.2 KB average, 196.1 KB largest, 110.1 Mbit/s at 280 fps
 encode ms   p50 2.14  p95 2.38  p99 2.60  max 8.51
-written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.h265
+written to  encode_stats.h265
 [D3D11VA @ 0000022348bcae00] AMF via D3D11.
 hevc_amf on AMD Radeon RX 9070 XT: 2560x1440 at 280 fps, 100.0 Mbit/s, unpaced
 frames      1120 (1 keyframes) in 2.61 s
 throughput  429.6 fps
 packets     49.0 KB average, 196.1 KB largest, 109.8 Mbit/s at 280 fps
 encode ms   p50 2.14  p95 2.38  p99 2.58  max 5.22
-written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.h265
+written to  encode_stats.h265
 ==== loopback hevc immediate 
 [D3D11VA @ 000001a397c5c680] AMF via D3D11.
 Loopback latency benchmark
@@ -87,14 +87,14 @@ throughput  280.0 fps
 late        4 frames started over 1 ms behind schedule
 packets     48.1 KB average, 125.9 KB largest, 107.8 Mbit/s at 280 fps
 encode ms   p50 2.30  p95 2.80  p99 2.87  max 6.12
-written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.obu
+written to  encode_stats.obu
 [D3D11VA @ 000001ca9b53b7c0] AMF via D3D11.
 av1_amf on AMD Radeon RX 9070 XT: 2560x1440 at 280 fps, 100.0 Mbit/s, unpaced
 frames      1120 (1 keyframes) in 2.85 s
 throughput  392.4 fps
 packets     48.1 KB average, 125.9 KB largest, 107.7 Mbit/s at 280 fps
 encode ms   p50 2.32  p95 2.80  p99 2.92  max 6.03
-written to  C:\Users\nithi\AppData\Local\Temp\encode_stats.obu
+written to  encode_stats.obu
 ==== loopback av1 immediate 
 [D3D11VA @ 000001b559f99e00] AMF via D3D11.
 Loopback latency benchmark
