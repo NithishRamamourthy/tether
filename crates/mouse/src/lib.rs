@@ -1,24 +1,29 @@
-//! One mouse and keyboard for two paired computers. The pointer leaves one desktop at the edge and
+//! One mouse and keyboard for paired computers. The pointer leaves one desktop at the edge and
 //! arrives on the other, and the keyboard goes along. No picture is sent.
+//!
+//! Several others may stand around one computer, one at each side. See [`desk`].
 //!
 //! Nothing here logs or stores what is typed.
 
 mod desk;
+mod field;
 mod hands;
 mod layout;
-mod wire;
+mod pads;
 
-pub use layout::Side;
+pub use proto::mouse::Side;
 
 use desk::{Desk, Order, lock};
 use net::Mouse;
-use std::sync::Arc;
+use pads::Guests;
+use proto::mouse::Message;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{interval, timeout};
-use wire::Message;
 
 /// Often enough to notice soon that the other computer is gone: our hands may be working there.
 const ALIVE_INTERVAL: Duration = Duration::from_millis(300);
@@ -32,6 +37,11 @@ pub struct Options {
     pub push: bool,
     /// Do not leave a game that fills the screen.
     pub stay_in_games: bool,
+    /// Files that are dragged against the edge can be let go there, and pasted on the other
+    /// computer. Needs a shared clipboard.
+    pub files: bool,
+    /// Gamepads go along with the mouse.
+    pub pads: bool,
 }
 
 /// How it is going.
@@ -63,10 +73,11 @@ pub enum End {
     Failed(windows::core::Error),
 }
 
-/// The two threads. Gives the mouse back to this computer when dropped.
+/// The threads. Gives the mouse back to this computer when dropped.
 struct Threads {
     desk: Arc<Desk>,
     hands: u32,
+    ended: Arc<AtomicBool>,
     all: Vec<JoinHandle<()>>,
 }
 
@@ -83,12 +94,18 @@ impl Threads {
         let mut threads = Self {
             desk: desk.clone(),
             hands: thread,
+            ended: Arc::default(),
             all: vec![hands],
         };
         let apply = std::thread::Builder::new().name("other hands".into());
         threads.all.push(apply.spawn({
             let desk = desk.clone();
             move || desk::apply(&desk, &orders)
+        })?);
+        let pads = std::thread::Builder::new().name("own gamepads".into());
+        threads.all.push(pads.spawn({
+            let (desk, ended) = (desk.clone(), threads.ended.clone());
+            move || pads::watch(&desk, &ended)
         })?);
         Ok(threads)
     }
@@ -97,9 +114,43 @@ impl Threads {
 impl Drop for Threads {
     fn drop(&mut self) {
         self.desk.order(Order::End);
+        self.ended.store(true, Relaxed);
         hands::end(self.hands);
         for thread in self.all.drain(..) {
             let _ = thread.join();
+        }
+    }
+}
+
+/// What everybody who shares the mouse of this computer has in common. It works only while there is
+/// somebody.
+#[derive(Default)]
+pub struct Table(Mutex<Weak<Threads>>);
+
+impl Table {
+    fn sit_down(&self) -> windows::core::Result<Arc<Threads>> {
+        let mut table = lock(&self.0);
+        if let Some(threads) = table.upgrade() {
+            return Ok(threads);
+        }
+        let (desk, orders) = Desk::new();
+        // Starting and ending take a few milliseconds.
+        let threads = Arc::new(Threads::start(&desk, orders)?);
+        *table = Arc::downgrade(&threads);
+        Ok(threads)
+    }
+}
+
+/// The place of one other computer, which is free again afterwards.
+struct Seat {
+    threads: Option<Arc<Threads>>,
+    number: u32,
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        if let Some(threads) = &self.threads {
+            threads.desk.leave(self.number);
         }
     }
 }
@@ -110,6 +161,7 @@ impl Drop for Threads {
 /// has to know. `options` is asked again and again, so that a change counts at once. Dropping the
 /// future ends it as well.
 pub async fn run(
+    table: &Table,
     link: Mouse,
     place: Option<Side>,
     options: impl Fn() -> Options,
@@ -120,17 +172,21 @@ pub async fn run(
     // Whatever happens below, the other side must not wait for the silence.
     let _close = CloseOnDrop(connection.clone());
     let (to_other, mut outgoing) = unbounded_channel();
-    let (desk, orders) = Desk::new(options(), to_other);
-    // Starting and ending take a few milliseconds.
-    let threads = match Threads::start(&desk, orders) {
+    let threads = match table.sit_down() {
         Ok(threads) => threads,
         Err(error) => return End::Failed(error),
     };
-    let put = |side: Side| {
-        lock(&desk.state).neighbour = Some(side.opposite());
-        desk.tell(Message::Neighbour(side));
-        desk.changed.notify_one();
+    let desk = threads.desk.clone();
+    let name = link.device.name.clone();
+    let alive = to_other.clone();
+    let number = desk.join(name, options(), to_other, Some(connection.clone()));
+    let mut seat = Seat {
+        threads: Some(threads),
+        number,
     };
+    let mut news = desk.news();
+    let mut guests = Guests::new(connection.clone());
+    let put = |side: Side| desk.place(number, side.opposite(), true);
     if let Some(side) = place {
         put(side);
     }
@@ -143,7 +199,7 @@ pub async fn run(
     let mut batch = Vec::with_capacity(BATCH);
     let mut bytes = Vec::with_capacity(BATCH * Message::LEN);
     let end = loop {
-        let now = desk.now();
+        let now = desk.now(number);
         if told != Some(now) {
             told = Some(now);
             tell(now);
@@ -172,12 +228,17 @@ pub async fn run(
                 }
             }
             message = incoming.recv() => match message {
-                Some(message) => desk.order(Order::Do(message)),
+                Some(message) => desk.order(Order::Do(number, message)),
                 None => break ended(&connection),
             },
-            () = desk.changed.notified() => {}
+            Ok(()) = news.changed() => {}
+            Ok(packet) = connection.read_datagram() => {
+                if let Some(motors) = guests.hear(&packet, options().pads) {
+                    desk.motors_are(number, motors);
+                }
+            }
             request = requests.recv() => match request {
-                Some(Request::Pause(paused)) => desk.pause(paused, true),
+                Some(Request::Pause(paused)) => desk.pause(paused, None),
                 Some(Request::Place(side)) => put(side),
                 Some(Request::Stop) | None => {
                     connection.close(STOPPED.into(), b"");
@@ -185,13 +246,16 @@ pub async fn run(
                 }
             },
             _ = beat.tick() => {
-                desk.tell(Message::Alive);
-                lock(&desk.state).options = options();
+                let _ = alive.send(Message::Alive);
+                guests.look();
+                desk.options_are(number, options());
             }
         }
     };
     drop(reader);
-    let _ = tokio::task::spawn_blocking(move || drop(threads)).await;
+    desk.leave(number);
+    let threads = seat.threads.take();
+    let _ = tokio::task::spawn_blocking(move || drop((guests, threads))).await;
     end
 }
 
@@ -238,5 +302,24 @@ struct CloseOnDrop(net::Connection);
 impl Drop for CloseOnDrop {
     fn drop(&mut self) {
         self.0.close(BROKEN.into(), b"");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_share_the_same_threads_which_end_with_the_last() {
+        let table = Table::default();
+        let one = table.sit_down().unwrap();
+        let two = table.sit_down().unwrap();
+        assert!(Arc::ptr_eq(&one, &two));
+        let old = Arc::downgrade(&one.desk);
+        drop(one);
+        assert!(old.upgrade().is_some());
+        drop(two);
+        assert!(old.upgrade().is_none(), "a thread still runs");
+        assert!(table.sit_down().is_ok());
     }
 }

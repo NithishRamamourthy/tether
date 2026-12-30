@@ -1,7 +1,7 @@
 //! Desktop Duplication capture.
 
 use crate::rotate::Rotator;
-use crate::{CapturedFrame, FrameTimes, Gpu, MediaError, Result, Size, clock};
+use crate::{CapturedFrame, FrameTimes, Gpu, MediaError, Result, Size, clock, gpu};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -34,6 +34,9 @@ pub struct Capturer {
     /// Of the upright image.
     size: Size,
     refresh_hz: u32,
+    /// Whether HDR is wanted, for when the display has it.
+    wants_hdr: bool,
+    hdr: bool,
     next_id: u64,
 }
 
@@ -48,6 +51,7 @@ struct Opened {
     rotator: Option<Rotator>,
     size: Size,
     refresh_hz: u32,
+    hdr: bool,
 }
 
 enum Acquired {
@@ -64,15 +68,17 @@ impl Capturer {
     /// same display fails until the first is dropped.
     pub fn new(gpu: &Gpu) -> Result<Self> {
         let display = DisplayId::of(&gpu.output)?;
-        let opened = open(&gpu.device, &gpu.output)?;
+        let opened = open(&gpu.device, &gpu.output, false)?;
         Ok(Self {
-            texture: create_texture(&gpu.device, opened.size)?,
+            texture: create_texture(&gpu.device, opened.size, false)?,
             gpu: gpu.clone(),
             display,
             duplication: Some(opened.duplication),
             rotator: opened.rotator,
             size: opened.size,
             refresh_hz: opened.refresh_hz,
+            wants_hdr: false,
+            hdr: false,
             next_id: 0,
         })
     }
@@ -84,6 +90,17 @@ impl Capturer {
     /// The display's refresh rate, rounded to whole hertz.
     pub fn refresh_hz(&self) -> u32 {
         self.refresh_hz
+    }
+
+    /// Whether HDR frames are welcome. If that makes a difference, `Resized` comes next.
+    pub fn want_hdr(&mut self, wants: bool) {
+        if self.wants_hdr != wants {
+            self.wants_hdr = wants;
+            // A display that shows HDR later revokes access, and is then opened again anyway.
+            if self.hdr || self.display.find().is_ok_and(|output| gpu::is_hdr(&output)) {
+                self.duplication = None;
+            }
+        }
     }
 
     /// Whether Windows denies access now, as while it is locked or asks for permission.
@@ -131,11 +148,12 @@ impl Capturer {
 
     /// Duplicates the display again. Returns the new size if it changed.
     fn reopen(&mut self) -> Result<Option<Size>> {
-        let opened = open(&self.gpu.device, &self.display.find()?)?;
-        let resized = opened.size != self.size;
+        let opened = open(&self.gpu.device, &self.display.find()?, self.wants_hdr)?;
+        let resized = (opened.size, opened.hdr) != (self.size, self.hdr);
         if resized {
-            self.texture = create_texture(&self.gpu.device, opened.size)?;
+            self.texture = create_texture(&self.gpu.device, opened.size, opened.hdr)?;
             self.size = opened.size;
+            self.hdr = opened.hdr;
         }
         self.rotator = opened.rotator;
         if opened.refresh_hz != self.refresh_hz {
@@ -184,6 +202,7 @@ impl Capturer {
         Ok(Acquired::Frame(CapturedFrame {
             texture: self.texture.clone(),
             size: self.size,
+            hdr: self.hdr,
             id,
             times: FrameTimes {
                 composed: clock::from_qpc(info.LastPresentTime),
@@ -207,12 +226,17 @@ impl Capturer {
             None => self.size,
         };
         // `CopyResource` fails silently on a mismatch, so check first.
-        if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+        if desc.Format != pixel_format(self.hdr)
             || (desc.Width, desc.Height) != (expected.width, expected.height)
         {
             return Err(MediaError::Unsupported(format!(
-                "desktop image is {}x{} format {}, expected {}x{} BGRA8",
-                desc.Width, desc.Height, desc.Format.0, expected.width, expected.height
+                "desktop image is {}x{} format {}, expected {}x{} format {}",
+                desc.Width,
+                desc.Height,
+                desc.Format.0,
+                expected.width,
+                expected.height,
+                pixel_format(self.hdr).0,
             )));
         }
         if let Some(rotator) = &self.rotator {
@@ -262,10 +286,21 @@ impl DisplayId {
     }
 }
 
-fn open(device: &ID3D11Device, output: &IDXGIOutput1) -> Result<Opened> {
-    // `DuplicateOutput` converts HDR desktops to BGRA8; `DuplicateOutput1` would not.
+fn open(device: &ID3D11Device, output: &IDXGIOutput1, wants_hdr: bool) -> Result<Opened> {
+    // `DuplicateOutput` converts HDR desktops to BGRA8; `DuplicateOutput1` does not.
     // SAFETY: the device and output are live COM objects.
-    let duplication = unsafe { output.DuplicateOutput(device)? };
+    let with_hdr = (wants_hdr && gpu::is_hdr(output))
+        .then(|| unsafe {
+            let output: IDXGIOutput5 = output.cast()?;
+            output.DuplicateOutput1(device, 0, &[pixel_format(true)])
+        })
+        .and_then(windows::core::Result::ok);
+    let hdr = with_hdr.is_some();
+    let duplication = match with_hdr {
+        Some(duplication) => duplication,
+        // SAFETY: as above.
+        None => unsafe { output.DuplicateOutput(device)? },
+    };
     // SAFETY: plain COM call on a live duplication.
     let desc = unsafe { duplication.GetDesc() };
     // Windows hands over the image before rotating it, so it would arrive sideways.
@@ -289,16 +324,29 @@ fn open(device: &ID3D11Device, output: &IDXGIOutput1) -> Result<Opened> {
         rotator,
         size,
         refresh_hz: rounded_hz(desc.ModeDesc.RefreshRate),
+        hdr,
     })
 }
 
-pub(crate) fn create_texture(device: &ID3D11Device, size: Size) -> Result<ID3D11Texture2D> {
+fn pixel_format(hdr: bool) -> DXGI_FORMAT {
+    if hdr {
+        DXGI_FORMAT_R16G16B16A16_FLOAT
+    } else {
+        DXGI_FORMAT_B8G8R8A8_UNORM
+    }
+}
+
+pub(crate) fn create_texture(
+    device: &ID3D11Device,
+    size: Size,
+    hdr: bool,
+) -> Result<ID3D11Texture2D> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: size.width,
         Height: size.height,
         MipLevels: 1,
         ArraySize: 1,
-        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        Format: pixel_format(hdr),
         SampleDesc: DXGI_SAMPLE_DESC {
             Count: 1,
             Quality: 0,

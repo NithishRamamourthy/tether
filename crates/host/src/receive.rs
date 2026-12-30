@@ -2,12 +2,13 @@
 
 use crate::Result;
 use crate::desktop::Follower;
+use crate::hearing::Hearing;
 use crate::shared::{Shared, lock};
 use crate::window::Gate;
 use input::{Inbox, Injector, Pads};
 use net::media::MediaReceiver;
 use proto::packet::Kind;
-use proto::wire::{Control, InputEvent, InputPacket, Report, Shift};
+use proto::wire::{AudioPacket, Control, InputEvent, InputPacket, Report, Shift};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -28,8 +29,9 @@ pub fn run(
     let mut pads = Pads::new(move |message| {
         let _ = say.send(message);
     });
-    let mut gate = shared.shown.window.map(Gate::new);
+    let mut gate: Option<Gate> = None;
     let mut desktop = Follower::default();
+    let mut hearing = Hearing::default();
     while !shared.stopping() {
         let Some(packet) = receiver.receive()? else {
             if shared.silence().is_some_and(|t| t > RELEASE_AFTER) {
@@ -40,10 +42,17 @@ pub fn run(
             continue;
         };
         shared.heard_now();
+        injector.go_on();
         pads.let_go(false);
         // The peer is paired, but a malformed message is still only ignored.
         match packet.kind {
+            Kind::Audio if !shared.options.view_only => {
+                if let Ok(packet) = AudioPacket::parse(packet.payload) {
+                    hearing.push(&packet);
+                }
+            }
             Kind::Report => {
+                hearing.check();
                 if let Ok(report) = Report::parse(packet.payload) {
                     shared.reported(&report);
                     shared.send_status();
@@ -61,12 +70,16 @@ pub fn run(
                     && let Some(display) = *lock(&shared.display)
                 {
                     desktop.follow();
+                    let window = shared.window();
+                    if gate.as_ref().map(Gate::window) != window {
+                        gate = window.map(Gate::new);
+                    }
                     for &event in inbox.accept(&packet) {
                         match event {
                             _ if shared.options.view_only => {}
+                            InputEvent::Pad { pad, change } => pads.apply(pad, change),
                             // What would land elsewhere is dropped.
                             _ if gate.as_mut().is_some_and(|g| !g.lets(event, display)) => {}
-                            InputEvent::Pad { pad, change } => pads.apply(pad, change),
                             _ => injector.apply(event, display),
                         }
                     }

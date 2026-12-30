@@ -6,6 +6,7 @@ use crate::clock::{self, Ns};
 use crate::keep_up::KeepUp;
 use crate::lock;
 use crate::order::Outbox;
+use crate::outgoing::SoundPackets;
 use crate::simulate::{Incoming, Simulation};
 use crate::sync::HostClock;
 use net::Result;
@@ -100,6 +101,13 @@ impl Link {
         }
     }
 
+    /// Sends a slice of this side's microphone.
+    pub fn speak(&self, packets: &mut SoundPackets, current: Vec<u8>, time: Ns) {
+        if !self.paused.load(Relaxed) {
+            packets.send_with(&self.sender, current, time);
+        }
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Relaxed);
     }
@@ -110,6 +118,10 @@ impl Link {
         // The host needs a moment to answer.
         self.heard.store(clock::now(), Relaxed);
         self.paused.store(paused, Relaxed);
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.stop.load(Relaxed)
     }
 
     pub fn silence(&self) -> Duration {

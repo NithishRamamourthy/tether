@@ -8,6 +8,7 @@ use crate::capture::{CaptureEvent, Capturer};
 use crate::clock;
 use crate::window::{Window, WindowCapturer};
 use crate::{CapturedFrame, Display, FrameTimes, Gpu, MediaError, Result, Size};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ trait Source: Send {
     fn is_shut_out(&self) -> bool {
         false
     }
+    fn want_hdr(&mut self, _wants: bool) {}
 }
 
 enum Event<F> {
@@ -51,6 +53,12 @@ impl Source for Capture {
     fn is_shut_out(&self) -> bool {
         matches!(self, Self::Display(capturer) if capturer.is_shut_out())
     }
+
+    fn want_hdr(&mut self, wants: bool) {
+        if let Self::Display(capturer) = self {
+            capturer.want_hdr(wants);
+        }
+    }
 }
 
 struct Hub<S: Source> {
@@ -58,6 +66,8 @@ struct Hub<S: Source> {
     source: Mutex<Option<S>>,
     state: Mutex<State<S::Frame>>,
     news: Condvar,
+    /// How many viewers cannot show HDR. While there are any, nobody gets it.
+    without_hdr: AtomicU32,
 }
 
 struct State<F> {
@@ -104,6 +114,7 @@ impl<S: Source> Hub<S> {
                 sizes: 0,
             }),
             news: Condvar::new(),
+            without_hdr: AtomicU32::new(0),
         }
     }
 
@@ -153,7 +164,10 @@ impl<S: Source> Hub<S> {
     fn capture(&self, timeout: Duration) -> Result<()> {
         let mut source = lock(&self.source);
         let event = match source.as_mut() {
-            Some(source) => source.next(timeout),
+            Some(source) => {
+                source.want_hdr(self.without_hdr.load(Relaxed) == 0);
+                source.next(timeout)
+            }
             None => Err(MediaError::DisplayGone),
         };
         lock(&self.state).shut_out = source.as_ref().is_some_and(S::is_shut_out);
@@ -210,12 +224,14 @@ pub struct View {
     screen: Option<Arc<Screen>>,
     seen: Seen,
     size: Size,
+    hdr: bool,
 }
 
 impl View {
-    /// Joins those who already view `display`, or begins to capture it.
-    pub fn of(display: &Display) -> Result<Self> {
-        Self::join(Picture::Display(display.name()), || {
+    /// Joins those who already view `display`, or begins to capture it. Without `hdr`, frames that
+    /// are HDR may still come for a moment, because the others could show it so far.
+    pub fn of(display: &Display, hdr: bool) -> Result<Self> {
+        Self::join(Picture::Display(display.name()), hdr, || {
             let gpu = Gpu::of(display)?;
             let capturer = Capturer::new(&gpu)?;
             let (size, hz) = (capturer.size(), capturer.refresh_hz());
@@ -225,7 +241,7 @@ impl View {
 
     /// The same for a single window.
     pub fn of_window(window: Window) -> Result<Self> {
-        Self::join(Picture::Window(window), || {
+        Self::join(Picture::Window(window), false, || {
             let display = window.display().ok_or(MediaError::WindowGone)?;
             let gpu = Gpu::of(&display)?;
             let capturer = WindowCapturer::new(&gpu, window)?;
@@ -236,6 +252,7 @@ impl View {
 
     fn join(
         picture: Picture,
+        hdr: bool,
         open: impl FnOnce() -> Result<(Gpu, Capture, Size, u32)>,
     ) -> Result<Self> {
         let mut screens = lock(&SCREENS);
@@ -261,6 +278,9 @@ impl View {
                 screen
             }
         };
+        if !hdr {
+            screen.hub.without_hdr.fetch_add(1, Relaxed);
+        }
         let (size, sizes) = {
             let state = lock(&screen.hub.state);
             (state.size, state.sizes)
@@ -269,6 +289,7 @@ impl View {
             screen: Some(screen),
             seen: Seen { number: 0, sizes },
             size,
+            hdr,
         })
     }
 
@@ -329,6 +350,9 @@ impl View {
 impl Drop for View {
     fn drop(&mut self) {
         let _screens = lock(&SCREENS);
+        if !self.hdr {
+            self.screen().hub.without_hdr.fetch_sub(1, Relaxed);
+        }
         self.screen = None;
     }
 }

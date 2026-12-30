@@ -3,6 +3,7 @@
 use crate::clock::{self, Ns};
 use crate::overlay::Overlay;
 use crate::{DecodedFrame, Gpu, MediaError, Result, Size};
+use std::cell::OnceCell;
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
@@ -32,6 +33,10 @@ pub struct Presenter {
     renderer: Renderer,
     hwnd: HWND,
     size: Size,
+    /// Whether the window shows HDR now.
+    hdr: bool,
+    /// Whether its display can. Asked anew when the window's size changes.
+    can_hdr: Option<bool>,
     flags: DXGI_SWAP_CHAIN_FLAG,
     tearing: bool,
     /// Set in V-sync mode only.
@@ -92,6 +97,8 @@ impl Presenter {
                     width: desc.Width,
                     height: desc.Height,
                 },
+                hdr: false,
+                can_hdr: None,
                 flags,
                 tearing,
                 vsync,
@@ -131,13 +138,14 @@ impl Presenter {
         if !self.ready(VSYNC_TIMEOUT) {
             return Ok(None);
         }
-        let target = self.target_for(size)?;
+        let hdr = frame.is_some_and(|frame| frame.hdr) && self.can_hdr();
+        let target = self.target_for(size, hdr)?;
         match frame {
-            Some(frame) => self.renderer.draw(frame, &target, size)?,
+            Some(frame) => self.renderer.draw(frame, &target, size, hdr)?,
             None => self.renderer.clear(&target),
         }
         if let Some(overlay) = overlay {
-            self.renderer.draw_overlay(overlay, &target);
+            self.renderer.draw_overlay(overlay, &target, hdr);
         }
         let (interval, flags) = match (&self.vsync, self.tearing) {
             (Some(_), _) => (1, DXGI_PRESENT(0)),
@@ -153,22 +161,47 @@ impl Presenter {
         Ok(Some(presented))
     }
 
-    /// The back buffer, resized first if the window has changed.
-    fn target_for(&mut self, size: Size) -> Result<ID3D11RenderTargetView> {
-        if size != self.size {
+    fn can_hdr(&mut self) -> bool {
+        *self.can_hdr.get_or_insert_with(|| {
+            // SAFETY: a live swapchain.
+            let output = unsafe { self.swapchain.GetContainingOutput() };
+            output
+                .and_then(|output| output.cast())
+                .is_ok_and(|output| crate::gpu::is_hdr(&output))
+        })
+    }
+
+    /// The back buffer, changed first if the window or the kind of picture has changed.
+    fn target_for(&mut self, size: Size, hdr: bool) -> Result<ID3D11RenderTargetView> {
+        if (size, hdr) != (self.size, self.hdr) {
             self.target = None;
+            let (format, colors) = if hdr {
+                (
+                    DXGI_FORMAT_R10G10B10A2_UNORM,
+                    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
+                )
+            } else {
+                (
+                    DXGI_FORMAT_B8G8R8A8_UNORM,
+                    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+                )
+            };
             // SAFETY: the only view of the buffers was just released, and `draw` leaves none
             // bound to the context. The flags must match those used at creation.
             unsafe {
-                self.swapchain.ResizeBuffers(
-                    0,
-                    size.width,
-                    size.height,
-                    DXGI_FORMAT_UNKNOWN,
-                    self.flags,
-                )?;
+                self.swapchain
+                    .ResizeBuffers(0, size.width, size.height, format, self.flags)?;
+                if hdr != self.hdr {
+                    self.swapchain
+                        .cast::<IDXGISwapChain3>()?
+                        .SetColorSpace1(colors)?;
+                }
+            }
+            if size != self.size {
+                self.can_hdr = None;
             }
             self.size = size;
+            self.hdr = hdr;
         }
         if let Some(target) = &self.target {
             return Ok(target.clone());
@@ -253,7 +286,24 @@ struct Placement {
     texture_size: [f32; 2],
 }
 
-/// Converts NV12 frames to RGB in any render target.
+/// Matches the second constant buffer in present.hlsl.
+#[repr(C)]
+struct Kind {
+    half_size: [i32; 2],
+    sharp: u32,
+    hdr: u32,
+    hdr_target: u32,
+    unused: [i32; 3],
+}
+
+/// For HDR, and for colours in the full resolution. Made when the first such picture comes.
+struct LookShaders {
+    pixel: ID3D11PixelShader,
+    overlay_pixel: ID3D11PixelShader,
+    kind: ID3D11Buffer,
+}
+
+/// Converts NV12 and P010 frames to RGB in any render target.
 struct Renderer {
     gpu: Gpu,
     vertex: ID3D11VertexShader,
@@ -264,6 +314,7 @@ struct Renderer {
     overlay_vertex: ID3D11VertexShader,
     overlay_pixel: ID3D11PixelShader,
     blend: ID3D11BlendState,
+    look: OnceCell<LookShaders>,
 }
 
 impl Renderer {
@@ -306,7 +357,40 @@ impl Renderer {
             overlay_vertex: created(overlay_vertex)?,
             overlay_pixel: created(overlay_pixel)?,
             blend: created(blend)?,
+            look: OnceCell::new(),
         })
+    }
+
+    fn look(&self) -> Result<&LookShaders> {
+        if let Some(look) = self.look.get() {
+            return Ok(look);
+        }
+        let shader = |entry| {
+            let code = compile(entry, s!("ps_5_0"))?;
+            let mut shader = None;
+            // SAFETY: a compiled pixel shader and a valid out-parameter.
+            unsafe {
+                self.gpu
+                    .device
+                    .CreatePixelShader(&code, None, Some(&mut shader))?;
+            }
+            created(shader)
+        };
+        let desc = D3D11_BUFFER_DESC {
+            ByteWidth: size_of::<Kind>() as u32,
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+            ..Default::default()
+        };
+        let mut kind = None;
+        // SAFETY: a valid descriptor and out-parameter.
+        unsafe { self.gpu.device.CreateBuffer(&desc, None, Some(&mut kind))? };
+        let look = LookShaders {
+            pixel: shader(s!("ps_look"))?,
+            overlay_pixel: shader(s!("ps_overlay_hdr"))?,
+            kind: created(kind)?,
+        };
+        Ok(self.look.get_or_init(|| look))
     }
 
     fn target_view(&self, texture: &ID3D11Texture2D) -> Result<ID3D11RenderTargetView> {
@@ -351,9 +435,28 @@ impl Renderer {
         frame: &DecodedFrame,
         target: &ID3D11RenderTargetView,
         target_size: Size,
+        hdr_target: bool,
     ) -> Result<()> {
-        let luma = self.plane(frame, DXGI_FORMAT_R8_UNORM)?;
-        let chroma = self.plane(frame, DXGI_FORMAT_R8G8_UNORM)?;
+        let formats = if frame.hdr {
+            [DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM]
+        } else {
+            [DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM]
+        };
+        let luma = self.plane(frame, formats[0])?;
+        let chroma = self.plane(frame, formats[1])?;
+        let look = if frame.hdr || frame.halves.is_some() {
+            Some(self.look()?)
+        } else {
+            None
+        };
+        let half = frame.halves.unwrap_or_default();
+        let kind = Kind {
+            half_size: [half.width as i32, half.height as i32],
+            sharp: frame.halves.is_some().into(),
+            hdr: frame.hdr.into(),
+            hdr_target: hdr_target.into(),
+            unused: [0; 3],
+        };
         let mut texture = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: a live texture and a valid local.
         unsafe { frame.texture.GetDesc(&mut texture) };
@@ -402,8 +505,12 @@ impl Renderer {
             context.IASetInputLayout(None);
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(&self.vertex, None);
-            context.PSSetShader(&self.pixel, None);
+            context.PSSetShader(look.map_or(&self.pixel, |look| &look.pixel), None);
             context.PSSetConstantBuffers(0, Some(&[Some(self.placement.clone())]));
+            if let Some(look) = look {
+                context.UpdateSubresource(&look.kind, 0, None, (&raw const kind).cast(), 0, 0);
+                context.PSSetConstantBuffers(1, Some(&[Some(look.kind.clone())]));
+            }
             context.PSSetSamplers(
                 0,
                 Some(&[Some(luma_sampler.clone()), Some(self.linear.clone())]),
@@ -427,7 +534,8 @@ impl Renderer {
     }
 
     /// One small quad. All that takes time was done when the overlay was made.
-    fn draw_overlay(&self, overlay: &Overlay, target: &ID3D11RenderTargetView) {
+    fn draw_overlay(&self, overlay: &Overlay, target: &ID3D11RenderTargetView, hdr: bool) {
+        let look = self.look.get().filter(|_| hdr);
         let viewport = D3D11_VIEWPORT {
             TopLeftX: overlay.at.0 as f32,
             TopLeftY: overlay.at.1 as f32,
@@ -448,7 +556,10 @@ impl Renderer {
             context.IASetInputLayout(None);
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             context.VSSetShader(&self.overlay_vertex, None);
-            context.PSSetShader(&self.overlay_pixel, None);
+            context.PSSetShader(
+                look.map_or(&self.overlay_pixel, |look| &look.overlay_pixel),
+                None,
+            );
             context.PSSetSamplers(0, Some(&[Some(self.point.clone())]));
             context.PSSetShaderResources(2, Some(&[Some(overlay.view.clone())]));
             context.Draw(3, 0);
@@ -601,12 +712,12 @@ pub(crate) mod tests {
         );
         let renderer = Renderer::new(gpu).unwrap();
         let view = renderer.target_view(&target).unwrap();
-        renderer.draw(frame, &view, size).unwrap();
+        renderer.draw(frame, &view, size, false).unwrap();
         if let Some(overlay) = overlay {
-            renderer.draw_overlay(overlay, &view);
+            renderer.draw_overlay(overlay, &view, false);
             // The next frame must come out as if there had been no overlay.
-            renderer.draw(frame, &view, size).unwrap();
-            renderer.draw_overlay(overlay, &view);
+            renderer.draw(frame, &view, size, false).unwrap();
+            renderer.draw_overlay(overlay, &view, false);
         }
 
         let mut pixels = Vec::new();
@@ -680,9 +791,27 @@ pub(crate) mod tests {
             texture: texture.unwrap(),
             array_index: 1,
             size,
+            hdr: false,
+            halves: None,
             id: 0,
             times: FrameTimes::default(),
             _frame: crate::ff::Frame::new().unwrap(),
+        }
+    }
+
+    /// Needs no graphics card.
+    #[test]
+    fn shaders_compile() {
+        for entry in [s!("vs_main"), s!("vs_overlay")] {
+            compile(entry, s!("vs_5_0")).unwrap();
+        }
+        for entry in [
+            s!("ps_main"),
+            s!("ps_overlay"),
+            s!("ps_look"),
+            s!("ps_overlay_hdr"),
+        ] {
+            compile(entry, s!("ps_5_0")).unwrap();
         }
     }
 

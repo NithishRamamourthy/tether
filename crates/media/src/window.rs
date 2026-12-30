@@ -27,7 +27,8 @@ use windows::Win32::System::WinRT::Direct3D11::{
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsWindow, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    GA_ROOTOWNER, GetAncestor, GetClassNameW, GetForegroundWindow, IsWindow,
+    SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 use windows::core::Interface;
 
@@ -42,6 +43,25 @@ const SETTLED: Duration = Duration::from_millis(80);
 pub struct Window(pub u64);
 
 impl Window {
+    /// The one that the user works in, or the one that its dialog belongs to. `None` if that is the
+    /// desktop or the taskbar.
+    pub fn in_front() -> Option<Self> {
+        let mut name = [0; 32];
+        // SAFETY: plain calls, and a buffer that states its size. Windows checks the handles.
+        let (window, len) = unsafe {
+            let window = GetAncestor(GetForegroundWindow(), GA_ROOTOWNER);
+            (window, GetClassNameW(window, &mut name))
+        };
+        let name = String::from_utf16_lossy(&name[..len.max(0) as usize]);
+        let shell = [
+            "Progman",
+            "WorkerW",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+        ];
+        (!window.is_invalid() && !shell.contains(&name.as_str())).then_some(Self(window.0 as u64))
+    }
+
     pub fn handle(self) -> HWND {
         HWND(self.0 as usize as *mut _)
     }
@@ -161,7 +181,7 @@ impl WindowCapturer {
         let news = Arc::new(News::default());
         let running = Running::start(&item, &device, size, &news)?;
         Ok(Self {
-            texture: create_texture(&gpu.device, size)?,
+            texture: create_texture(&gpu.device, size, false)?,
             gpu: gpu.clone(),
             window,
             device,
@@ -201,7 +221,7 @@ impl WindowCapturer {
                 // capture begins with one.
                 self.changing = None;
                 self.running = Running::start(&self.item, &self.device, size, &self.news)?;
-                self.texture = create_texture(&self.gpu.device, size)?;
+                self.texture = create_texture(&self.gpu.device, size, false)?;
                 self.size = size;
                 return Ok(CaptureEvent::Resized(size));
             }
@@ -260,6 +280,7 @@ impl WindowCapturer {
             let id = self.next_id;
             self.next_id += 1;
             return Ok(CaptureEvent::Frame(CapturedFrame {
+                hdr: false,
                 texture: self.texture.clone(),
                 size,
                 id,

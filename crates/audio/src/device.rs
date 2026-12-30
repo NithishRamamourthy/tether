@@ -47,35 +47,38 @@ impl Drop for SoundThread {
     }
 }
 
-/// The output device that Windows currently prefers.
+/// The output or input device that Windows currently prefers.
 pub struct DefaultDevice {
     enumerator: IMMDeviceEnumerator,
     pub device: IMMDevice,
     id: Vec<u16>,
+    /// `eRender` or `eCapture`.
+    way: EDataFlow,
 }
 
 impl DefaultDevice {
-    pub fn open() -> Result<Self> {
+    pub fn open(way: EDataFlow) -> Result<Self> {
         // SAFETY: COM is ready on this thread.
         let enumerator: IMMDeviceEnumerator =
             unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
-        let (device, id) = current(&enumerator)?;
+        let (device, id) = current(&enumerator, way)?;
         Ok(Self {
             enumerator,
             device,
             id,
+            way,
         })
     }
 
     /// Whether the user or Windows has switched to another device.
     pub fn has_changed(&self) -> bool {
-        !current(&self.enumerator).is_ok_and(|(_, id)| id == self.id)
+        !current(&self.enumerator, self.way).is_ok_and(|(_, id)| id == self.id)
     }
 }
 
-fn current(enumerator: &IMMDeviceEnumerator) -> Result<(IMMDevice, Vec<u16>)> {
+fn current(enumerator: &IMMDeviceEnumerator, way: EDataFlow) -> Result<(IMMDevice, Vec<u16>)> {
     // SAFETY: a live object.
-    let device = unsafe { enumerator.GetDefaultAudioEndpoint(eRender, eConsole) }?;
+    let device = unsafe { enumerator.GetDefaultAudioEndpoint(way, eConsole) }?;
     let id = id_of(&device)?;
     Ok((device, id))
 }
@@ -119,7 +122,7 @@ pub enum Opened {
 impl Place {
     pub fn open(self) -> Result<Opened> {
         let Self::Adapter(name) = self else {
-            return DefaultDevice::open().map(Opened::Usual);
+            return DefaultDevice::open(eRender).map(Opened::Usual);
         };
         // SAFETY: COM is ready on this thread, and the objects are live.
         unsafe {

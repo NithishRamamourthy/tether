@@ -1,12 +1,12 @@
-//! Showing one window instead of the whole screen, and letting the viewer use only that one.
+//! Showing one window instead of the whole screen, and keeping the viewer's hands within it.
 //!
 //! Windows has one pointer and one keyboard for the whole PC. So the window comes to the front
 //! when the viewer does something, and before every click and key it is checked that the window
-//! would really get it. Whatever would land in another window is dropped: the viewer was allowed
-//! to use this one, and nothing else.
+//! would really get it. Whatever would land in another window, which the viewer does not see, is
+//! dropped.
 
 use media::Window;
-use proto::wire::InputEvent;
+use proto::wire::{InputEvent, Phase};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -29,14 +29,6 @@ const DELETE: u8 = 0x53;
 const WIN: [u8; 2] = [0x5b, 0x5c];
 /// Power, sleep and wake keys. All are extended.
 const POWER: [u8; 3] = [0x5e, 0x5f, 0x63];
-
-/// One window for a session of a device that may see and use it.
-#[derive(Clone, Copy, Debug)]
-pub struct WindowShare {
-    pub window: Window,
-    /// All that this PC plays, not only this program's sound.
-    pub sound: bool,
-}
 
 /// Keeps the viewer's input within the window. For the thread that injects it.
 pub struct Gate {
@@ -64,7 +56,7 @@ impl Held {
             down,
         } = event
         else {
-            return !matches!(event, InputEvent::Pad { .. });
+            return true;
         };
         let side = 1 << u8::from(extended);
         let set = |keys: &mut u8| {
@@ -102,6 +94,10 @@ impl Gate {
         }
     }
 
+    pub fn window(&self) -> Window {
+        self.window
+    }
+
     /// Whether the event may be injected now. `rect` is where the window is.
     pub fn lets(&mut self, event: InputEvent, rect: RECT) -> bool {
         if !self.held.stays(event) {
@@ -121,7 +117,18 @@ impl Gate {
             }
             InputEvent::Key { down: true, .. } | InputEvent::Text(_) => self.is_in_front(),
             InputEvent::Button { .. } | InputEvent::Key { .. } | InputEvent::ReleaseAll => true,
-            InputEvent::Pad { .. } => false,
+            InputEvent::Touch {
+                phase: Phase::Down,
+                x,
+                y,
+                ..
+            } => {
+                self.at = Some(point_in(x, y, rect));
+                self.is_in_front() && self.is_under_pointer()
+            }
+            InputEvent::PenAt { .. } => self.is_in_front(),
+            // The others belong to one of these, or to a gamepad, which has no place.
+            InputEvent::Touch { .. } | InputEvent::Pen(_) | InputEvent::Pad { .. } => true,
         }
     }
 

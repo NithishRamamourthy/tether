@@ -8,12 +8,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.media.MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency
+import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Choreographer
+import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PixelCopy
@@ -88,11 +90,15 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
         override fun wheel(horizontal: Boolean, delta: Int) = Core.wheel(horizontal, delta)
 
-        override fun point(x: Float, y: Float) = Core.moveTo(
-            ((x - picture.left) / picture.width() * 65535).toInt().coerceIn(0, 65535),
-            ((y - picture.top) / picture.height() * 65535).toInt().coerceIn(0, 65535),
-        )
+        override fun point(x: Float, y: Float) = Core.moveTo(across(x), along(y))
     }
+
+    private fun across(x: Float) = ((x - picture.left) / picture.width() * 65535).toInt().coerceIn(0, 65535)
+
+    private fun along(y: Float) = ((y - picture.top) / picture.height() * 65535).toInt().coerceIn(0, 65535)
+
+    /** Android's number for each finger that the PC knows. */
+    private val fingers = arrayOfNulls<Int>(10)
     private val trackpad = Trackpad(out, density)
     private val direct = Direct(out, density)
 
@@ -229,6 +235,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val (width, height) = if (second || Model.tv && choices.match) sizeFor(av1, decoder) else 0 to 0
         running = Core.play(
             pc.id, holder.surface, av1, decoder, wanted, choices.mbps, choices.sound, width, height, second,
+            choices.hdr && !av1 && showsHdr(decoder), Clip.folder(context),
         )
         Choreographer.getInstance().postFrameCallback(this)
     }
@@ -237,6 +244,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         running = false
+        Clip.on = false
         inputAtOnce(false)
         Core.stop()
         Model.status = "Connecting"
@@ -249,7 +257,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val deadline = time - display.appVsyncOffsetNanos - display.presentationDeadlineNanos
         Core.refreshed(System.nanoTime(), deadline, (1e9 / display.refreshRate).toLong())
         onFrame()
-        if (zoom.on && !pinching && !Model.choices.direct) {
+        if (zoom.on && !pinching && !Model.direct) {
             pointer.at()?.let { (x, y) ->
                 if (zoom.follow(x, y, room.width() / picture.width(), room.height() / picture.height())) requestLayout()
             }
@@ -289,7 +297,20 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val can = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.find { it.name == decoder }
             ?.getCapabilitiesForType(if (av1) "video/av01" else "video/hevc")?.videoCapabilities
         val fits = can?.areSizeAndRateSupported(size.first, size.second, 60.0) == true
-        return if (fits) size.first / 2 * 2 to size.second / 2 * 2 else 1920 to 1080
+        if (!fits) return 1920 to 1080
+        // Windows would draw everything far too small for a phone with more.
+        val by = if (Model.tv) 1f else min(1f, 1080f / size.second)
+        return (size.first * by / 2).toInt() * 2 to (size.second * by / 2).toInt() * 2
+    }
+
+    /** Whether both the screen and the decoder can do HDR10. */
+    @Suppress("DEPRECATION") // The new way needs Android 14.
+    private fun showsHdr(decoder: String): Boolean {
+        val screen = display.hdrCapabilities?.supportedHdrTypes ?: return false
+        val ten = setOf(CodecProfileLevel.HEVCProfileMain10, CodecProfileLevel.HEVCProfileMain10HDR10)
+        val can = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.find { it.name == decoder }
+            ?.getCapabilitiesForType("video/hevc")?.profileLevels.orEmpty()
+        return Display.HdrCapabilities.HDR_TYPE_HDR10 in screen && can.any { it.profile in ten }
     }
 
     /** Whether it is AV1, and the name of the best decoder. Both kinds of PC can send HEVC. */
@@ -313,8 +334,12 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     private fun elsewhere(event: MotionEvent, index: Int) {
         val id = event.getPointerId(index)
         val (x, y) = event.getX(index) to event.getY(index)
+        if (Model.touches) {
+            if (isPen(event, index)) return pen(event, index)
+            if (Model.choices.fingers) return finger(event, id, x, y)
+        }
         trackpad.speed = Model.choices.speed
-        val direct = Model.choices.direct
+        val direct = Model.direct
         if (pinch(event, id, x, y)) return
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
@@ -324,6 +349,85 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
                 if (direct) this.direct.up(id, event.eventTime) else trackpad.up(id, event.eventTime)
             MotionEvent.ACTION_CANCEL -> letGo()
         }
+    }
+
+    private fun finger(event: MotionEvent, id: Int, x: Float, y: Float) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val free = fingers.indexOf(null)
+                if (free < 0) return
+                fingers[free] = id
+                Core.touch(free, 0, across(x), along(y))
+                typing.startAnew()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val finger = fingers.indexOf(id)
+                if (finger >= 0) Core.touch(finger, 1, across(x), along(y))
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val finger = fingers.indexOf(id)
+                if (finger < 0) return
+                fingers[finger] = null
+                // Android found out that it was the palm of the hand.
+                val isPalm = Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0
+                Core.touch(finger, if (isPalm) 3 else 2, across(x), along(y))
+            }
+            MotionEvent.ACTION_CANCEL -> liftFingers()
+        }
+    }
+
+    private fun liftFingers() {
+        for ((finger, id) in fingers.withIndex()) if (id != null) Core.touch(finger, 3, 0, 0)
+        fingers.fill(null)
+    }
+
+    private fun isPen(event: MotionEvent, index: Int) =
+        event.getToolType(index).let { it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER }
+
+    private fun pen(event: MotionEvent, index: Int) {
+        val near = when (event.actionMasked) {
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_HOVER_EXIT -> false
+            else -> true
+        }
+        val down = when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> true
+            else -> false
+        }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) typing.startAnew()
+        val bits = Stylus.bits(
+            near,
+            down,
+            event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0,
+            event.getToolType(index) == MotionEvent.TOOL_TYPE_ERASER,
+        )
+        fun send(x: Float, y: Float, pressure: Float, tilt: Float, orientation: Float) {
+            val (right, back) = Stylus.tilts(tilt, orientation)
+            Core.pen(bits, (pressure * 1024).toInt(), right, back, across(x), along(y))
+        }
+        // All points of a stroke count, also those since the last event.
+        for (i in 0 until event.historySize) {
+            send(
+                event.getHistoricalX(index, i),
+                event.getHistoricalY(index, i),
+                event.getHistoricalPressure(index, i),
+                event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, index, i),
+                event.getHistoricalOrientation(index, i),
+            )
+        }
+        send(
+            event.getX(index),
+            event.getY(index),
+            event.getPressure(index),
+            event.getAxisValue(MotionEvent.AXIS_TILT, index),
+            event.getOrientation(index),
+        )
+    }
+
+    /** A pen that is near the screen shows its place there already. */
+    override fun dispatchHoverEvent(event: MotionEvent): Boolean {
+        if (!Model.touches || !isPen(event, 0)) return super.dispatchHoverEvent(event)
+        pen(event, 0)
+        return true
     }
 
     /** Two fingers that move apart or together. Returns whether the touch is no business of the PC. */
@@ -385,6 +489,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         small.cancel()
         trackpad.cancel()
         direct.cancel()
+        liftFingers()
     }
 
     /** A mouse that is connected to this device. */

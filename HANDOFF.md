@@ -27,7 +27,8 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 | T13 main UI | Built. Pairing, connecting, settings, tray and quitting tested with two copies on the laptop. Open: the tray menu by hand, both machines, and the second monitor from the window. Moonlight and Sunshine settings that Tether lacks come later, each only once it does something |
 | T2b, T14 to T21, T24 | Built by five agents on 2026-12-25, reviewed and merged. Automatic tests only: **no real service, installer run, mode change, sleeping machine, Tailscale, gamepad or second machine yet**. `tasks/todo.md` lists what is open for each |
 | New Home, Start with Windows, Pause | Built and tried with two copies on the laptop |
-| Shared mouse and keyboard | Built. Tried on the laptop with `crates/mouse/examples/stand_in.rs` and with two copies: crossing both ways, keys, Q, Z, silence, starting by itself. **Open: two real machines, the service's agent, games, displays of different scales** |
+| Shared mouse and keyboard | Built. Tried on the laptop with `crates/mouse/examples/stand_in.rs` and with two copies: crossing both ways, keys, Q, Z, silence, starting by itself. **Open: two real machines, the service's agent, games, displays of different scales, several others around one PC, gamepads that go along, phones and TVs as neighbours** |
+| Phone's screen on the PC | Built, never run: Android records, `crates/android/src/{shown,encoder}.rs` and `Showing.kt` send it with `stream::serve`, and the PC uses its usual viewer. **Open: everything on a real phone** |
 | T22 security review | Code read and packages audited. The running service is still to be checked |
 | T23 soak and tuning | Not started; needs both machines |
 
@@ -115,10 +116,10 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 | `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
 | `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
 | `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, runs a guard process that removes the display if the host dies, and brings the display back when Windows drops it. `removal.rs` tells that apart from a person's removal, so people's removals must go through `monitor::remove` |
-| `crates/mouse` | One mouse and keyboard for two PCs, on its own connection (`tether-mouse/1`): `hands` (hooks, runs on its own thread), `desk` (who has the mouse, and what the other hands do here), `layout` (edges), `wire`. `app/src/mice.rs` starts, accepts and reconnects; the window and the agent each have one |
+| `crates/mouse` | One mouse and keyboard for several devices, one connection each (`tether-mouse/1`): `hands` (hooks, runs on its own thread), `desk` (who has the mouse, and what other hands do here), `layout` (edges), `pads` (gamepads, in QUIC datagrams), `field` (files at the edge). The messages are in `proto::mouse`. The others stand around one PC and know nothing of each other, so older versions, phones and TVs (`stream::guest`) can be among them. Whoever shares already lets nobody else in, so that no ring can form. `app/src/mice.rs` starts, accepts and reconnects; the window and the agent each have one |
 | `crates/stream` | What the Windows and Android viewers share: `link` (one connection), `assembler`, `sync`, `order`, `jitter` and `sound`, `clock`, `handoff`, `typing`. Example `hear`: a stand-in PC that only prints input, and can show one HEVC picture |
 | `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `render.rs`, reconnecting in `lib.rs` |
-| `crates/android` | The Rust side of the Android app: `app`, `play`, `video` (MediaCodec), `sound` (AAudio), `bridge` (JNI) |
+| `crates/android` | The Rust side of the Android app: `app`, `play`, `video` (MediaCodec), `sound` (AAudio), `others` (who may work here, and the remote for a TV), `shown` and `encoder` (this phone's screen on a PC), `bridge` (JNI) |
 | `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
 | `crates/audio` | `programs` (records programs before the volume applies; the output device is only the fallback, because its recording is as quiet as the PC), `capture`, `playback`, `Sound` (decoder and jitter buffer) |
 | `crates/clipboard` | `board` (Windows' clipboard), `link` (requests on the connection), `files` and `names` (what may be read and created), `object` (what Explorer pastes), `pace` (keeps transfers from delaying the video) |
@@ -173,6 +174,8 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Both machines need the same kit: the session protocol was version 3 then (`tether-session/3`), and is 5 now, which still talks to older ones.
 
 **Protocol and network**
+- What a viewer asks for (`Control::Look`) and what a host can take (`Control::Abilities`) goes over the control stream, and only from `tether-session/5` on. `InputEvent::Touch`, `Pen` and `PenAt` make an older host drop the whole packet, so they are sent only after `Abilities`.
+- `cable.rs` gives addresses on a cable a head start of 150 ms. Android shares USB as an ordinary network.
 - A datagram is at most 1200 bytes, to fit Tailscale's 1280 MTU.
 - Each direction needs its own `Secret` and exactly one `Sealer`, or nonces repeat.
 - `Joiner` returns frames in completion order, not id order, and cannot see a frame of which nothing arrived.
@@ -182,6 +185,11 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Do not poll a UDP socket with a short timeout: Windows can lose the packet that arrives just then.
 - The user's keys are encrypted for the signed-in Windows user (DPAPI). The service's agent has its own copy in `%ProgramData%\Tether`, protected by that folder's access list (`app/src/vault.rs`).
 - TLS uses `aws-lc-rs` for post-quantum key exchange; media packets and pairing proofs use `ring`.
+
+**HDR and sharp colours**
+- A stream describes itself: P010 with PQ is HDR, and a picture at least twice as high as stated has two halves (`encode/look.hlsl`, put together in `present.hlsl`). Nothing else says so.
+- With HDR the capture is linear 16-bit floats, where 1 is 80 nits. One capture serves all viewers, so a single viewer without HDR turns it off for all (`hub.rs`).
+- If the encoder refuses a look, the host goes on without it and tells the viewer (`Shared::refuse_look`).
 
 **Clipboard, matching, service**
 - On a session's connection, every incoming two-way stream after the control stream belongs to the host's clipboard. Nothing else may call `accept_bi`.

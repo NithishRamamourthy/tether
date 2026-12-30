@@ -235,6 +235,7 @@ fn run_host(shared: &Shared, options: &Options) -> Result<HostReport> {
             size,
             fps,
             bitrate_bps: u64::from(bitrate_mbps(size)) * 1_000_000,
+            look: Default::default(),
         };
         Encoder::new(&gpu, &config)
     };
