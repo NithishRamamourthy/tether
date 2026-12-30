@@ -1,8 +1,8 @@
 //! BGRA to NV12 conversion and hardware encoding.
 //!
 //! The converter draws into one NV12 texture that the encoder reads in place, so no frame is
-//! copied and none can queue up. AMF takes that D3D11 texture directly. Quick Sync takes a QSV
-//! frame that is only a mapping of it.
+//! copied and none can queue up. AMF and NVENC take that D3D11 texture directly. Quick Sync takes
+//! a QSV frame that is only a mapping of it.
 //!
 //! The stream is BT.709 matrix, primaries and transfer, limited range, 8-bit 4:2:0, with chroma
 //! at the codecs' default position: on the even luma columns, halfway between two rows.
@@ -116,14 +116,20 @@ impl Encoder {
     /// while running, and has to be replaced instead. Either way the next frame is a keyframe,
     /// so make few changes.
     pub fn set_bitrate(&mut self, bitrate_bps: u64) -> bool {
-        // FFmpeg passes changes on to Quick Sync only.
-        if self.name != c"hevc_qsv" || bitrate_bps == 0 || bitrate_bps > i32::MAX as u64 {
+        // FFmpeg passes changes on to Quick Sync and NVENC only.
+        let nvenc = self.name == c"hevc_nvenc";
+        if !(nvenc || self.name == c"hevc_qsv") || bitrate_bps == 0 || bitrate_bps > i32::MAX as u64
+        {
             return false;
         }
         // SAFETY: the context is open, and FFmpeg compares these fields before every frame.
         unsafe {
-            (*self.codec.0).bit_rate = bitrate_bps as i64 - 1;
-            (*self.codec.0).rc_max_rate = bitrate_bps as i64;
+            let c = &mut *self.codec.0;
+            c.bit_rate = bitrate_bps as i64 - 1;
+            c.rc_max_rate = bitrate_bps as i64;
+            if nvenc {
+                c.rc_buffer_size = frame_share(bitrate_bps as i64, c.framerate.num);
+            }
         }
         true
     }
@@ -201,11 +207,12 @@ fn encoder_name(vendor: Vendor, codec: Codec) -> Result<&'static CStr> {
         (Vendor::Intel, Codec::Hevc) => Ok(c"hevc_qsv"),
         (Vendor::Amd, Codec::Hevc) => Ok(c"hevc_amf"),
         (Vendor::Amd, Codec::Av1) => Ok(c"av1_amf"),
-        (Vendor::Intel, Codec::Av1) => Err(MediaError::Unsupported(
-            "AV1 encoding on Intel; use HEVC".into(),
+        (Vendor::Nvidia, Codec::Hevc) => Ok(c"hevc_nvenc"),
+        (Vendor::Intel | Vendor::Nvidia, Codec::Av1) => Err(MediaError::Unsupported(
+            "AV1 encoding on Intel and NVIDIA; use HEVC".into(),
         )),
         (Vendor::Other(id), _) => Err(MediaError::Unsupported(format!(
-            "encoding on GPU vendor {id:#06x}; only AMD and Intel are supported"
+            "encoding on GPU vendor {id:#06x}; only AMD, Intel and NVIDIA are supported"
         ))),
     }
 }
@@ -380,13 +387,17 @@ impl RateControl {
             Self {
                 target: max,
                 max,
-                // One frame's share of the bitrate.
-                buffer: (max / config.fps as i64).max(1) as c_int,
-                // AMF's value for "never".
-                gop: 0,
+                buffer: frame_share(max, config.fps as c_int),
+                // Each one's value for "never". To NVENC, 0 would mean "always".
+                gop: if name == c"hevc_nvenc" { c_int::MAX } else { 0 },
             }
         }
     }
+}
+
+/// One frame's share of the bitrate.
+fn frame_share(bitrate_bps: i64, fps: c_int) -> c_int {
+    (bitrate_bps / i64::from(fps)).max(1) as c_int
 }
 
 fn set_options(context: &CodecContext, options: &[(&CStr, &CStr)]) -> Result<()> {
@@ -408,6 +419,21 @@ fn set_options(context: &CodecContext, options: &[(&CStr, &CStr)]) -> Result<()>
 }
 
 fn options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'static CStr)> {
+    if name == c"hevc_nvenc" {
+        return vec![
+            (c"preset", c"p1"),
+            (c"tune", c"ull"),
+            (c"rc", c"cbr"),
+            // Keeps frames nearer to their share of the bitrate, for a quick look at each first.
+            (c"multipass", c"qres"),
+            // Without this, FFmpeg fills all its surfaces before it hands out the first packet.
+            (c"delay", c"0"),
+            (c"zerolatency", c"1"),
+            (c"forced-idr", c"1"),
+            // The level follows the size and rate by itself. Main tier would cap the bitrate.
+            (c"tier", c"high"),
+        ];
+    }
     let mut options = vec![(c"async_depth", c"1"), (c"forced_idr", c"1")];
     if name == c"hevc_qsv" {
         options.extend([

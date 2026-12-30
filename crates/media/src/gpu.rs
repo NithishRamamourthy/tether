@@ -15,6 +15,7 @@ use windows::core::{Interface, PCWSTR};
 pub enum Vendor {
     Amd,
     Intel,
+    Nvidia,
     Other(u32),
 }
 
@@ -215,6 +216,7 @@ impl Gpu {
             vendor: match desc.VendorId {
                 0x1002 => Vendor::Amd,
                 0x8086 => Vendor::Intel,
+                0x10de => Vendor::Nvidia,
                 id => Vendor::Other(id),
             },
         })
