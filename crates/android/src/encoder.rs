@@ -11,16 +11,18 @@ use ndk::native_window::NativeWindow;
 use proto::wire::VideoCodec;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use stream::clock;
 use stream::picture::{EncodedFrame, FrameTimes, Size};
 use stream::serve::{Encoder, Problem, Wish};
+use stream::still::Still;
 
 /// `COLOR_FormatSurface`.
 const FROM_SURFACE: i32 = 0x7f00_0789;
 /// `BITRATE_MODE_CBR`.
 const CONSTANT: i32 = 2;
-/// A still screen draws nothing. Repeating it makes it sharp, and answers a wish for a keyframe.
+/// A still screen draws nothing. Repeating it makes it sharp. Android does so ten times, and then
+/// [`Still`] takes over.
 const REPEAT_US: i64 = 50_000;
 const KEYFRAME: u32 = 1;
 const PARAMETERS: u32 = 2;
@@ -65,6 +67,7 @@ pub struct PhoneEncoder {
     wish: Wish,
     bitrate: u64,
     place: Place,
+    still: Still,
     /// The video, sequence and picture parameter sets. They come once, but every keyframe needs
     /// them.
     parameters: Vec<u8>,
@@ -88,6 +91,7 @@ impl PhoneEncoder {
             wish: *wish,
             bitrate: wish.bitrate,
             place: Box::new(place),
+            still: Still::default(),
             parameters: Vec::new(),
         };
         encoder.open()?;
@@ -104,6 +108,7 @@ impl PhoneEncoder {
         self.close();
         self.asked = self.turning.get();
         self.parameters.clear();
+        self.still = Still::default();
         let mut problem = "This device has no encoder for the video.".to_string();
         for size in smaller(self.asked) {
             self.size = size;
@@ -195,6 +200,26 @@ impl Encoder for PhoneEncoder {
             // Begins with a keyframe by itself.
             self.open()?;
         }
+        let picture = self.take(keyframe, wait)?;
+        let kind = picture.as_ref().map(|picture| picture.keyframe);
+        if self.still.look(keyframe, kind, Instant::now()) {
+            self.open()?;
+        }
+        Ok(picture)
+    }
+
+    fn set_bitrate(&mut self, bitrate: u64) {
+        self.bitrate = bitrate;
+        if let Some(codec) = &self.codec {
+            let mut wish = MediaFormat::new();
+            wish.set_i32("video-bitrate", whole(bitrate));
+            let _ = codec.set_parameters(wish);
+        }
+    }
+}
+
+impl PhoneEncoder {
+    fn take(&mut self, keyframe: bool, wait: Duration) -> Result<Option<EncodedFrame>, Problem> {
         let words = |error| format!("The video encoder stopped: {error}");
         let codec = self.codec.as_ref().ok_or("The video encoder is closed.")?;
         if keyframe {
@@ -218,15 +243,6 @@ impl Encoder for PhoneEncoder {
             self.parameters = parameters;
         }
         Ok(picture)
-    }
-
-    fn set_bitrate(&mut self, bitrate: u64) {
-        self.bitrate = bitrate;
-        if let Some(codec) = &self.codec {
-            let mut wish = MediaFormat::new();
-            wish.set_i32("video-bitrate", whole(bitrate));
-            let _ = codec.set_parameters(wish);
-        }
     }
 }
 
