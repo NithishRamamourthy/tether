@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
+import java.io.FileOutputStream
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -32,7 +33,11 @@ object Secret {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, wrapper())
         val temporary = File(file.path + ".tmp")
-        temporary.writeBytes(cipher.iv + cipher.doFinal(key))
+        // To the disk before it gets its name. Without the key, every pairing would be lost.
+        FileOutputStream(temporary).use {
+            it.write(cipher.iv + cipher.doFinal(key))
+            it.fd.sync()
+        }
         check(temporary.renameTo(file)) { "the key could not be saved" }
         return key
     }

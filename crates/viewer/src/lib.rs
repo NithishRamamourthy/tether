@@ -46,7 +46,7 @@ use std::time::Duration;
 use stream::assembler::Frame;
 use stream::{Link, Sink, link};
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{interval, sleep, timeout};
 use window::Window;
 
@@ -253,6 +253,13 @@ impl Viewer {
         self.stopping.load(Relaxed)
     }
 
+    /// Passes on what the host says, also over the picture.
+    fn notice(&self, text: &str) {
+        let line = note(text);
+        self.panel.note(line.strip_prefix(NOTE));
+        (self.say)(&line);
+    }
+
     /// Ends the whole run.
     fn fail(&self, error: ViewerError) {
         lock(&self.error).get_or_insert(error);
@@ -315,12 +322,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Opens a window on this thread and shows the host in it until the window is closed.
 ///
 /// A connection that breaks is restored for as long as the window is open. Failing to connect
-/// in the first place is an error. `say` receives a line of progress now and then.
+/// in the first place is an error. `say` receives a line of progress now and then. Each attempt
+/// uses the newest `addresses`, because the host may have got another one meanwhile.
 pub fn run(
     runtime: &Handle,
     node: Node,
     host: DeviceId,
-    addresses: Vec<SocketAddr>,
+    addresses: watch::Receiver<Vec<SocketAddr>>,
     options: Options,
     say: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<Report> {
@@ -472,7 +480,12 @@ fn frame_rate(refresh_hz: u16, limit: Option<u16>, second_monitor: bool) -> u16 
 }
 
 /// Connects, and connects again whenever the connection is lost.
-async fn sessions(viewer: Arc<Viewer>, node: Node, host: DeviceId, addresses: Vec<SocketAddr>) {
+async fn sessions(
+    viewer: Arc<Viewer>,
+    node: Node,
+    host: DeviceId,
+    addresses: watch::Receiver<Vec<SocketAddr>>,
+) {
     let mut connected_before = false;
     while !viewer.stopping() {
         let verb = if connected_before {
@@ -481,8 +494,9 @@ async fn sessions(viewer: Arc<Viewer>, node: Node, host: DeviceId, addresses: Ve
             "Connecting"
         };
         window::set_title(viewer.window, &format!("Tether - {verb}"));
+        let now = addresses.borrow().clone();
         let connected = tokio::select! {
-            result = node.connect(&addresses, host) => result,
+            result = node.connect(&now, host) => result,
             () = viewer.stop.notified() => return,
         };
         let session = match connected {
@@ -500,6 +514,9 @@ async fn sessions(viewer: Arc<Viewer>, node: Node, host: DeviceId, addresses: Ve
             "Connected to {name} at {}",
             session.connection.remote_address()
         ));
+        if connected_before {
+            viewer.panel.note(None);
+        }
         let connection = session.connection.clone();
         let result = run_session(&viewer, session).await;
         // Zero says that the user is done. Otherwise the host can expect us back.
@@ -517,6 +534,8 @@ async fn sessions(viewer: Arc<Viewer>, node: Node, host: DeviceId, addresses: Ve
         }
         connected_before = true;
         if !viewer.stopping() {
+            // The last picture stays, and would look like a frozen screen.
+            viewer.panel.note(Some("Connection lost, trying again"));
             (viewer.say)("Connection lost, trying again");
         }
     }
@@ -544,7 +563,7 @@ async fn run_session(viewer: &Arc<Viewer>, mut session: Session) -> Result<()> {
         match message.map_err(|_| net::Error::Unreachable)?? {
             Control::Started { port } => break port,
             Control::Failed(reason) => return Err(ViewerError::Host(reason)),
-            Control::Notice(text) => (viewer.say)(&note(&text)),
+            Control::Notice(text) => viewer.notice(&text),
             Control::Preparing if options.match_display && !options.second_monitor => {
                 (viewer.say)("Changing the resolution of the other screen.");
                 limit = PREPARE_LIMIT;
@@ -663,7 +682,7 @@ async fn watch(
                     }
                     return Ok(());
                 }
-                Some(Control::Notice(text)) => (viewer.say)(&note(&text)),
+                Some(Control::Notice(text)) => viewer.notice(&text),
                 Some(Control::CursorShape(shape)) => viewer.add_shape(&shape),
                 Some(Control::Rumble { pad, large, small }) => {
                     viewer.pads.rumble(pad, (large, small));

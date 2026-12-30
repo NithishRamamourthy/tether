@@ -163,9 +163,12 @@ impl Settings {
     }
 
     pub fn save(&self, folder: &Path) -> std::io::Result<()> {
-        let temporary = folder.join("settings.tmp");
-        std::fs::write(&temporary, self.to_text())?;
-        std::fs::rename(temporary, folder.join(FILE))
+        let text = self.to_text();
+        net::store::replace(
+            &folder.join("settings.tmp"),
+            &folder.join(FILE),
+            text.as_bytes(),
+        )
     }
 
     fn parse(text: &str) -> Self {

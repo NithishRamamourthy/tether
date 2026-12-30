@@ -11,7 +11,7 @@ mod identity;
 pub mod media;
 mod node;
 mod pairing;
-mod store;
+pub mod store;
 mod tls;
 mod wake;
 

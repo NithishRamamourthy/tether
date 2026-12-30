@@ -83,6 +83,11 @@ impl Capturer {
         self.refresh_hz
     }
 
+    /// Whether Windows denies access now, as while it is locked or asks for permission.
+    pub fn is_shut_out(&self) -> bool {
+        self.duplication.is_none()
+    }
+
     /// Waits up to `timeout` for the desktop to change.
     ///
     /// Starting a capture makes Windows compose the desktop once, so the first frame arrives even

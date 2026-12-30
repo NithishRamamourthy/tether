@@ -27,6 +27,7 @@ pub fn run(folder: &Path, quiet: bool) -> crate::Result<()> {
     if quiet && tray::is_running(folder) || !quiet && tray::show_running(folder) {
         return Ok(());
     }
+    host::speaker::start(folder);
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("Tether")

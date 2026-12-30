@@ -124,7 +124,14 @@ fn run() -> Result<()> {
     if arguments.0.is_empty() {
         media::process::prepare()?;
         leave_console();
-        return window::run(&folder()?, quiet);
+        let folder = folder()?;
+        return window::run(&folder, quiet).inspect_err(|error| {
+            // There is no console to read it in.
+            let place = folder.display();
+            system::alarm(&format!(
+                "Tether could not start: {error}.\n\nIts files are in {place}."
+            ));
+        });
     }
     let command = arguments.next().unwrap_or_default();
     match command.as_str() {
@@ -137,6 +144,7 @@ fn run() -> Result<()> {
                 clipboard: !arguments.flag("--no-clipboard"),
                 second: Default::default(),
                 dismiss: Default::default(),
+                shut_out: Default::default(),
             };
             arguments.end()?;
             media::process::prepare()?;
@@ -372,6 +380,7 @@ async fn serve(options: host::Options) -> Result<()> {
     println!("{name} can be viewed by its paired devices. Press Ctrl+C to stop.");
     show_pin(&node)?;
     let folder = folder()?;
+    host::speaker::start(&folder);
     let rights = {
         let (folder, store, view_only) = (folder.clone(), Arc::new(store()?), options.view_only);
         move |id| {
@@ -500,10 +509,17 @@ fn viewer_options(arguments: &mut Arguments) -> Result<viewer::Options> {
     })
 }
 
+fn addresses_in(list: &str) -> std::result::Result<Vec<SocketAddr>, std::net::AddrParseError> {
+    list.split(',').map(str::parse).collect()
+}
+
 fn view(mut arguments: Arguments) -> Result<()> {
     let options = viewer_options(&mut arguments)?;
+    let (moved, addresses) = tokio::sync::watch::channel(Vec::new());
+    let moved = Arc::new(moved);
     // The window that started us holds the other end of our input, and drops it to stop us.
     if arguments.flag("--quit-with-input") {
+        let moved = moved.clone();
         let quit = options.quit.clone();
         let (pause, resume) = (options.pause.clone(), options.resume.clone());
         std::thread::spawn(move || {
@@ -511,7 +527,12 @@ fn view(mut arguments: Arguments) -> Result<()> {
                 match line.as_str() {
                     backend::PAUSE => pause.notify_one(),
                     backend::RESUME => resume.notify_one(),
-                    _ => {}
+                    line => {
+                        // The device is somewhere else now.
+                        if let Some(Ok(new)) = line.strip_prefix(backend::MOVED).map(addresses_in) {
+                            moved.send_replace(new);
+                        }
+                    }
                 }
             }
             quit.notify_one();
@@ -524,11 +545,7 @@ fn view(mut arguments: Arguments) -> Result<()> {
     let known = match arguments.value::<DeviceId>("--device")? {
         Some(id) => {
             let at: String = arguments.value("--at")?.ok_or("--device needs --at")?;
-            let addresses = at
-                .split(',')
-                .map(str::parse)
-                .collect::<std::result::Result<_, _>>()?;
-            Some((id, addresses))
+            Some((id, addresses_in(&at)?))
         }
         None => None,
     };
@@ -539,10 +556,18 @@ fn view(mut arguments: Arguments) -> Result<()> {
     let runtime = Runtime::new()?;
     let _inside = runtime.enter();
     let node = client()?;
-    let (host, addresses) = match known {
+    let (host, first) = match known {
         Some(known) => known,
         None => runtime.block_on(find(&node, target.as_deref()))?,
     };
+    // Unless the window has told already where the device went.
+    moved.send_if_modified(|now| {
+        let is_first = now.is_empty();
+        if is_first {
+            *now = first;
+        }
+        is_first
+    });
     let report = viewer::run(runtime.handle(), node, host, addresses, options, |line| {
         // Whoever reads this may be gone. `println` would panic then.
         let _ = writeln!(std::io::stdout(), "{line}");

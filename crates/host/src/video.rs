@@ -1,16 +1,19 @@
 //! Captures and encodes the desktop.
 
-use crate::Result;
-use crate::desktop::Follower;
+use crate::desktop::{self, Follower};
 use crate::rate::Steps;
 use crate::shared::{Shared, lock};
+use crate::{HostError, Result};
 use media::capture::{CaptureEvent, Capturer};
 use media::clock::{self, Ns};
 use media::encode::{Encoder, EncoderConfig, default_bitrate_mbps};
-use media::{CapturedFrame, Codec, FrameTimes, Gpu, Size};
-use proto::wire::VideoCodec;
+use media::{CapturedFrame, Codec, FrameTimes, Gpu, MediaError, Size};
+use proto::wire::{Control, VideoCodec};
+use std::sync::atomic::Ordering::Relaxed;
 use std::thread;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedSender;
+use windows::Win32::Foundation::E_ACCESSDENIED;
 
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(20);
 /// A still picture is sent a few more times, because one frame's share of the bitrate may not
@@ -25,15 +28,44 @@ const KEYFRAME_INTERVAL: Duration = Duration::from_millis(30);
 const MAX_DEBT: Duration = Duration::from_millis(50);
 const RETRIES: u32 = 10;
 
-pub fn run(shared: &Shared) -> Result<()> {
+/// Changes of the desktop and of the display's mode are over by then.
+const SHUT_OUT_LIMIT: Duration = Duration::from_millis(1500);
+/// A notice has room for 125 characters.
+const SHUT_OUT: &str = "The other device is locked or asks for permission. To see that too, turn \
+                        on \"Reach this device before sign-in\" there.";
+
+pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     media::process::stay_awake();
     let mut state = Stream::default();
+    let mut door = Door::default();
     let mut failures = 0;
     while !shared.stopping() {
         let started = Instant::now();
-        let Err(error) = stream(shared, &mut state) else {
-            break;
+        // On a thread of its own, because only a new one can always move to another desktop.
+        let result = thread::scope(|scope| {
+            let work = || {
+                media::process::raise_priority()?;
+                stream(shared, &mut state, &mut door, say)
+            };
+            let thread = thread::Builder::new().name("host picture".into());
+            match thread.spawn_scoped(scope, work)?.join() {
+                Ok(result) => result,
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        });
+        let error = match result {
+            Ok(End::Stopped) => break,
+            Ok(End::Moved) => continue,
+            Err(error) => error,
         };
+        if is_denied(&error) && desktop::is_out_of_reach() {
+            // That can last, and ends without us.
+            if door.look(true, Instant::now(), say) {
+                shared.options.shut_out.store(true, Relaxed);
+            }
+            thread::sleep(Duration::from_millis(300));
+            continue;
+        }
         // A driver restart, or a display that went away, can pass.
         if started.elapsed() > Duration::from_secs(10) {
             failures = 0;
@@ -47,6 +79,35 @@ pub fn run(shared: &Shared) -> Result<()> {
     Ok(())
 }
 
+fn is_denied(error: &HostError) -> bool {
+    matches!(error, HostError::Media(MediaError::Windows(e)) if e.code() == E_ACCESSDENIED)
+}
+
+/// Tells the viewer once why the picture stands still while Windows shuts us out.
+#[derive(Default)]
+struct Door {
+    shut: Option<Instant>,
+    told: bool,
+}
+
+impl Door {
+    /// Returns whether it told the viewer just now.
+    fn look(&mut self, is_shut: bool, now: Instant, say: &UnboundedSender<Control>) -> bool {
+        if !is_shut {
+            *self = Self::default();
+            return false;
+        }
+        let since = *self.shut.get_or_insert(now);
+        // The service's agent gets in everywhere, so with it this has another cause.
+        let tell = !self.told && now - since >= SHUT_OUT_LIMIT && !desktop::is_system();
+        if tell {
+            self.told = true;
+            let _ = say.send(Control::Notice(SHUT_OUT.into()));
+        }
+        tell
+    }
+}
+
 /// What outlives a restart of the pipeline.
 #[derive(Default)]
 struct Stream {
@@ -55,11 +116,28 @@ struct Stream {
     last_keyframe: u32,
 }
 
+enum End {
+    Stopped,
+    /// Windows shows another desktop, and this thread cannot follow.
+    Moved,
+}
+
 /// Runs until the session ends (`Ok`) or something breaks.
-fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
+fn stream(
+    shared: &Shared,
+    state: &mut Stream,
+    door: &mut Door,
+    say: &UnboundedSender<Control>,
+) -> Result<End> {
     // The capture reopens by itself, but only this thread's desktop is open to it.
     let mut desktop = Follower::default();
-    desktop.follow();
+    if !desktop.follow() {
+        // Rare, as nothing has used this thread yet. Do not try too often.
+        thread::sleep(Duration::from_millis(50));
+        return Ok(End::Moved);
+    }
+    let mut place = desktop.place();
+    desktop::news(&format!("showing {place}"));
     let gpu = Gpu::of(&shared.source()?)?;
     let mut capturer = Capturer::new(&gpu)?;
     let refresh_hz = capturer.refresh_hz().max(1);
@@ -82,7 +160,19 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
     let mut keyframe_at: Option<Instant> = None;
 
     while !shared.stopping() {
-        desktop.follow();
+        if !desktop.follow() {
+            desktop::news(&format!(
+                "this thread cannot leave {place}, so a new one takes over"
+            ));
+            return Ok(End::Moved);
+        }
+        if desktop::is_system() {
+            let now = desktop.place();
+            if now != place {
+                desktop::news(&format!("showing {now}"));
+                place = now;
+            }
+        }
         if shared.silence().is_none_or(|t| t > SILENCE_LIMIT) {
             thread::sleep(Duration::from_millis(2));
             continue;
@@ -121,7 +211,11 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
         } else {
             CAPTURE_TIMEOUT
         };
-        let mut frame = match capturer.next_frame(timeout)? {
+        let event = capturer.next_frame(timeout)?;
+        if door.look(capturer.is_shut_out(), Instant::now(), say) {
+            shared.options.shut_out.store(true, Relaxed);
+        }
+        let mut frame = match event {
             CaptureEvent::Frame(frame) => {
                 refinements = REFINEMENTS;
                 frame
@@ -175,7 +269,7 @@ fn stream(shared: &Shared, state: &mut Stream) -> Result<()> {
             break;
         }
     }
-    Ok(())
+    Ok(End::Stopped)
 }
 
 /// Sets and returns the most that the encoder may produce.
@@ -271,6 +365,27 @@ mod tests {
             now += pause + Duration::from_nanos(11_111_111);
         }
         assert!(paused > Duration::from_millis(500), "{paused:?}");
+    }
+
+    #[test]
+    fn a_locked_machine_is_told_once_and_a_passing_change_never() {
+        let (say, mut said) = tokio::sync::mpsc::unbounded_channel();
+        let (mut door, mut now) = (Door::default(), Instant::now());
+        for _ in 0..3 {
+            door.look(true, now, &say);
+            door.look(true, now + SHUT_OUT_LIMIT / 2, &say);
+            door.look(false, now + SHUT_OUT_LIMIT, &say);
+            now += SHUT_OUT_LIMIT;
+        }
+        assert!(said.try_recv().is_err());
+        for look in 0..9 {
+            door.look(true, now + SHUT_OUT_LIMIT * look, &say);
+        }
+        assert_eq!(said.try_recv(), Ok(Control::Notice(SHUT_OUT.into())));
+        assert!(said.try_recv().is_err());
+        // It arrives whole.
+        let notice = Control::Notice(SHUT_OUT.into());
+        assert_eq!(Control::parse(&notice.encode()).unwrap(), notice);
     }
 
     #[test]

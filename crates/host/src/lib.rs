@@ -32,6 +32,7 @@ use proto::wire::{Control, Start};
 use second::{SecondError, SecondMonitor};
 use shared::Shared;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -56,6 +57,8 @@ pub struct Options {
     pub second: SecondMonitor,
     /// Wake its waiters to end the session, because the person at this machine wants that.
     pub dismiss: Arc<Notify>,
+    /// Becomes true when a viewer could not see the lock screen or a permission prompt here.
+    pub shut_out: Arc<AtomicBool>,
 }
 
 /// Ends the threads when `serve` returns or is dropped.
@@ -70,8 +73,9 @@ impl Drop for StopOnDrop {
 /// Serves one viewer until either side closes the connection.
 ///
 /// Windows allows one capture of a display per process, so wait for this to return before
-/// serving another viewer. To end it early, close the session's connection.
-pub async fn serve(mut session: Session, options: Options) -> Result<()> {
+/// serving another viewer. To end it early, close the session's connection, and the viewer comes
+/// back. After `replaced` it does not.
+pub async fn serve(mut session: Session, options: Options, replaced: Arc<Notify>) -> Result<()> {
     let first = timeout(START_LIMIT, control::receive(&mut session.control.1))
         .await
         .map_err(|_| net::Error::Unreachable)??;
@@ -85,7 +89,7 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
         Ok::<_, HostError>((display, matched))
     };
     let result = match displays.await {
-        Ok(displays) => stream(&mut session, options, start, displays).await,
+        Ok(displays) => stream(&mut session, options, start, displays, &replaced).await,
         Err(error) => {
             // The viewer shows the reason, and then closes.
             let reason = Control::Failed(error.to_string());
@@ -142,6 +146,7 @@ async fn stream(
     options: Options,
     start: Start,
     (second, matched): (Option<Display>, Option<Display>),
+    replaced: &Notify,
 ) -> Result<End> {
     let address = session.connection.remote_address().ip();
     let same_machine = address.is_loopback() || session.connection.local_ip() == Some(address);
@@ -168,7 +173,10 @@ async fn stream(
             let say = say.clone();
             move |s| sound::run(s, &say)
         })?,
-        spawn("video", &shared, &say, video::run)?,
+        spawn("video", &shared, &say, {
+            let say = say.clone();
+            move |s| video::run(s, &say)
+        })?,
         spawn("cursor", &shared, &say, {
             let say = say.clone();
             move |s| cursor::run(s, &say)
@@ -188,18 +196,11 @@ async fn stream(
     tokio::pin!(dismissed);
     let mut end = End::Closed;
     while result.is_ok() {
-        tokio::select! {
+        let why = tokio::select! {
             _ = session.connection.closed() => break,
             () = &mut requests => break,
-            () = &mut dismissed => {
-                // After a mere failure, a viewer would try again.
-                let why = Control::Notice("The other device ended the connection.".into());
-                let _ = control::send(&mut session.control.0, &why).await;
-                let _ = control::send(&mut session.control.0, &Control::Removed).await;
-                let _ = timeout(FAREWELL, session.connection.closed()).await;
-                end = End::Removed;
-                break;
-            }
+            () = &mut dismissed => "The other device ended the connection.",
+            () = replaced.notified() => "Another device took over the connection.",
             Some(message) = to_say.recv() => {
                 result = control::send(&mut session.control.0, &message).await;
                 if let Control::Failed(_) | Control::Removed = message {
@@ -210,8 +211,16 @@ async fn stream(
                     let _ = timeout(FAREWELL, session.connection.closed()).await;
                     break;
                 }
+                continue;
             }
-        }
+        };
+        // After a mere failure, a viewer would try again.
+        let why = Control::Notice(why.into());
+        let _ = control::send(&mut session.control.0, &why).await;
+        let _ = control::send(&mut session.control.0, &Control::Removed).await;
+        let _ = timeout(FAREWELL, session.connection.closed()).await;
+        end = End::Removed;
+        break;
     }
     drop(stop);
     if let Some(clipboard) = clipboard {

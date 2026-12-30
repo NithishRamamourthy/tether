@@ -597,6 +597,23 @@ impl App {
 
     /// What the user should decide, above everything else.
     fn news(&mut self, ui: &mut Ui, now: &Now) {
+        if self.backend.was_shut_out() {
+            let name = format!("Locked, so {} could not be used from afar", self.this());
+            let words = "Let paired devices unlock it too? Windows asks you first.";
+            row(ui, &name, words, |ui| {
+                if ui.button("Turn on").clicked() {
+                    self.backend.forget_shut_out();
+                    if self.backend.state().reach.installed_copy {
+                        self.backend.turn_reach_on();
+                    } else {
+                        self.open(Page::ThisDevice);
+                    }
+                }
+                if ui.button("Not now").clicked() {
+                    self.backend.forget_shut_out();
+                }
+            });
+        }
         if let Some((new, old)) = now.twins
             && let Some(device) = now.device(new)
         {

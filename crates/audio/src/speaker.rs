@@ -138,6 +138,16 @@ pub fn note() -> Result<Usual> {
     Ok(original(usual()?, &outputs()?))
 }
 
+/// Whether programs play to the virtual speaker, where nobody hears them.
+pub fn is_usual() -> Result<bool> {
+    let _thread = SoundThread::new();
+    let outputs = outputs()?;
+    Ok(
+        find(&outputs)
+            .is_some_and(|speaker| usual().is_ok_and(|usual| usual.contains(&speaker.id))),
+    )
+}
+
 /// Lets programs play to the virtual speaker, at full volume.
 pub fn switch() -> Result<()> {
     let _thread = SoundThread::new();

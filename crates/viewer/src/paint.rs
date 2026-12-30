@@ -2,7 +2,9 @@
 //! own, so the graphics card and the video never wait for text.
 
 use crate::Result;
-use crate::panel::{BUTTONS, Button, HEIGHT, Numbers, PADDING, Place, Rect, WIDTH};
+use crate::panel::{
+    BUTTONS, Button, HEIGHT, NOTE_HEIGHT, NOTE_WIDTH, Numbers, PADDING, Place, Rect, WIDTH,
+};
 use media::Size;
 use std::ffi::c_void;
 use windows::Win32::Foundation::RECT;
@@ -145,6 +147,33 @@ impl Artist {
 
     /// Returns BGRA pixels with colors multiplied by their opacity.
     pub fn draw(&self, place: &Place, content: &Content) -> Result<Vec<u8>> {
+        self.paint(place, |page, look| self.fill(page, look, content))
+    }
+
+    /// The same for a line of text.
+    pub fn draw_note(&self, place: &Place, words: &str) -> Result<Vec<u8>> {
+        self.paint(place, |page, look| {
+            let all = Rect {
+                left: 0.0,
+                top: 0.0,
+                right: NOTE_WIDTH,
+                bottom: NOTE_HEIGHT,
+            };
+            page.pill(all, 16.0, color(look.ground))?;
+            let room = Rect {
+                left: PADDING,
+                right: NOTE_WIDTH - PADDING,
+                ..all
+            };
+            page.text(words, &self.button, room, color(look.text))
+        })
+    }
+
+    fn paint(
+        &self,
+        place: &Place,
+        fill: impl FnOnce(&Page, &Look) -> Result<()>,
+    ) -> Result<Vec<u8>> {
         let look = if wants_light() { &LIGHT } else { &DARK };
         let memory = Memory::new(place.size)?;
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
@@ -171,7 +200,7 @@ impl Artist {
             target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             target.BeginDraw();
             target.Clear(None);
-            let drawn = self.fill(&Page { target: &target }, look, content);
+            let drawn = fill(&Page { target: &target }, look);
             target.EndDraw(None, None)?;
             drawn?;
         }

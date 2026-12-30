@@ -73,6 +73,11 @@ pub fn run() -> crate::Result<()> {
 }
 
 fn run_in(folder: PathBuf) -> crate::Result<()> {
+    host::speaker::start(&folder);
+    host::desktop::on_news({
+        let folder = folder.clone();
+        move |line| vault::log(&folder, line)
+    });
     media::process::prepare()?;
     let agent = Arc::new(Agent {
         store: vault::store(&folder),
@@ -265,6 +270,8 @@ impl Agent {
                 clipboard: false,
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
+                // It never is.
+                shut_out: Default::default(),
             }
         };
         let rights = {
