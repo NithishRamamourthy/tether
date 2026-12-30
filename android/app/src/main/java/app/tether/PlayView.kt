@@ -97,6 +97,17 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
     private fun along(y: Float) = ((y - picture.top) / picture.height() * 65535).toInt().coerceIn(0, 65535)
 
+    /**
+     * There is nothing to touch there, and it would land on the edge of the PC's screen, such as on
+     * its taskbar. A finger may miss the picture by a little.
+     */
+    private fun isBeside(x: Float, y: Float) = (MISS * density).let {
+        x < picture.left - it || x > picture.right + it || y < picture.top - it || y > picture.bottom + it
+    }
+
+    /** The pen has come down beside the picture, or is above such a place. */
+    private var penBeside = false
+
     /** Android's number for each finger that the PC knows. */
     private val fingers = arrayOfNulls<Int>(10)
     private val trackpad = Trackpad(out, density)
@@ -237,6 +248,11 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
             pc.id, holder.surface, av1, decoder, wanted, choices.mbps, choices.sound, width, height, second,
             choices.hdr && !av1 && showsHdr(decoder), Clip.folder(context),
         )
+        // Back from another app, the user wants to see what they saw before.
+        if (Model.displays.first > 0) Core.show(Model.displays.first)
+        if (Model.oneWindow) Core.oneWindow(true)
+        // One from the surface before may still be waiting.
+        Choreographer.getInstance().removeFrameCallback(this)
         Choreographer.getInstance().postFrameCallback(this)
     }
 
@@ -335,7 +351,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         val id = event.getPointerId(index)
         val (x, y) = event.getX(index) to event.getY(index)
         if (Model.touches) {
-            if (isPen(event, index)) return pen(event, index)
+            if (isPen(event, index) && pen(event, index)) return
             if (Model.choices.fingers) return finger(event, id, x, y)
         }
         trackpad.speed = Model.choices.speed
@@ -343,7 +359,8 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         if (pinch(event, id, x, y)) return
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
-                if (direct) this.direct.down(id, x, y, event.eventTime) else trackpad.down(id, x, y, event.eventTime)
+                if (!direct) trackpad.down(id, x, y, event.eventTime)
+                else if (!isBeside(x, y)) this.direct.down(id, x, y, event.eventTime)
             MotionEvent.ACTION_MOVE -> if (direct) this.direct.move(id, x, y) else trackpad.move(id, x, y)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
                 if (direct) this.direct.up(id, event.eventTime) else trackpad.up(id, event.eventTime)
@@ -355,7 +372,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 val free = fingers.indexOf(null)
-                if (free < 0) return
+                if (free < 0 || isBeside(x, y)) return
                 fingers[free] = id
                 Core.touch(free, 0, across(x), along(y))
                 typing.startAnew()
@@ -384,13 +401,19 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     private fun isPen(event: MotionEvent, index: Int) =
         event.getToolType(index).let { it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER }
 
-    private fun pen(event: MotionEvent, index: Int) {
+    /** Returns whether it is for the picture. Beside that, a pen is as good as a finger. */
+    private fun pen(event: MotionEvent, index: Int): Boolean {
+        when (event.actionMasked) {
+            // A stroke may go beyond the edge once it has begun.
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> Unit
+            else -> penBeside = isBeside(event.getX(index), event.getY(index))
+        }
         val near = when (event.actionMasked) {
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_HOVER_EXIT -> false
-            else -> true
+            else -> !penBeside
         }
         val down = when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> true
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_MOVE -> !penBeside
             else -> false
         }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) typing.startAnew()
@@ -421,6 +444,7 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
             event.getAxisValue(MotionEvent.AXIS_TILT, index),
             event.getOrientation(index),
         )
+        return !penBeside
     }
 
     /** A pen that is near the screen shows its place there already. */
@@ -586,6 +610,9 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     private companion object {
         /** How much closer or further apart two fingers are when they zoom and do not scroll. */
         const val PINCH = 28f
+
+        /** How far a finger may miss the picture. */
+        const val MISS = 16f
 
         /** In the units of [Trackpad], times its density. */
         const val PAD_WIDTH = 1200f
