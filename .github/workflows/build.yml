@@ -23,5 +23,6 @@ jobs:
           done | sha256sum --check --strict
           # No library has changed since.
           gh release download v0.4.9 -p Tether-0.4.9-licences.txt -D files
-          gh release create v0.4.9-test.1 files/* --verify-tag --prerelease --latest=false \
+          # The apps were built from f981448. This commit has the same app, without the changed build job.
+          gh release create v0.4.9-test.1 files/* --target d206aa24eab68ea279b13449bbfca617e17c2536 --prerelease --latest=false \
             --title "Tether test 0.4.9 for phone and TV" --notes-file .github/test-apps.md
