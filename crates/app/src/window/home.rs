@@ -1,12 +1,12 @@
 //! The first page: the other device in the middle, and what to do with it below. The landscape
 //! around it says how that device is, and stays there while another page is open.
 
-use super::{App, Page, centered, note, row};
+use super::{App, Page, centered, note, row, switch};
 use crate::backend::unix_time;
 use crate::backend::why::Why;
 use crate::mice::Shared;
 use crate::scene::{self, Desk, Link, Sky};
-use crate::settings::{Purpose, Settings};
+use crate::settings::{Purpose, Right, Settings};
 use crate::system;
 use crate::tailscale::Route;
 use crate::theme::{self, Icon, heading, main_button, palette, strong, title};
@@ -18,7 +18,7 @@ use mouse::Side;
 use net::discovery::Kind;
 use net::{Device, DeviceId};
 
-const CONTROLS: f32 = 250.0;
+const CONTROLS: f32 = 330.0;
 /// Below the menu.
 pub(super) const TOP: f32 = 76.0;
 const DOCK_RADIUS: u8 = 28;
@@ -734,9 +734,53 @@ impl App {
                     self.renaming = Some((id, name.clone()));
                     self.forgetting = None;
                 }
+                if quiet_button(ui, "Rights") {
+                    let is_shown = self.allowing == Some(id);
+                    self.allowing = (!is_shown).then_some(id);
+                }
             });
         });
         ui.separator();
+        if self.allowing == Some(id) {
+            self.rights(ui, now, device);
+        }
+    }
+
+    /// What one device may do here.
+    fn rights(&mut self, ui: &mut Ui, now: &Now, device: &Device) {
+        let (id, this) = (device.id, self.this());
+        let mut settings = now.settings.clone();
+        for (right, name, words) in [
+            (Right::See, format!("See {this}"), "Its screen, with sound."),
+            (
+                Right::Control,
+                format!("Control {this}"),
+                "Mouse, keyboard, gamepads and the buttons of the panel.",
+            ),
+            (
+                Right::Clipboard,
+                "Share the clipboard".into(),
+                "Copy on one, paste on the other.",
+            ),
+            (
+                Right::Panel,
+                "Open the panel".into(),
+                "On a phone: load, music, games and more.",
+            ),
+        ] {
+            let mut on = !settings.forbids(id, right);
+            // It is off for all of them, so this switch alone would change nothing.
+            let words = if on && !settings.allows(id, right) {
+                "Off for every device, in the settings."
+            } else {
+                words
+            };
+            switch(ui, &name, words, &mut on);
+            settings.set_right(id, right, on);
+        }
+        if settings != now.settings {
+            self.backend.change_settings(settings);
+        }
     }
 }
 

@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -562,7 +563,7 @@ fun Section(name: String, first: Boolean = false) {
 @Composable
 fun SettingsPage(brand: Brand) {
     val choices = Model.choices
-    val jump = listOf("Gamepad", "Trackpad", "Picture and sound", "Paired PCs")
+    val jump = listOf("Gamepad", "Trackpad", "Picture and sound", "Safety", "Paired PCs")
     AnyPage(if (Model.tv) null else "Settings", brand, { Model.screen = Screen.Home }, jump = jump) {
         if (!Model.tv) TouchSettings()
         Section("Picture and sound", Model.tv)
@@ -570,6 +571,10 @@ fun SettingsPage(brand: Brand) {
             Choice("The PC's screen", listOf(false to "As it is", true to "In this TV's size"), choices.match) { choices.match = it }
         }
         PictureSettings()
+        if (!Model.tv) {
+            Section("Safety")
+            LockSetting()
+        }
         Section("Paired PCs")
         PairedPcs()
     }
@@ -611,6 +616,19 @@ private fun PictureSettings() {
     Switch("Last picture", "Keep what was on the PC's screen, on this device only", choices.keepPicture) {
         choices.keepPicture = it
         if (!it) Model.deletePictures()
+    }
+}
+
+@Composable
+private fun LockSetting() {
+    val activity = LocalActivity.current ?: return
+    if (!Lock.isPossible(activity)) {
+        Words("To protect your PCs, first set a screen lock in the phone's settings.", Modifier.padding(vertical = 6.dp), size = 14.sp, color = Look.quiet)
+        return
+    }
+    Switch("App lock", "Asks for your finger, face or code when you open Tether", Model.choices.lock) { on ->
+        // Whoever may not open it may not switch this off either.
+        Lock.ask(activity, if (on) "Turn on the app lock" else "Turn off the app lock") { Model.choices.lock = on }
     }
 }
 

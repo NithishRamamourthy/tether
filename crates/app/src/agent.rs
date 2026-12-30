@@ -13,7 +13,7 @@ pub mod pipe;
 
 use crate::deck::{Rights, User};
 use crate::mice::Mice;
-use crate::settings::Settings;
+use crate::settings::{Right, Settings};
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name, rights, vault};
 use message::{Answer, Paired, Request, Status};
@@ -217,6 +217,15 @@ impl Agent {
             if settings.share != old.share {
                 self.restart.notify_one();
             }
+            // What a device has lost must not go on until its session ends by itself.
+            let viewer = lock(&self.state).viewed_by.as_ref().map(|d| d.id);
+            if viewer.is_some_and(|id| settings.takes_from(&old, id)) {
+                self.dismiss.notify_waiters();
+            }
+            let mouse = self.mice.now().map(|mouse| mouse.id);
+            if mouse.is_some_and(|id| settings.takes_from(&old, id)) {
+                self.mice.stop();
+            }
         }
         Ok(Answer::Done)
     }
@@ -260,27 +269,27 @@ impl Agent {
         // Each option is named here on purpose, so that a new one needs a decision. This process has
         // all rights. Whatever reads files or the clipboard for the viewer must stay off here: it
         // would reach what the user at the screen may not.
-        let options = || {
+        let options = |id| {
             let settings = lock(&self.settings);
-            host::Options {
+            settings.allows(id, Right::See).then(|| host::Options {
                 display: settings.share_display,
                 max_fps: settings.share_fps,
                 max_mbps: settings.share_mbps,
-                view_only: settings.share_view_only,
+                view_only: !settings.allows(id, Right::Control),
                 clipboard: false,
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
                 // It never is.
                 shut_out: Default::default(),
-            }
+            })
         };
         let rights = {
             let agent = self.clone();
             move |id| {
                 let settings = lock(&agent.settings);
                 let known = agent.store.find(id).is_ok_and(|device| device.is_some());
-                (settings.share_panel && known).then_some(Rights {
-                    view_only: settings.share_view_only,
+                (settings.allows(id, Right::Panel) && known).then_some(Rights {
+                    view_only: !settings.allows(id, Right::Control),
                 })
             }
         };
@@ -288,11 +297,12 @@ impl Agent {
             let (agent, own) = (self.clone(), node.id());
             move |link: net::Mouse| {
                 agent.log(&format!("{} shares its mouse", link.device.name));
-                let settings = agent.clone();
+                let (settings, id) = (agent.clone(), link.device.id);
                 let options = move || {
                     let settings = lock(&settings.settings);
                     // This process must not touch the clipboard, as above.
-                    (!settings.share_view_only).then(|| (settings.mouse_options(), false))
+                    let allowed = settings.allows(id, Right::Control);
+                    allowed.then(|| (settings.mouse_options(), false))
                 };
                 agent.mice.accept(link, own, options);
             }

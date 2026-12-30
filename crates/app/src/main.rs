@@ -24,6 +24,7 @@ use media::present::PresentMode;
 use net::discovery::{Change, Discovery, Found};
 use net::{DeviceId, Node, PORT, Store};
 use proto::wire::VideoCodec;
+use settings::{Right, Settings};
 use share::Notice;
 use std::error::Error;
 use std::io::Write;
@@ -384,9 +385,22 @@ async fn serve(options: host::Options) -> Result<()> {
     let rights = {
         let (folder, store, view_only) = (folder.clone(), Arc::new(store()?), options.view_only);
         move |id| {
-            let allowed = settings::Settings::load(&folder).is_ok_and(|s| s.share_panel);
+            let settings = Settings::load(&folder).ok()?;
             let known = store.find(id).is_ok_and(|device| device.is_some());
+            let allowed = settings.allows(id, Right::Panel);
+            let view_only = view_only || settings.forbids(id, Right::Control);
             (allowed && known).then_some(deck::Rights { view_only })
+        }
+    };
+    let options = {
+        let folder = folder.clone();
+        move |id| {
+            let settings = Settings::load(&folder).ok()?;
+            (!settings.forbids(id, Right::See)).then(|| host::Options {
+                view_only: options.view_only || settings.forbids(id, Right::Control),
+                clipboard: options.clipboard && !settings.forbids(id, Right::Clipboard),
+                ..options.clone()
+            })
         }
     };
     // Only a person at this machine gets to ask for another PIN. Showing one after a failed
@@ -402,7 +416,7 @@ async fn serve(options: host::Options) -> Result<()> {
     });
     let sharing = share::run(
         &mut events,
-        || options.clone(),
+        options,
         deck::User::Own(folder),
         rights,
         // That needs the window.
