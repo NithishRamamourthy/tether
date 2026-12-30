@@ -15,6 +15,9 @@ use std::time::{Duration, Instant};
 /// One frame being sent and one waiting. Beyond that the host waits instead of capturing.
 const MAX_PENDING: usize = 1;
 
+/// How long a viewer's limit holds after its last word.
+const LIMIT_LIFETIME: Duration = Duration::from_secs(3);
+
 pub struct Outgoing {
     pub start: Start,
     pub sender: MediaSender,
@@ -29,6 +32,8 @@ pub struct Outgoing {
     pub next_input: AtomicU32,
     /// By how many nanoseconds the viewer wants the next pictures later. Zero once that is done.
     pub shift: AtomicI32,
+    /// The viewer's decoder manages this many pictures a second, and when it said so.
+    most: Mutex<Option<(u32, Instant)>>,
     pub cursor: Mutex<CursorState>,
     /// The newest report's time, and when it arrived.
     echo: Mutex<(Ns, Ns)>,
@@ -47,6 +52,7 @@ impl Outgoing {
             last_frame: AtomicU32::new(0),
             next_input: AtomicU32::new(0),
             shift: AtomicI32::new(0),
+            most: Mutex::default(),
             // Until it has been looked at, do not claim that a program hides it.
             cursor: Mutex::new(CursorState {
                 visible: true,
@@ -102,6 +108,21 @@ impl Outgoing {
         let broken = report.broken.map_or(0, |id| u64::from(id) + 1);
         self.broken.store(broken, Relaxed);
         lock(&self.rate).report(report, Instant::now());
+    }
+
+    /// The viewer sent a [`Kind::Limit`].
+    pub fn limited(&self, payload: &[u8]) {
+        if let &[most @ 1..=u8::MAX] = payload {
+            *lock(&self.most) = Some((most.into(), Instant::now()));
+        }
+    }
+
+    /// How many pictures a second to make of `usual`. A viewer repeats its limit while it holds.
+    pub fn frame_rate(&self, usual: u32) -> u32 {
+        match *lock(&self.most) {
+            Some((most, at)) if at.elapsed() < LIMIT_LIFETIME => usual.min(most),
+            _ => usual,
+        }
     }
 
     /// Whether the viewer needs a newer keyframe than `last`.

@@ -38,6 +38,14 @@ jobs:
             dist/*.zip
           if-no-files-found: error
           retention-days: 30
+      # After the upload, so that a failing test does not cost the files. Those for capture, sound and input need a real
+      # PC, so they are not among these.
+      - name: Tests that need no graphics card, sound or person
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
+          cargo test --release --locked --target-dir target\portable -p proto -p net -p stream -p mouse -p panel -p tether
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

@@ -9,6 +9,7 @@ pub mod assembler;
 pub mod clock;
 pub mod handoff;
 pub mod jitter;
+pub mod keep_up;
 pub mod link;
 pub mod order;
 pub mod outgoing;

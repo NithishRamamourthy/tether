@@ -844,6 +844,13 @@ impl App {
             &mut settings.tray,
         );
 
+        let words = "Puts a file on your desktop that tells what has happened. It is not sent.";
+        row(ui, "Save a report", words, |ui| {
+            if ui.button("Save").clicked() {
+                self.backend.save_report();
+            }
+        });
+
         self.group(ui, MOUSE, "One mouse and keyboard for two computers.");
         switch(
             ui,

@@ -34,7 +34,6 @@ const SHUT_OUT: &str = "The other device is locked or asks for permission. To se
                         on \"Reach this device before sign-in\" there.";
 
 pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
-    media::process::stay_awake();
     media::process::run_ahead_of_games();
     let _wifi = media::process::QuietWifi::start();
     let mut state = Stream::default();
@@ -57,6 +56,7 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
         let error = match result {
             Ok(End::Stopped) => break,
             Ok(End::Moved) => continue,
+            Err(HostError::Media(MediaError::OtherRefresh)) => continue,
             Err(error) => error,
         };
         if matches!(error, HostError::Media(MediaError::WindowGone)) {
@@ -67,7 +67,10 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
             if door.look(true, Instant::now(), say) {
                 shared.options.shut_out.store(true, Relaxed);
             }
+            // The thread above does this while there is a picture.
+            media::process::stay_awake(is_watched(shared));
             thread::sleep(Duration::from_millis(300));
+            media::process::stay_awake(false);
             continue;
         }
         // A driver restart, or a display that went away, can pass.
@@ -81,6 +84,10 @@ pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
         thread::sleep(Duration::from_millis(300));
     }
     Ok(())
+}
+
+fn is_watched(shared: &Shared) -> bool {
+    shared.silence().is_some_and(|t| t <= SILENCE_LIMIT)
 }
 
 fn is_denied(error: &HostError) -> bool {
@@ -158,6 +165,8 @@ fn stream(
     let mut must_start_over = true;
     // At the refresh rate the display sets the pace. A timer would only drift against it.
     let mut pacer = (fps < refresh_hz).then(|| Pacer::new(fps));
+    let mut paced = fps;
+    let mut awake = false;
     let mut debt = Debt::default();
     let mut last: Option<CapturedFrame> = None;
     let mut refinements = 0;
@@ -178,9 +187,20 @@ fn stream(
                 place = now;
             }
         }
-        if shared.silence().is_none_or(|t| t > SILENCE_LIMIT) {
+        let watched = is_watched(shared);
+        if watched != awake {
+            // While the viewer pauses, this machine may turn its screen off and sleep.
+            media::process::stay_awake(watched);
+            awake = watched;
+        }
+        if !watched {
             thread::sleep(Duration::from_millis(2));
             continue;
+        }
+        let wanted = shared.frame_rate(fps);
+        if wanted != paced {
+            paced = wanted;
+            pacer = (wanted < refresh_hz).then(|| Pacer::new(wanted));
         }
         // Wait first and capture second, so that a late frame is always the newest one.
         if let Some(pacer) = &mut pacer {

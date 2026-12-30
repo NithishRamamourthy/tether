@@ -65,7 +65,9 @@ On **Home**, choose what the other machine is for, then **Start**:
 - **Second monitor**: this screen becomes an extra display of the other machine.
 - **Control**: see and use the other machine's screen.
 
-**Pause** gives each machine its own mouse and keyboard back, and **Resume** goes on where you were. A paused video window waits in the taskbar.
+**Pause** gives each machine its own mouse and keyboard back, and **Resume** goes on where you were. A paused video window waits in the taskbar. Meanwhile both machines may turn their screens off and sleep, as usual.
+
+If something goes wrong, **Save a report** in the settings puts a file on your desktop that tells what has happened. It is not sent to anyone.
 
 In all three, hold `Ctrl+Alt+Shift` and press:
 

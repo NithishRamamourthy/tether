@@ -337,13 +337,12 @@ impl Agent {
                     "a device was paired".into()
                 }
                 Notice::PairingFailed(error) => {
-                    // An administrator decides whether there is another try.
-                    if let Some(node) = &state.node {
-                        node.hide_pin();
+                    // Anyone on the network can send a wrong code. Only the last one ends it.
+                    if !state.node.as_ref().is_some_and(net::Node::is_pairing) {
+                        state.paired.number += 1;
+                        state.paired.worked = false;
+                        state.paired.words = error.to_string();
                     }
-                    state.paired.number += 1;
-                    state.paired.worked = false;
-                    state.paired.words = error.to_string();
                     format!("pairing failed: {error}")
                 }
                 Notice::Viewing(device, address) => {

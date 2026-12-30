@@ -138,7 +138,10 @@ impl Capturer {
             self.size = opened.size;
         }
         self.rotator = opened.rotator;
-        self.refresh_hz = opened.refresh_hz;
+        if opened.refresh_hz != self.refresh_hz {
+            // The pace of everything that follows depends on it, so all of it begins again.
+            return Err(MediaError::OtherRefresh);
+        }
         self.duplication = Some(opened.duplication);
         Ok(resized.then_some(self.size))
     }

@@ -54,6 +54,7 @@ pub fn run(
                     shared.shift.store(shift, Relaxed);
                 }
             }
+            Kind::Limit => shared.limited(packet.payload),
             Kind::Input => {
                 if let Ok(packet) = InputPacket::parse(packet.payload)
                     // Without it the viewer repeats the events later.

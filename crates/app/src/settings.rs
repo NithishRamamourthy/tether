@@ -426,6 +426,14 @@ impl Settings {
         *self = Self::parse(&(own + &theirs));
     }
 
+    /// Without what belongs to a single device: its name has the device's key in it.
+    pub fn for_report(&self) -> String {
+        self.lines(|line| {
+            let name = line.split('=').next().unwrap_or_default();
+            !name.contains('.')
+        })
+    }
+
     fn lines(&self, wanted: impl Fn(&str) -> bool) -> String {
         let text = self.to_text();
         let wanted = text.lines().filter(|line| wanted(line));
@@ -561,6 +569,18 @@ mod tests {
         assert_eq!(own, expected);
         assert!(!own.addresses.contains_key("x"));
         assert!(!theirs.share_text().contains("vsync"));
+    }
+
+    #[test]
+    fn a_report_names_no_device() {
+        let id: DeviceId = "ab".repeat(32).parse().unwrap();
+        let mut settings = Settings::default();
+        settings.set_right(id, Right::See, false);
+        settings.seen.insert(id.to_string(), 1);
+        settings.addresses.insert(id.to_string(), vec![]);
+        assert!(settings.to_text().contains("abab"));
+        assert!(!settings.for_report().contains("abab"));
+        assert!(settings.for_report().contains("purpose"));
     }
 
     #[test]

@@ -122,6 +122,11 @@ impl Node {
         self.0.desk.open(Instant::now())
     }
 
+    /// Whether the last PIN can still be used.
+    pub fn is_pairing(&self) -> bool {
+        self.0.desk.is_open(Instant::now())
+    }
+
     /// Withdraws the PIN.
     pub fn hide_pin(&self) {
         self.0.desk.close();
