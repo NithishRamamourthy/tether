@@ -367,14 +367,19 @@ fn bad_input_is_an_error() {
 #[test]
 fn codec_follows_the_vendor() {
     assert!(encoder_name(Vendor::Intel, Codec::Av1).is_err());
-    assert!(encoder_name(Vendor::Other(0x10de), Codec::Hevc).is_err());
+    assert!(encoder_name(Vendor::Nvidia, Codec::Av1).is_err());
+    assert!(encoder_name(Vendor::Other(0x1414), Codec::Hevc).is_err());
+    assert_eq!(
+        encoder_name(Vendor::Nvidia, Codec::Hevc).unwrap(),
+        c"hevc_nvenc"
+    );
     assert_eq!(encoder_name(Vendor::Amd, Codec::Av1).unwrap(), c"av1_amf");
 }
 
-/// Needs no AMD hardware: FFmpeg checks names and values before it touches the driver.
+/// Needs none of the hardware: FFmpeg checks names and values before it touches the driver.
 #[test]
 fn ffmpeg_knows_every_option() {
-    for name in [c"hevc_qsv", c"hevc_amf", c"av1_amf"] {
+    for name in [c"hevc_qsv", c"hevc_amf", c"av1_amf", c"hevc_nvenc"] {
         // SAFETY: the name is NUL-terminated.
         let codec = unsafe { sys::avcodec_find_encoder_by_name(name.as_ptr()) };
         assert!(!codec.is_null());
@@ -399,7 +404,7 @@ fn bitrate_changes_while_running() {
         ..config(Codec::Hevc, 1920, 1080)
     };
     let mut encoder = Encoder::new(&gpu, &config).unwrap();
-    if gpu.vendor != Vendor::Intel {
+    if gpu.vendor == Vendor::Amd {
         assert!(!encoder.set_bitrate(8_000_000));
         return;
     }
