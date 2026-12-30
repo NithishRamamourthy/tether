@@ -22,19 +22,33 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code, and decide what each device may do. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.4.9 on Windows, and 0.4.0 on phone and TV. Whatever says **next app** needs the next phone and TV app, which is not released yet. **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.4.9 on Windows, and 0.4.0 on phone and TV. Whatever says **next app** needs the next phone and TV app, which you can already [try as a test app](#test-apps-for-phone-and-tv). **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
-| Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
-| Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
+| Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
+| Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/hawk0x/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
+| Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/hawk0x/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
 
-There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 The phone and TV apps stay at 0.4.0 for now, and work with 0.4.9 on the PC, without what is marked as next app. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
+
+### Test apps for phone and TV
+
+**Tether test** is the next app, version 0.4.9, to try now. **Nobody has confirmed yet that it works on a real phone or TV.** It builds, and its automatic tests pass.
+
+| Device | Download |
+|---|---|
+| Android phone | [Tether-test-Phone-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9-test.1/Tether-test-Phone-0.4.9.apk) |
+| Android TV | [Tether-test-TV-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9-test.1/Tether-test-TV-0.4.9.apk) |
+
+- **It installs beside the app that you have**, which stays as it is. So [pair it](#android-phone-or-tv) with the PC anew.
+- **It is signed with a temporary key**, so no later version can update it. The next regular app updates the 0.4.0 app and keeps its pairings, and then you can uninstall Tether test.
+
+The [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.9-test.1) has its SHA-256 and what is new.
 
 ### If Chrome or Windows warns
 
@@ -46,7 +60,7 @@ First make sure that it is the right file. In PowerShell:
 Get-FileHash "$HOME\Downloads\Tether-0.4.9-x64.msi"
 ```
 
-It has to show the same SHA-256 as the [release page](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.9). If it does not, or if a warning names a virus, delete the file.
+It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.9). If it does not, or if a warning names a virus, delete the file.
 
 ## New in 0.4.9
 
@@ -66,7 +80,7 @@ For Windows. Settings and paired devices stay as they are. Install it on both PC
 
 ### Waits for the next phone and TV app
 
-This is written and built, but a new app cannot install over yours yet. So the 0.4.0 app has none of it:
+The 0.4.0 app has none of this. The [test app](#test-apps-for-phone-and-tv) does:
 
 - the phone as a second monitor, as a remote for the TV, and its screen on the PC
 - copy and paste between phone and PC
@@ -224,7 +238,7 @@ Tether asks for your finger, face or the phone's code when you open it, and agai
 
 ### Let a PC use your phone or TV
 
-This needs the next app, which is not released yet. In the app, **Settings** has these at the end:
+This needs the next app, or the [test app](#test-apps-for-phone-and-tv). In the app, **Settings** has these at the end:
 
 - **Let others control it** on a phone, **Phone as remote** on a TV: turn on Tether under Accessibility in Android's settings, which Tether needs to tap and type for the other device. If Android greys that out, open Tether's page in the list of apps, then the menu at the top, and choose **Allow restricted settings**. Then pair the devices with the code shown there. You can switch off each device again.
 - **Show this screen**: choose the PC, and allow it when Android asks. On that PC, choose the phone, **Control** and **Start**. The PC's mouse works as a finger if you also allow control. It goes on until you stop it here or in the notification, or lock the phone. Sound comes along from apps that allow it.

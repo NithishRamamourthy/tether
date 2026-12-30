@@ -1,29 +1,62 @@
+# Only on this branch: builds the phone and TV app of 0.4.9 with a key that exists only during the run.
+# Stops if the lasting key is stored, because then the app should get that one.
 name: Build
-# Only here: looks into the test apps of run 52750533546 before they go out. Prints counts, and keeps nothing.
 on:
   workflow_dispatch:
   push:
     branches: [build]
 permissions:
   contents: read
-  actions: read
 jobs:
-  look:
+  android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 45
     env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      LC_ALL: C
+      STORED: ${{ secrets.TETHER_KEYSTORE != '' }}
     steps:
-      - run: |
-          gh run download 52750533546 -D apps
-          sha256sum apps/*/*.apk
-          mkdir x && cd x && unzip -q ../apps/Tether-test-Phone/*.apk
-          ls lib/*
-          echo "files that look like keys: $(find . -iname '*.jks' -o -iname '*.keystore' -o -iname '*.p12' -o -iname '*.pem' -o -iname '*.key' | wc -l)"
+      - name: No lasting key yet
+        if: ${{ env.STORED == 'true' }}
+        run: echo "::error::TETHER_KEYSTORE is stored. Build with that key instead."; exit 1
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          test -d "$ANDROID_HOME/ndk/29.0.14206865" && test -d "$ANDROID_HOME/platforms/android-37.1"
+          rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
+          cargo install --locked cargo-ndk
+      - name: The Rust side
+        env:
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
+        run: cargo ndk -t arm64-v8a -t x86_64 -t armeabi-v7a -P 29 -o android/app/src/main/jniLibs build -p android --release --locked
+      - name: The app and its tests
+        working-directory: android
+        run: gradle --no-daemon assembleRelease testDebugUnitTest
+      - name: The right app, and nothing private in it
+        env:
+          LC_ALL: C
+        run: |
+          apk=$PWD/android/app/build/outputs/apk/release/app-release.apk
+          tool=$(dirname "$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)")
+          "$tool/apksigner" verify --print-certs "$apk" | grep 'SHA-256 digest'
+          "$tool/aapt2" dump badging "$apk" | tee badging | grep -E "^(package|application-label:|native-code)"
+          grep -q "^package: name='app.tether' versionCode='16' versionName='0.4.9'" badging
+          grep -q "^application-label:'Tether'" badging
+          mkdir x && cd x && unzip -q "$apk"
+          keys=$(find . -iname '*.jks' -o -iname '*.keystore' -o -iname '*.p12' -o -iname '*.pem' -o -iname '*.key' | wc -l)
+          echo "files that look like keys: $keys"; test "$keys" = 0
           for word in '@gmail' 'nithish' 'ramamourthy' 'Users[\\/]' '[CD]:\\' 'PRIVATE KEY' '/home/' '/root/' 'keystore'; do
-            echo "$word: $(grep -raoiE -- "$word" . | wc -l)"
+            echo "$word: $( (grep -raoiE -- "$word" . || true) | wc -l)"
           done
-          grep -raohE '/home/[A-Za-z0-9_]+/[A-Za-z0-9_]+' . | sort | uniq -c
-          grep -raoiE 'PRIVATE KEY|[a-z.]{0,30}keystore[a-z.]{0,30}|[a-z0-9:/._-]{0,30}(nithish|ramamourthy)[a-z0-9:/._-]{0,40}' . | sort | uniq -c | head -30
+          sha256sum "$apk"
+      # One app for both.
+      - name: Name them as in the releases
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-Phone-$version.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-TV-$version.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tether-Android
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 30

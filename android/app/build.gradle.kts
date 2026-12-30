@@ -9,7 +9,7 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        applicationId = "app.tether.test"
+        applicationId = "app.tether"
         minSdk = 29
         targetSdk = 36
         versionCode = 16
