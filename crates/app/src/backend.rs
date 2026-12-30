@@ -10,7 +10,7 @@ use crate::deck::{Rights, User};
 use crate::mice::{self, Mice};
 use crate::settings::{Purpose, Right, Settings};
 use crate::share::{self, Notice};
-use crate::{anywhere, own_name};
+use crate::{anywhere, own_name, report, vault};
 use away::Away;
 use mouse::Side;
 use net::discovery::{Change, Discovery, Found, Kind};
@@ -142,6 +142,7 @@ pub struct Monitor {
     pub busy: bool,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct Message {
     pub text: String,
     pub is_error: bool,
@@ -206,6 +207,7 @@ impl Backend {
             changes: Changes::default(),
             installed_copy: reach::is_installed_copy(),
         });
+        shared.log(concat!("Tether ", env!("CARGO_PKG_VERSION"), " started"));
         let runtime = Runtime::new()?;
         runtime.spawn(shared.clone().stay_online());
         runtime.spawn(shared.clone().watch_monitor());
@@ -473,6 +475,22 @@ impl Backend {
         }
     }
 
+    /// Writes a report to the desktop.
+    pub fn save_report(&self) {
+        let shared = self.shared.clone();
+        self.runtime.spawn_blocking(move || {
+            let settings = lock(&shared.settings).clone();
+            let saved = report::save(&shared.folder, &settings).map_err(|error| error.to_string());
+            shared.update(|state| match saved {
+                Ok(path) => {
+                    let name = path.file_name().unwrap_or_default().display();
+                    state.tell(format!("\"{name}\" is on your desktop."));
+                }
+                Err(error) => state.fail(format!("The report was not saved: {error}.")),
+            });
+        });
+    }
+
     /// Lets several devices have a second monitor here at once.
     pub fn prepare_driver(&self) {
         self.monitor_work(
@@ -609,9 +627,15 @@ impl State {
                 self.tell(format!("Paired with {}.", device.name));
             }
             Notice::PairingFailed(error) => {
-                // Whoever sits here decides whether there is another try.
-                self.hide_pin();
-                self.fail(format!("Pairing failed: {error}."));
+                // Anyone on the network can send a wrong code, so one does not end it.
+                if self.node.as_ref().is_some_and(Node::is_pairing) {
+                    self.fail(format!(
+                        "Pairing failed: {error}. The code can still be used."
+                    ));
+                } else {
+                    self.pin = None;
+                    self.fail(format!("Pairing failed: {error}."));
+                }
             }
             Notice::Viewing(device, _) => self.viewers.push(device),
             Notice::Left(device, error) => {
@@ -641,8 +665,24 @@ impl Monitor {
 
 impl Shared {
     fn update(&self, change: impl FnOnce(&mut State)) {
-        change(&mut lock(&self.state));
+        let news = {
+            let mut state = lock(&self.state);
+            let before = state.message.clone();
+            change(&mut state);
+            state
+                .message
+                .clone()
+                .filter(|now| before.as_ref() != Some(now))
+        };
+        if let Some(message) = news {
+            self.log(&message.text);
+        }
         self.context.request_repaint();
+    }
+
+    /// For the user's own report. Never what is typed, copied or shown.
+    fn log(&self, line: &str) {
+        vault::log(&self.folder, line);
     }
 
     fn save(&self, settings: &Settings) {
@@ -793,7 +833,16 @@ impl Shared {
         let user = User::Own(self.folder.clone());
         let tell = {
             let shared = self.clone();
-            move |notice| shared.update(|state| state.notice(notice))
+            move |notice| {
+                match &notice {
+                    Notice::Viewing(device, address) => {
+                        shared.log(&format!("{} is viewing, from {address}", device.name));
+                    }
+                    Notice::Left(device, _) => shared.log(&format!("{} has left", device.name)),
+                    _ => {}
+                }
+                shared.update(|state| state.notice(notice));
+            }
         };
         let share_mouse = {
             let (shared, own) = (self.clone(), node.id());
@@ -907,11 +956,21 @@ impl Shared {
     /// Follows what the viewer prints.
     fn read_status(&self, output: impl std::io::Read) {
         use std::io::BufRead;
+        let mut last = String::new();
         for line in std::io::BufReader::new(output).lines() {
-            let Ok(line) = line else { return };
             // The summary at the end starts with an empty line.
-            if line.is_empty() {
-                return;
+            let Some(line) = line.ok().filter(|line| !line.is_empty()) else {
+                break;
+            };
+            if measurements(&line).is_some() {
+                last.clone_from(&line);
+            } else {
+                // How it went until then tells more than each second would.
+                for line in [std::mem::take(&mut last), line.clone()] {
+                    if !line.is_empty() {
+                        self.log(&format!("viewer: {line}"));
+                    }
+                }
             }
             self.update(|state| {
                 // It is no news about the connection, and should stay until it has been read.
@@ -928,6 +987,7 @@ impl Shared {
             });
             self.tell_viewer_where();
         }
+        self.log(&format!("viewer: ended. {last}"));
     }
 }
 

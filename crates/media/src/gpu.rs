@@ -161,6 +161,12 @@ impl Gpu {
         Display::of(&self.output)
     }
 
+    /// Fails once the driver has restarted. Nothing made with this one works from then on.
+    pub fn check(&self) -> Result<()> {
+        // SAFETY: a plain call on a live device.
+        unsafe { self.device.GetDeviceRemovedReason() }.map_err(Into::into)
+    }
+
     /// Blocks until the GPU has finished everything submitted so far, and returns the time.
     ///
     /// For measurement only: it stops the CPU from preparing the next frame meanwhile.

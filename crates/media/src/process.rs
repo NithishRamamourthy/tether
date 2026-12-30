@@ -32,12 +32,16 @@ pub fn prepare() -> Result<()> {
     Ok(())
 }
 
-/// Keeps the display and the computer from going to sleep while the current thread lives.
-pub fn stay_awake() {
+/// Keeps the display and the computer from going to sleep, until this thread takes it back or
+/// ends.
+pub fn stay_awake(on: bool) {
+    let what = if on {
+        ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED
+    } else {
+        Default::default()
+    };
     // SAFETY: a plain call. The request ends with the thread.
-    unsafe {
-        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-    }
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | what) };
 }
 
 /// Lets the current thread run ahead of ordinary programs.

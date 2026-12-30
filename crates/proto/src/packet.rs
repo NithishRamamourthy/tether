@@ -35,6 +35,9 @@ pub enum Kind {
     Status = 5,
     /// Viewer to host: capture a little later or earlier. Unknown before 0.4.3, and ignored there.
     Shift = 6,
+    /// Viewer to host: send no more pictures a second than this. Unknown before 0.4.6, and ignored
+    /// there.
+    Limit = 7,
 }
 
 impl Kind {
@@ -46,6 +49,7 @@ impl Kind {
             4 => Ok(Self::Report),
             5 => Ok(Self::Status),
             6 => Ok(Self::Shift),
+            7 => Ok(Self::Limit),
             _ => Err(ProtoError::Malformed),
         }
     }

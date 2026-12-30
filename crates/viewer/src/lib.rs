@@ -426,7 +426,7 @@ pub fn run(
     let sessions = runtime.spawn(sessions(viewer.clone(), node.clone(), host, addresses));
 
     let controls = controls::attach(viewer.clone(), &window);
-    media::process::stay_awake();
+    media::process::stay_awake(true);
     let _wifi = media::process::QuietWifi::start();
     window.run();
     quit.abort();

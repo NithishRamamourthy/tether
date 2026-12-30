@@ -297,6 +297,7 @@ impl Controls {
             self.send(InputEvent::ReleaseAll);
         }
         self.viewer.pause(paused);
+        media::process::stay_awake(!paused);
         let keys = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
         // SAFETY: plain calls for a window of this thread. Without the shortcut, the taskbar and
         // Tether's own window still bring the picture back.

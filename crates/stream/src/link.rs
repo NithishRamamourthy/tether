@@ -3,6 +3,7 @@
 use crate::assembler::Assembler;
 use crate::assembler::Frame;
 use crate::clock::{self, Ns};
+use crate::keep_up::KeepUp;
 use crate::lock;
 use crate::order::Outbox;
 use crate::simulate::{Incoming, Simulation};
@@ -42,6 +43,7 @@ pub struct Link {
     stop: AtomicBool,
     paused: AtomicBool,
     input: Mutex<Outbox>,
+    keep_up: Mutex<KeepUp>,
     /// The time of the newest status, to ignore ones that were overtaken.
     status_time: AtomicU64,
 }
@@ -64,6 +66,7 @@ impl Link {
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             input: Mutex::default(),
+            keep_up: Mutex::new(KeepUp::new(Instant::now())),
             status_time: AtomicU64::new(0),
         }
     }
@@ -231,6 +234,9 @@ impl Link {
         }
         let received = clock::now();
         for frame in frames {
+            if let Some(limit) = lock(&self.keep_up).arrived(sink.waiting(), Instant::now()) {
+                let _ = self.sender.send(Kind::Limit, &[limit]);
+            }
             if sink.waiting() > MAX_WAITING && !frame.header.keyframe {
                 // Showing old frames one by one would only keep the delay.
                 self.rejected(frame.id.into());

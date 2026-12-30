@@ -8,6 +8,7 @@ mod dialog;
 mod icon;
 mod install;
 mod mice;
+mod report;
 mod rights;
 mod scene;
 mod service;
