@@ -52,6 +52,10 @@ pub struct Encoder {
     next_pts: i64,
 }
 
+// SAFETY: FFmpeg's contexts and the encoders behind them may move between threads, as long as only
+// one uses them at a time. The textures are on a device that all threads may use.
+unsafe impl Send for Encoder {}
+
 impl Encoder {
     pub fn new(gpu: &Gpu, config: &EncoderConfig) -> Result<Self> {
         let name = encoder_name(gpu.vendor, config.codec)?;

@@ -15,7 +15,7 @@ use eframe::egui::{
     Spinner, Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
 use mouse::Side;
-use net::discovery::Kind;
+use net::discovery::{Kind, Version};
 use net::{Device, DeviceId};
 
 const CONTROLS: f32 = 330.0;
@@ -37,6 +37,8 @@ pub(super) struct Now {
     route: Option<Route>,
     pub viewers: Vec<Device>,
     twins: Option<(DeviceId, DeviceId)>,
+    /// A paired device with a newer version, by its name.
+    newer: Option<(String, Version)>,
 }
 
 struct Viewing {
@@ -192,7 +194,13 @@ impl App {
             .map(|d| d.id)
             .collect();
         online.extend(&away);
+        let paired = |id| state.devices.iter().find(|d| d.id == id);
+        let newer = state.found.iter().find_map(|found| {
+            let version = found.version.filter(|version| version.is_newer())?;
+            Some((settings.name(paired(found.device.id)?), version))
+        });
         Now {
+            newer,
             devices: state.devices.clone(),
             online,
             away,
@@ -614,6 +622,16 @@ impl App {
                 }
             });
         }
+        if let Some((name, version)) = &now.newer
+            && !self.knows_of_newer
+        {
+            let own = env!("CARGO_PKG_VERSION");
+            let title = format!("{name} has a newer Tether");
+            let words = format!("It has {version}, and this {} has {own}.", self.kind_word());
+            row(ui, &title, &words, |ui| {
+                self.knows_of_newer |= ui.button("OK").clicked();
+            });
+        }
         if let Some((new, old)) = now.twins
             && let Some(device) = now.device(new)
         {
@@ -911,6 +929,7 @@ mod tests {
             route: None,
             viewers: vec![phone.clone()],
             twins: None,
+            newer: None,
         };
         let words = |now: &Now, device| now.words(device, "this laptop");
         assert_eq!(words(&now, &pc), "Not seen yet");

@@ -604,6 +604,15 @@ pub enum Control {
     Notice(String),
     /// Viewer to host: act as if Ctrl+Alt+Del was pressed there.
     SecureAttention,
+    /// The sizes of the displays that the viewer can choose from, and which one it sees.
+    Displays {
+        shown: u8,
+        sizes: Vec<(u16, u16)>,
+    },
+    /// Viewer to host: show this one of them.
+    Show(u8),
+    /// From a newer version. Ignore it.
+    Unknown,
 }
 
 impl Control {
@@ -611,6 +620,7 @@ impl Control {
     const NO_GAMEPAD: u8 = 255;
     pub const MAX_LEN: usize = 512 << 10;
     const MAX_REASON: usize = 500;
+    pub const MAX_DISPLAYS: usize = 16;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -660,6 +670,15 @@ impl Control {
                 out.extend([8, Self::NO_GAMEPAD, (*installed).into()]);
             }
             Self::SecureAttention => out.push(7),
+            Self::Displays { shown, sizes } => {
+                out.extend([10, *shown]);
+                for (width, height) in sizes.iter().take(Self::MAX_DISPLAYS) {
+                    out.extend(width.to_be_bytes());
+                    out.extend(height.to_be_bytes());
+                }
+            }
+            Self::Show(index) => out.extend([11, *index]),
+            Self::Unknown => out.push(0),
         }
         out
     }
@@ -727,7 +746,19 @@ impl Control {
                 },
             },
             7 => Self::SecureAttention,
-            _ => return Err(ProtoError::Malformed),
+            10 => {
+                let shown = r.u8()?;
+                let mut sizes = Vec::new();
+                while !r.0.is_empty() && sizes.len() < Self::MAX_DISPLAYS {
+                    sizes.push((r.u16()?, r.u16()?));
+                }
+                if usize::from(shown) >= sizes.len() {
+                    return Err(ProtoError::Malformed);
+                }
+                Self::Displays { shown, sizes }
+            }
+            11 => Self::Show(r.u8()?),
+            _ => return Ok(Self::Unknown),
         };
         r.end()?;
         Ok(message)
@@ -960,6 +991,11 @@ mod tests {
             }),
             Control::Preparing,
             Control::Removed,
+            Control::Displays {
+                shown: 1,
+                sizes: vec![(2560, 1440), (1920, 1080)],
+            },
+            Control::Show(1),
             Control::Rumble {
                 pad: 3,
                 large: 255,

@@ -33,16 +33,20 @@ pub use window::WindowShare;
 use media::Display;
 use monitor::Mode;
 use net::media::Role;
-use net::{ConnectionError, Session, control};
+use net::{ConnectionError, DeviceId, Session, control};
 use proto::wire::{Control, Start};
 use second::{SecondError, SecondMonitor};
 use shared::{Shared, Shown};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
+use std::time::Duration;
 use stream::serve::{FAREWELL, START_LIMIT, start_of};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
+
+/// Between two looks for a display.
+const NO_DISPLAY_INTERVAL: Duration = Duration::from_millis(700);
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -55,6 +59,8 @@ pub struct Options {
     pub view_only: bool,
     /// Share the clipboard. With `view_only`, only towards the viewer.
     pub clipboard: bool,
+    /// Does the clipboard's work if this process has too many rights for it.
+    pub clipboard_helper: Option<clipboard::Helper>,
     /// Pass the same one to every session.
     pub second: SecondMonitor,
     /// Pass the same one to every session.
@@ -93,8 +99,17 @@ pub async fn serve(mut session: Session, options: Options) -> Result<()> {
     let second = options.second.clone();
     let id = session.device.id;
     let displays = async {
-        let display = open_second(&mut session, &second, &start).await?;
-        let matched = matching::open(&mut session, &second, &options, &start).await?;
+        let alone = start.second_monitor.is_none() && has_no_display(&second, id).await;
+        let size = if alone {
+            let usual = start.match_display.unwrap_or((1920, 1080));
+            let why = "The other device has no screen that is on, so it shows an extra one.";
+            control::send(&mut session.control.0, &Control::Notice(why.into())).await?;
+            Some(usual)
+        } else {
+            start.second_monitor
+        };
+        let display = open_second(&mut session, &second, &start, size).await?;
+        let matched = !alone && matching::open(&mut session, &second, &options, &start).await?;
         Ok::<_, HostError>(Shown {
             second: display,
             stands_in: matched,
@@ -160,15 +175,36 @@ pub async fn serve_window(
     result.map(|_| ())
 }
 
+/// Whether this viewer would see nothing, because all displays are unplugged or have left by being
+/// switched off, and the driver is there to help. A virtual one that is there for anyone else
+/// will do.
+async fn has_no_display(second: &SecondMonitor, id: DeviceId) -> bool {
+    // Displays also go for a moment while they change their mode.
+    for _ in 0..2 {
+        let second = second.clone();
+        let look = move || {
+            let own = second.display_of(id);
+            let mut all = (0..).map_while(|index| Display::find(index).ok());
+            monitor::is_installed() && all.all(|display| Some(display.name()) == own)
+        };
+        if !tokio::task::spawn_blocking(look).await.unwrap_or_default() {
+            return false;
+        }
+        tokio::time::sleep(NO_DISPLAY_INTERVAL).await;
+    }
+    true
+}
+
 /// Prepares the virtual display if the viewer wants one, and otherwise removes the one that it
 /// had before.
 async fn open_second(
     session: &mut Session,
     second: &SecondMonitor,
     start: &Start,
+    size: Option<(u16, u16)>,
 ) -> Result<Option<Display>> {
     let (second, device) = (second.clone(), session.device.clone());
-    let Some((width, height)) = start.second_monitor else {
+    let Some((width, height)) = size else {
         if start.match_display.is_none() {
             let _ = tokio::task::spawn_blocking(move || second.release(device.id, true)).await;
         }
@@ -232,15 +268,29 @@ async fn stream(
             move |s| cursor::run(s, &say)
         })?,
     ];
-    // With the rights of Windows itself, it would read files that the user may not.
-    let allowed = shared.options.clipboard && !desktop::is_system();
-    let clipboard = allowed
-        .then(|| clipboard::start(&session.connection, Role::Host, shared.options.view_only));
+    let (connection, view_only) = (&session.connection, shared.options.view_only);
+    let clipboard = match &shared.options.clipboard_helper {
+        _ if !shared.options.clipboard => None,
+        Some(helper) => Some(clipboard::start_through(
+            connection,
+            Role::Host,
+            view_only,
+            helper,
+        )),
+        // With the rights of Windows itself, it would read files that the user may not.
+        None if desktop::is_system() => None,
+        None => Some(clipboard::start(connection, Role::Host, view_only)),
+    };
     let started = Control::Started { port };
     let mut result = control::send(&mut session.control.0, &started).await;
+    if session.more
+        && let Some(displays) = shared.displays()
+    {
+        let _ = say.send(displays);
+    }
     let allowed = !shared.options.view_only && shared.shown.window.is_none();
     // Reading a message must not be cut short, so this one future lives as long as the stream.
-    let requests = listen(&mut session.control.1, allowed);
+    let requests = listen(&mut session.control.1, allowed, &shared, &say);
     tokio::pin!(requests);
     let mut asked = shared.options.dismiss.listen();
     let dismissed = dismiss::wait(&mut asked, shared.device);
@@ -286,10 +336,22 @@ async fn stream(
 }
 
 /// Handles what the viewer asks for during the stream. Ends with the connection.
-async fn listen(stream: &mut net::RecvStream, allowed: bool) {
+async fn listen(
+    stream: &mut net::RecvStream,
+    allowed: bool,
+    shared: &Shared,
+    say: &UnboundedSender<Control>,
+) {
     while let Ok(message) = control::receive(stream).await {
-        if message == Control::SecureAttention && allowed {
-            desktop::secure_attention();
+        match message {
+            Control::SecureAttention if allowed => desktop::secure_attention(),
+            Control::Show(index) => {
+                shared.choose(index);
+                if let Some(displays) = shared.displays() {
+                    let _ = say.send(displays);
+                }
+            }
+            _ => {}
         }
     }
 }

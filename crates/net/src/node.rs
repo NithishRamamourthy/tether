@@ -39,6 +39,8 @@ pub struct Session {
     pub control: (SendStream, RecvStream),
     /// Whether the other side understands typed text, and not only keys.
     pub text: bool,
+    /// Whether the other side ignores messages that it does not know, so that new ones may be sent.
+    pub more: bool,
 }
 
 /// An open connection to a paired device for its panel. What goes through is not our business here.
@@ -91,7 +93,7 @@ impl Node {
         let identity = store.identity()?;
         // Report a damaged list now, instead of silently refusing everyone later.
         store.devices()?;
-        let endpoint = Endpoint::server(tls::server(&identity)?, address)?;
+        let endpoint = Endpoint::server(tls::server(&identity, tls::ALL)?, address)?;
         let node = Self(Arc::new(Inner {
             endpoint,
             id: identity.id(),
@@ -156,9 +158,13 @@ impl Node {
     /// Opens a session with a paired device.
     pub async fn connect(&self, addresses: &[SocketAddr], id: DeviceId) -> Result<Session> {
         let device = self.0.store.find(id)?.ok_or(Error::NotPaired)?;
-        let protocols = [tls::SESSION, tls::SESSION_WITHOUT_TEXT];
+        let protocols = [
+            tls::SESSION,
+            tls::SESSION_WITHOUT_MORE,
+            tls::SESSION_WITHOUT_TEXT,
+        ];
         let connection = self.0.dial(addresses, &protocols, Some(id)).await?;
-        let text = tls::protocol(&connection).as_deref() == Some(tls::SESSION);
+        let (text, more) = abilities(tls::protocol(&connection).as_deref());
         let greet = async {
             let mut control = connection.open_bi().await?;
             control.0.write_all(&[READY]).await?;
@@ -173,6 +179,7 @@ impl Node {
             connection,
             control,
             text,
+            more,
         })
     }
 
@@ -330,7 +337,7 @@ impl Inner {
                     }
                 }))
             }
-            Some(tls::SESSION | tls::SESSION_WITHOUT_TEXT) => {
+            Some(tls::SESSION | tls::SESSION_WITHOUT_MORE | tls::SESSION_WITHOUT_TEXT) => {
                 // Checked before a single stream is accepted.
                 let Some(device) = self.store.find(tls::peer_id(&connection)?)? else {
                     Close::NotPaired.close(&connection);
@@ -345,11 +352,13 @@ impl Inner {
                 let control = timeout(HANDSHAKE_LIMIT, greet)
                     .await
                     .unwrap_or(Err(Error::Unreachable))?;
+                let (text, more) = abilities(protocol.as_deref());
                 Ok(Some(Event::Connected(Session {
                     device,
                     connection,
                     control,
-                    text: protocol.as_deref() == Some(tls::SESSION),
+                    text,
+                    more,
                 })))
             }
             Some(which @ (tls::PANEL | tls::MOUSE)) => {
@@ -477,6 +486,12 @@ async fn listen(node: Arc<Inner>, events: mpsc::Sender<Event>) {
     }
 }
 
+/// [`Session::text`] and [`Session::more`].
+fn abilities(protocol: Option<&[u8]>) -> (bool, bool) {
+    let more = protocol == Some(tls::SESSION);
+    (more || protocol == Some(tls::SESSION_WITHOUT_MORE), more)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,7 +582,7 @@ mod tests {
         let Some(Event::Connected(same)) = events.recv().await else {
             panic!("no session");
         };
-        assert!(same.text);
+        assert!(same.text && same.more);
         let old = phone
             .0
             .dial(&addresses, &[tls::SESSION_WITHOUT_TEXT], None)
@@ -578,7 +593,7 @@ mod tests {
         let Some(Event::Connected(session)) = events.recv().await else {
             panic!("no session");
         };
-        assert!(!session.text);
+        assert!(!session.text && !session.more);
     }
 
     fn trust(who: &Node, whom: &Node) {
@@ -620,7 +635,7 @@ mod tests {
         let (laptop, _events) = node("relay-laptop");
         let (attacker, _events) = node("relay-attacker");
         let trap = Endpoint::server(
-            tls::server(&attacker.0.identity).unwrap(),
+            tls::server(&attacker.0.identity, tls::ALL).unwrap(),
             SocketAddr::from(([127, 0, 0, 1], 0)),
         )
         .unwrap();

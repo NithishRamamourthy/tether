@@ -264,18 +264,21 @@ private fun TrackpadPage(pc: Pc, foot: Dp, leave: () -> Unit) = InInk(Look.onSky
                 .weight(1f)
                 .padding(16.dp, 14.dp)
                 .fillMaxSize()
-                .border(2.dp, Look.onSky.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+                .border(2.dp, Look.onSky.copy(alpha = if (Model.zoomed) 0f else 0.45f), RoundedCornerShape(28.dp))
                 .padding(20.dp),
             Spread.Center,
             Alignment.CenterHorizontally,
         ) {
             val direct = Model.choices.direct
-            Title(if (direct) "Direct touch" else "Trackpad", size = 26.sp)
-            Words(
-                if (direct) "Touch the picture itself." else "Tap to click. Two fingers to scroll. Two-finger tap for a right click.",
-                Modifier.padding(top = 6.dp).widthIn(max = 260.dp),
-                align = TextAlign.Center,
-            )
+            // The picture is behind this then.
+            if (!Model.zoomed) {
+                Title(if (direct) "Direct touch" else "Trackpad", size = 26.sp)
+                Words(
+                    if (direct) "Touch the picture itself. Pinch to zoom." else "Tap to click. Two fingers to scroll, or to zoom. Two-finger tap for a right click.",
+                    Modifier.padding(top = 6.dp).widthIn(max = 260.dp),
+                    align = TextAlign.Center,
+                )
+            }
         }
         Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Spread.spacedBy(10.dp)) {
             MouseButton("Left", Trackpad.LEFT, Modifier.weight(3f))
@@ -430,6 +433,8 @@ private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, move: () -> Unit, lea
                     }
                 }
             }
+            val (shown, count) = Model.displays
+            if (count > 1) Pill("Screen ${shown + 1} of $count", wide) { Core.show((shown + 1) % count) }
             val showsPad = Model.game && choices.showPad && !Model.tv
             if (!Model.tv) {
                 Choice("Touch", listOf(false to "Trackpad", true to "Direct"), choices.direct) { choices.direct = it }

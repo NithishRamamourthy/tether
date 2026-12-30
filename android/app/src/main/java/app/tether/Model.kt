@@ -173,12 +173,21 @@ object Model {
     val found = mutableStateMapOf<String, Pc>()
     var pairing by mutableStateOf<Pairing>(Pairing.Idle)
 
+    /** The version of a paired PC, if it is newer than this app. */
+    var newer by mutableStateOf<String?>(null)
+
     /** Something went wrong. */
     var problem by mutableStateOf<String?>(null)
 
     /** What is going on until the picture is there. Null while it is. */
     var status by mutableStateOf<String?>(null)
     var note by mutableStateOf<String?>(null)
+
+    /** Which screen of the PC is shown, counted from zero, and how many there are. */
+    var displays by mutableStateOf(0 to 1)
+
+    /** Only a part of the PC's screen is seen, but larger. */
+    var zoomed by mutableStateOf(false)
 
     /** Sideways for playing. Otherwise it is a trackpad, however the phone is held. */
     var game by mutableStateOf(true)
@@ -291,7 +300,10 @@ object Model {
         when (news[0]) {
             "found" -> {
                 found[news[1]] = Pc(news[1], news[2])
-                if (devices.any { it.id == news[1] }) choices.seenAt(news[1], news[3].split(','))
+                if (devices.any { it.id == news[1] }) {
+                    choices.seenAt(news[1], news[3].split(','))
+                    news.getOrNull(4)?.ifEmpty { null }?.let { newer = it }
+                }
             }
             "lost" -> found.remove(news[1])
             "paired" -> {
@@ -320,6 +332,7 @@ object Model {
             }
             "panel-state" -> PanelModel.state(news[1], news.getOrElse(2) { "" })
             "size" -> picture = news[1].toInt() to news[2].toInt()
+            "displays" -> displays = news[1].toInt() to news[2].toInt()
             "shown" -> status = null
             "lost-connection" -> status = "Connection lost, trying again"
             "note" -> note = news[1]
@@ -356,6 +369,8 @@ object Model {
         waking = null
         problem = null
         note = null
+        displays = 0 to 1
+        zoomed = false
         typing = false
         panel = false
         status = "Connecting"

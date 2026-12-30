@@ -149,6 +149,7 @@ fn stream(
     }
     let mut place = desktop.place();
     desktop::news(&format!("showing {place}"));
+    let chosen = shared.chosen();
     // Others may view the same display.
     let mut view = shared.view()?;
     let gpu = view.gpu().clone();
@@ -162,6 +163,7 @@ fn stream(
     let mut max = limit(shared, size, fps);
     let mut steps = Steps::new(max, Instant::now());
     let mut encoder = Some(create(&gpu, shared, size, fps, steps.current())?);
+    let mut successor: Option<Successor> = None;
     let mut must_start_over = true;
     // At the refresh rate the display sets the pace. A timer would only drift against it.
     let mut pacer = (fps < refresh_hz).then(|| Pacer::new(fps));
@@ -174,6 +176,9 @@ fn stream(
     let mut keyframe_at: Option<Instant> = None;
 
     while !shared.stopping() {
+        if shared.chosen() != chosen {
+            return Ok(End::Moved);
+        }
         if !desktop.follow() {
             desktop::news(&format!(
                 "this thread cannot leave {place}, so a new one takes over"
@@ -215,12 +220,26 @@ fn stream(
             (rate.bitrate(), 100 + u64::from(rate.parity_percent()))
         };
         if let Some(bitrate) = steps.follow(bitrate, max, Instant::now())
+            && successor.is_none()
             && !encoder.as_mut().is_some_and(|e| e.set_bitrate(bitrate))
         {
-            // Free the old hardware session before opening another.
-            drop(encoder.take());
-            encoder = Some(create(&gpu, shared, size, fps, bitrate)?);
+            // Opening another takes a while, so the old one goes on until it is there.
+            successor = Some(Successor::open(&gpu, config(shared, size, fps, bitrate))?);
+        }
+        if let Some(next) = successor.take_if(|next| next.is_ready()) {
+            let bitrate = next.bitrate;
+            encoder = Some(match next.get(encoder.take()) {
+                Some(encoder) => encoder,
+                // The hardware may not have had room for both.
+                None => create(&gpu, shared, size, fps, steps.current())?,
+            });
             must_start_over = true;
+            if bitrate != steps.current() {
+                successor = Some(Successor::open(
+                    &gpu,
+                    config(shared, size, fps, steps.current()),
+                )?);
+            }
         }
         let excess = debt.excess(steps.current(), Instant::now());
         if !excess.is_zero() {
@@ -267,6 +286,7 @@ fn stream(
                 size = new_size;
                 last = None;
                 max = limit(shared, size, fps);
+                successor = None;
                 drop(encoder.take());
                 encoder = Some(create(&gpu, shared, size, fps, steps.current().min(max))?);
                 must_start_over = true;
@@ -304,14 +324,49 @@ fn limit(shared: &Shared, size: Size, fps: u32) -> u64 {
     max
 }
 
-fn create(gpu: &Gpu, shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> Result<Encoder> {
-    let config = EncoderConfig {
+fn config(shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> EncoderConfig {
+    EncoderConfig {
         codec: shared.start.codec.into(),
         size,
         fps,
         bitrate_bps,
-    };
-    Ok(Encoder::new(gpu, &config)?)
+    }
+}
+
+fn create(gpu: &Gpu, shared: &Shared, size: Size, fps: u32, bitrate_bps: u64) -> Result<Encoder> {
+    Ok(Encoder::new(gpu, &config(shared, size, fps, bitrate_bps))?)
+}
+
+/// An encoder with another bitrate, which is opened beside the one in use. AMD's cannot change
+/// theirs.
+struct Successor {
+    bitrate: u64,
+    thread: thread::JoinHandle<media::Result<Encoder>>,
+}
+
+impl Successor {
+    fn open(gpu: &Gpu, config: EncoderConfig) -> Result<Self> {
+        let gpu = gpu.clone();
+        Ok(Self {
+            bitrate: config.bitrate_bps,
+            thread: thread::Builder::new()
+                .name("host next encoder".into())
+                .spawn(move || Encoder::new(&gpu, &config))?,
+        })
+    }
+
+    fn is_ready(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    /// Closes the old one on the way, elsewhere, because that can take a while too.
+    fn get(self, old: Option<Encoder>) -> Option<Encoder> {
+        let new = self.thread.join().ok()?.ok();
+        if new.is_some() {
+            thread::spawn(move || drop(old));
+        }
+        new
+    }
 }
 
 #[cfg(test)]

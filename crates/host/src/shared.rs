@@ -5,8 +5,9 @@ use media::hub::View;
 use media::{Display, Window};
 use net::DeviceId;
 use net::media::MediaSender;
-use proto::wire::Start;
+use proto::wire::{Control, Start};
 use std::ops::Deref;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use stream::outgoing::Outgoing;
 use windows::Win32::Foundation::RECT;
@@ -32,6 +33,8 @@ pub struct Shared {
     pub same_machine: bool,
     /// Where the captured display is on the desktop.
     pub display: Mutex<Option<RECT>>,
+    /// The index of the display to stream, which the viewer can change.
+    chosen: AtomicU32,
 }
 
 impl Deref for Shared {
@@ -51,6 +54,7 @@ impl Shared {
         sender: MediaSender,
         same_machine: bool,
     ) -> Self {
+        let chosen = options.display.into();
         Self {
             outgoing: Outgoing::new(start, sender),
             device,
@@ -58,6 +62,7 @@ impl Shared {
             shown,
             same_machine,
             display: Mutex::default(),
+            chosen,
         }
     }
 
@@ -77,12 +82,40 @@ impl Shared {
         }
     }
 
+    pub fn chosen(&self) -> u32 {
+        self.chosen.load(Relaxed)
+    }
+
+    /// Shows another display from now on, if it is there.
+    pub fn choose(&self, index: u8) {
+        if self.displays().is_some() && Display::find(index.into()).is_ok() {
+            self.chosen.store(index.into(), Relaxed);
+        }
+    }
+
+    /// What the viewer can choose from. `None` if what it sees belongs to it alone.
+    pub fn displays(&self) -> Option<Control> {
+        if self.shown.second.is_some() || self.shown.stands_in || self.shown.window.is_some() {
+            return None;
+        }
+        let size = |display: Display| {
+            let rect = display.rect().unwrap_or_default();
+            let side = |length: i32| length.clamp(0, u16::MAX.into()) as u16;
+            (side(rect.right - rect.left), side(rect.bottom - rect.top))
+        };
+        let all = (0..Control::MAX_DISPLAYS as u32).map_while(|index| Display::find(index).ok());
+        Some(Control::Displays {
+            shown: self.chosen().try_into().ok()?,
+            sizes: all.map(size).collect(),
+        })
+    }
+
     /// The display to stream.
     pub fn source(&self) -> media::Result<Display> {
         // Another viewer may have a stand-in, or leave with it. So ask each time.
         match self.shown.second.or_else(|| self.options.second.stand_in()) {
             Some(display) => Ok(display),
-            None => Display::find(self.options.display),
+            None => Display::find(self.chosen()),
         }
     }
 }

@@ -186,14 +186,17 @@ impl Backend {
         };
         let settings = Settings::load(&folder)?;
         let shared = Arc::new_cyclic(|shared: &Weak<Shared>| Shared {
-            mice: Mice::new({
-                let shared = shared.clone();
-                move |news| {
-                    if let Some(shared) = shared.upgrade() {
-                        shared.hear_of_mouse(news);
+            mice: Mice::new(
+                {
+                    let shared = shared.clone();
+                    move |news| {
+                        if let Some(shared) = shared.upgrade() {
+                            shared.hear_of_mouse(news);
+                        }
                     }
-                }
-            }),
+                },
+                None,
+            ),
             mouse_is_over: AtomicBool::new(false),
             context,
             settings: Mutex::new(settings),
@@ -814,6 +817,7 @@ impl Shared {
                 max_mbps: settings.share_mbps,
                 view_only: !settings.allows(id, Right::Control),
                 clipboard: settings.allows(id, Right::Clipboard),
+                clipboard_helper: None,
                 second: self.second.clone(),
                 dismiss: self.dismiss.clone(),
                 shut_out: self.shut_out.clone(),

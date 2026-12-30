@@ -162,7 +162,7 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Silence for 2 seconds gives both their own mouse back. Close code 0 means that a person stopped it, so nobody reconnects.
 - Viewing ends the shared mouse, and it starts again afterwards by itself.
 - Pausing a stream only makes the viewer silent. The host then stops video, sound and held keys by itself, so older hosts work too.
-- The agent never shares the clipboard, here as well.
+- The agent never touches the clipboard itself, here as well: `tether clipboard` does.
 
 **Second monitor**
 - The driver (Virtual Display Driver 26.12.3) is in `third_party/vdd`, fetched by `scripts/package.ps1`, and must lie in `driver/` beside `tether.exe`. Hashes are in `monitor/src/driver.rs`.
@@ -170,7 +170,7 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - The viewer moves its own pointer to the host's position instead of drawing one, and starts without taking keyboard and mouse.
 - The laptop has an older copy of this driver (11.30.4.434, installed on 2026-10-31, disabled), not from Tether. "Install" would replace it and keep its settings as `vdd_settings.before-tether.xml`.
 - `HardwareCursor` must stay on in the driver's settings, or the pointer is painted into the picture.
-- Both machines need the same kit: the session protocol is now version 3 (`tether-session/3`).
+- Both machines need the same kit: the session protocol was version 3 then (`tether-session/3`), and is 5 now, which still talks to older ones.
 
 **Protocol and network**
 - A datagram is at most 1200 bytes, to fit Tailscale's 1280 MTU.
@@ -187,6 +187,10 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - On a session's connection, every incoming two-way stream after the control stream belongs to the host's clipboard. Nothing else may call `accept_bi`.
 - The clipboard is off when a machine views itself, at whatever address, since both ends would share one. So it can be tried only with two machines.
 - It must never run with the rights of the system: it would read files that the user may not. The agent sets it off, and `host::stream` checks again.
+- With the service on, `tether clipboard` runs as the signed-in user and does the clipboard for the agent. The two talk through `net/src/local.rs`. The agent only passes bytes on (`clipboard/src/bridge.rs`).
+- Cut files go to the recycle bin only after the other end has acknowledged every one and a new walk finds nothing else (`Listing::is_whole`). Through the helper that acknowledgement means nothing, so `ONLY_COPY` is set there.
+- From `tether-session/5` on (`Session.more`), an unknown control message is ignored. New ones need no new version, but must not be sent to older ones.
+- `Successor` in `host/src/video.rs` opens the next encoder on its own thread, so that a change of quality does not stop the picture.
 - An older copy's files are served only to a paste that had already listed them.
 - Control tags: 7 Ctrl+Alt+Del, 8 rumble and missing gamepad driver, 9 a note for the viewer.
 - `host::Options` in `app/src/agent.rs` names every field on purpose: each new one needs a decision about running with all rights.

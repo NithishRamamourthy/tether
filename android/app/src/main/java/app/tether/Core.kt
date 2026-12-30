@@ -82,6 +82,9 @@ object Core {
     /** 120 per notch; positive is up, or right. */
     @JvmStatic external fun wheel(horizontal: Boolean, delta: Int)
 
+    /** Shows another screen of the PC, counted from zero. */
+    @JvmStatic external fun show(display: Int)
+
     @JvmStatic external fun releaseAll()
 
     /** Everything as XInput has it. */
