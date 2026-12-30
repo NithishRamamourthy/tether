@@ -28,8 +28,8 @@ fn offer(installed_copy: bool, service: State, busy: bool) -> (Offer, &'static s
         ),
         (_, State::Absent, true) => (
             Offer::TurnOn,
-            "Also shows the lock screen and permission prompts. Runs with full rights, and turns \
-             off the shared clipboard when others view this device.",
+            "Also shows the lock screen and permission prompts, so that paired devices can unlock \
+             it. Runs with full rights.",
         ),
         (_, State::Absent, false) => (
             Offer::Install,

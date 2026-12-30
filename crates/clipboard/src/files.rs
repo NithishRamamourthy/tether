@@ -271,6 +271,12 @@ mod tests {
         fs::rename(folder.0.join("moved"), folder.0.join("top\\sub")).unwrap();
         assert!(listing.open(file, 0).is_ok());
         folder.write("top\\sub\\a", b"harmful!");
+        // Windows' clock for files is so coarse that all of this can happen in one moment.
+        let changed = File::options()
+            .write(true)
+            .open(folder.0.join("top\\sub\\a"));
+        let later = modified + Duration::from_secs(1);
+        changed.unwrap().set_modified(later).unwrap();
         assert!(listing.open(file, 0).is_err(), "it was changed");
     }
 
