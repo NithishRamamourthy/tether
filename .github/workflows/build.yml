@@ -1,52 +1,29 @@
-# Builds the downloads for Windows, Android phone and Android TV. They are under the finished run on the page Actions.
-# Starts only by hand there, or by pushing a branch named build: a private repository has a limited number of free minutes.
 name: Build
-# Only here: a test app for phone and TV with an id and a name of its own, which installs beside the released one.
-# It gets no key of the owner.
+# Only here: looks into the test apps of run 52750533546 before they go out. Prints counts, and keeps nothing.
 on:
   workflow_dispatch:
   push:
     branches: [build]
 permissions:
   contents: read
+  actions: read
 jobs:
-  android:
+  look:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LC_ALL: C
     steps:
-      - uses: actions/checkout@v4
-      - name: Tools
-        run: |
-          test -d "$ANDROID_HOME/ndk/29.0.14206865" && test -d "$ANDROID_HOME/platforms/android-37.1"
-          rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
-          cargo install --locked cargo-ndk
-      - name: The Rust side
-        env:
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
-        run: cargo ndk -t arm64-v8a -t x86_64 -t armeabi-v7a -P 29 -o android/app/src/main/jniLibs build -p android --release --locked
-      - name: The app and its tests
-        working-directory: android
-        run: gradle --no-daemon assembleRelease testDebugUnitTest
-      # One app for both.
-      - name: What is in it
-        run: |
-          apk=android/app/build/outputs/apk/release/app-release.apk
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/aapt2" dump badging "$apk" | grep -E "^(package|application-label:|sdkVersion|targetSdk|leanback|native-code)|launchable"
-          "$tools/apksigner" verify --verbose "$apk"
-          mkdir phone tv
-          cp "$apk" phone/Tether-test-Phone-0.4.9.apk
-          cp "$apk" tv/Tether-test-TV-0.4.9.apk
-          sha256sum phone/* tv/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tether-test-Phone
-          path: phone/*.apk
-          if-no-files-found: error
-          retention-days: 30
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tether-test-TV
-          path: tv/*.apk
-          if-no-files-found: error
-          retention-days: 30
+      - run: |
+          gh run download 52750533546 -D apps
+          sha256sum apps/*/*.apk
+          mkdir x && cd x && unzip -q ../apps/Tether-test-Phone/*.apk
+          ls lib/*
+          echo "files that look like keys: $(find . -iname '*.jks' -o -iname '*.keystore' -o -iname '*.p12' -o -iname '*.pem' -o -iname '*.key' | wc -l)"
+          for word in '@gmail' 'nithish' 'ramamourthy' 'Users[\\/]' '[CD]:\\' 'PRIVATE KEY' '/home/' '/root/' 'keystore'; do
+            echo "$word: $(grep -raoiE -- "$word" . | wc -l)"
+          done
+          grep -raohE '/home/[A-Za-z0-9_]+/[A-Za-z0-9_]+' . | sort | uniq -c
+          grep -raoiE 'PRIVATE KEY|[a-z.]{0,30}keystore[a-z.]{0,30}|[a-z0-9:/._-]{0,30}(nithish|ramamourthy)[a-z0-9:/._-]{0,40}' . | sort | uniq -c | head -30
