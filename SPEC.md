@@ -34,7 +34,7 @@ Windows needs a display driver for this. Candidate: Virtual Display Driver (MIT,
 | Encoder when hosting | AMD AMF (HEVC, AV1) | Intel Quick Sync (HEVC) |
 | Decoder when viewing | D3D11VA | D3D11VA |
 
-Neither machine needs NVIDIA support, so NVENC is out of V1.
+Neither machine needs NVIDIA support. It was added on 2026-12-30 for other PCs (NVENC, HEVC only), and has not run on a real one yet.
 
 ## Tech stack
 
@@ -54,7 +54,7 @@ The GUI framework must not sit in the video path. The stream gets its own Win32 
 | Concern | Choice | Note |
 |---|---|---|
 | Windows APIs | `windows` | Capture, D3D11, input, audio, services |
-| Encode and decode | FFmpeg (LGPL shared build): `hevc_amf`, `av1_amf`, `hevc_qsv`, D3D11VA | Sunshine uses this route for AMD and Intel; Moonlight uses it to decode. The Rust crates `shiguredo_amf` and `shiguredo_vpl` support Linux only. |
+| Encode and decode | FFmpeg (LGPL shared build): `hevc_amf`, `av1_amf`, `hevc_qsv`, `hevc_nvenc`, D3D11VA | Sunshine uses this route for AMD and Intel; Moonlight uses it to decode. The Rust crates `shiguredo_amf` and `shiguredo_vpl` support Linux only. |
 | Control channel | `quinn` (QUIC, TLS 1.3) | Pairing, settings, clipboard, files |
 | Media and input | Raw UDP, AES-GCM | Avoids QUIC congestion control delaying frames. Keys derive from the QUIC session. |
 | Loss recovery | `reed-solomon-simd` | Forward error correction |
@@ -170,7 +170,7 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 
 ## Out of scope (deferred)
 
-- NVIDIA, macOS, Linux and browser clients: not needed for these machines. Android phones and TVs are planned in `tasks/android.md`.
+- macOS, Linux and browser clients: not needed for these machines. Android phones and TVs are planned in `tasks/android.md`.
 - Compatibility with existing Sunshine or Moonlight installs: ties us to the GameStream protocol.
 - HDR: adds colour work to every stage.
 - 4:4:4 colour: Sunshine offers no 4:4:4 mode for AMD, so small coloured text will be slightly soft.
