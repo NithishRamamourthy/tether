@@ -28,11 +28,11 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
-| Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
-| Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
+| Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
+| Android phone | [Tether-Android-Phone-0.4.0.apk](https://github.com/hawk0x/tether/releases/download/v0.4.0/Tether-Android-Phone-0.4.0.apk) |
+| Android TV | [Tether-Android-TV-0.4.0.apk](https://github.com/hawk0x/tether/releases/download/v0.4.0/Tether-Android-TV-0.4.0.apk) |
 
-There is also a [portable Windows version](https://github.com/NithishRamamourthy/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 The phone and TV apps stay at 0.4.0 for now, and work with 0.4.9 on the PC, without what is marked as next app. New ones cannot install over them until the key that signed them is [stored on GitHub](HANDOFF.md).
 
@@ -46,7 +46,7 @@ First make sure that it is the right file. In PowerShell:
 Get-FileHash "$HOME\Downloads\Tether-0.4.9-x64.msi"
 ```
 
-It has to show the same SHA-256 as the [release page](https://github.com/NithishRamamourthy/tether/releases/tag/v0.4.9). If it does not, or if a warning names a virus, delete the file.
+It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.9). If it does not, or if a warning names a virus, delete the file.
 
 ## New in 0.4.9
 
