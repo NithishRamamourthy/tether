@@ -427,6 +427,7 @@ pub fn run(
 
     let controls = controls::attach(viewer.clone(), &window);
     media::process::stay_awake();
+    let _wifi = media::process::QuietWifi::start();
     window.run();
     quit.abort();
     drop(controls);

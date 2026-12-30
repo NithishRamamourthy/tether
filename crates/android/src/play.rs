@@ -9,13 +9,14 @@ use proto::wire::{
     AudioPacket, Control, CursorShape, CursorState, InputEvent, PadChange, Start, VideoCodec,
 };
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use stream::assembler::Frame;
 use stream::clock::{self, Ns};
 use stream::handoff::Handoff;
+use stream::phase::Phase;
 use stream::sound::Sound;
 use stream::typing::{self, By};
 use stream::{Link, Sink, link};
@@ -126,6 +127,9 @@ pub struct Shared {
     pub wishes: Wishes,
     pub frames: Handoff<Arrived>,
     pub stats: Mutex<Stats>,
+    pub phase: Mutex<Phase>,
+    /// What to add to our clock to get Android's. Zero until that is known.
+    ahead: AtomicI64,
     /// `None` if the user wants no sound.
     pub sound: Option<Mutex<Sound>>,
     link: Mutex<Option<Arc<Link>>>,
@@ -156,6 +160,12 @@ impl Shared {
 
     pub fn link(&self) -> Option<Arc<Link>> {
         lock(&self.link).clone()
+    }
+
+    /// `now` on the clock of `System.nanoTime`.
+    pub fn android_time(&self, now: Ns) -> Option<i64> {
+        let ahead = self.ahead.load(Relaxed);
+        (ahead != 0).then(|| (now as i64).saturating_add(ahead))
     }
 
     /// Ends everything. Kotlin then closes the picture.
@@ -243,6 +253,8 @@ impl Play {
             wishes,
             frames: Handoff::new(usize::MAX),
             stats: Mutex::default(),
+            phase: Mutex::default(),
+            ahead: AtomicI64::new(0),
             link: Mutex::default(),
             text: AtomicBool::new(false),
             cursor: Mutex::default(),
@@ -347,6 +359,24 @@ impl Play {
             .collect();
         // While holding the lock, so that changes leave in order.
         self.send(&events);
+    }
+
+    /// Before each picture of this display. It takes new ones at `deadline` and every `period`
+    /// nanoseconds before and after. All times are Android's.
+    pub fn refreshed(&self, android_now: i64, deadline: i64, period: i64) {
+        let now = clock::now();
+        let ahead = android_now.saturating_sub(now as i64);
+        self.shared.ahead.store(ahead, Relaxed);
+        let (Ok(deadline), Ok(period)) = (
+            Ns::try_from(deadline.saturating_sub(ahead)),
+            Ns::try_from(period),
+        ) else {
+            return;
+        };
+        let shift = lock(&self.shared.phase).shift(now, deadline, period);
+        if let (Some(shift), Some(link)) = (shift, self.shared.link()) {
+            link.shift(shift);
+        }
     }
 
     pub fn cursor(&self) -> CursorState {

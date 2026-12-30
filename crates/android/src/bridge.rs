@@ -324,6 +324,20 @@ extern "system" fn Java_app_tether_Core_padGone(_: JNIEnv, _: JClass, index: jin
     }
 }
 
+/// See [`Play::refreshed`](crate::play::Play::refreshed).
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_refreshed(
+    _: JNIEnv,
+    _: JClass,
+    now: jlong,
+    deadline: jlong,
+    period: jlong,
+) {
+    if let Some(app) = APP.get() {
+        app.with_play(|play| play.refreshed(now, deadline, period));
+    }
+}
+
 /// The host's pointer in one number: x and y in 16 bits each, then the shape, which is zero while
 /// there is none to draw.
 #[unsafe(no_mangle)]

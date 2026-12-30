@@ -213,15 +213,32 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         running = false
+        inputAtOnce(false)
         Core.stop()
         Model.status = "Connecting"
     }
 
     override fun doFrame(time: Long) {
         if (!running) return
+        inputAtOnce(true)
+        // Later than that, a picture has to wait for the next one of the display.
+        val deadline = time - display.appVsyncOffsetNanos - display.presentationDeadlineNanos
+        Core.refreshed(System.nanoTime(), deadline, (1e9 / display.refreshRate).toLong())
         onFrame()
         pointer.look(picture.width() / shape.first)
         Choreographer.getInstance().postFrameCallback(this)
+    }
+
+    /**
+     * Android otherwise keeps movements of mice, controllers and their touchpads until the next
+     * picture. Fingers are the business of [PadView]. Asked before each picture, because Android
+     * forgets it when another view gets the focus. Costs nothing if it is so already.
+     */
+    private fun inputAtOnce(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val all = InputDevice.SOURCE_CLASS_JOYSTICK or InputDevice.SOURCE_CLASS_TRACKBALL or
+            InputDevice.SOURCE_CLASS_POSITION
+        rootView.requestUnbufferedDispatch(if (on) all else InputDevice.SOURCE_CLASS_NONE)
     }
 
     /** Keeps what is on the screen, and then goes on with [then]. */

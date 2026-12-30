@@ -36,6 +36,8 @@ const SHUT_OUT: &str = "The other device is locked or asks for permission. To se
 
 pub fn run(shared: &Shared, say: &UnboundedSender<Control>) -> Result<()> {
     media::process::stay_awake();
+    media::process::run_ahead_of_games();
+    let _wifi = media::process::QuietWifi::start();
     let mut state = Stream::default();
     let mut door = Door::default();
     let mut failures = 0;
@@ -178,7 +180,8 @@ fn stream(
             continue;
         }
         // Wait first and capture second, so that a late frame is always the newest one.
-        if let Some(pacer) = &pacer {
+        if let Some(pacer) = &mut pacer {
+            pacer.shift(shared.shift.swap(0, Relaxed));
             thread::sleep(pacer.wait(clock::now()));
         }
         if shared.frames.wait_for_room().is_none() {
@@ -313,6 +316,11 @@ impl Pacer {
         }
     }
 
+    /// Moves all captures from now on, so that they suit the viewer's display.
+    fn shift(&mut self, by: i32) {
+        self.due = self.due.saturating_add_signed(by.into());
+    }
+
     fn wait(&self, now: Ns) -> Duration {
         Duration::from_nanos(self.due.saturating_sub(now))
     }
@@ -397,5 +405,8 @@ mod tests {
         assert_eq!(pacer.due, 1_020_000_000);
         pacer.captured(5_000_000_000);
         assert_eq!(pacer.due, 5_010_000_000);
+        pacer.shift(-3_000_000);
+        pacer.captured(5_007_100_000);
+        assert_eq!(pacer.due, 5_017_000_000);
     }
 }

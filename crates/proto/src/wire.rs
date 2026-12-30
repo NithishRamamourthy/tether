@@ -164,6 +164,30 @@ impl Report {
     }
 }
 
+/// Viewer to host: how many nanoseconds later pictures should be captured, so that they are ready
+/// just before the viewer's display takes them. Negative is earlier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shift(pub i32);
+
+impl Shift {
+    /// Longer than the period of any display worth the effort.
+    const MAX: i32 = 25_000_000;
+
+    pub fn write(self, out: &mut Vec<u8>) {
+        out.extend(self.0.to_be_bytes());
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let mut r = Reader(bytes);
+        let shift = i32::from_be_bytes(r.array()?);
+        r.end()?;
+        if !(-Self::MAX..=Self::MAX).contains(&shift) {
+            return Err(ProtoError::Malformed);
+        }
+        Ok(Self(shift))
+    }
+}
+
 /// Where the host's cursor is and how it looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CursorState {
@@ -719,6 +743,17 @@ mod tests {
         let mut out = Vec::new();
         write(&mut out);
         out
+    }
+
+    #[test]
+    fn a_shift_arrives_and_a_senseless_one_does_not() {
+        for shift in [0, -4_000_000, 25_000_000] {
+            let bytes = written(|out| Shift(shift).write(out));
+            assert_eq!(Shift::parse(&bytes), Ok(Shift(shift)));
+        }
+        let bytes = written(|out| Shift(i32::MIN).write(out));
+        assert!(Shift::parse(&bytes).is_err());
+        assert!(Shift::parse(&[0; 5]).is_err());
     }
 
     fn event() -> impl Strategy<Value = InputEvent> {

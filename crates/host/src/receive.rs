@@ -6,7 +6,7 @@ use crate::shared::{Shared, lock};
 use input::{Inbox, Injector, Pads};
 use net::media::MediaReceiver;
 use proto::packet::Kind;
-use proto::wire::{Control, InputEvent, InputPacket, Report};
+use proto::wire::{Control, InputEvent, InputPacket, Report, Shift};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
@@ -45,6 +45,11 @@ pub fn run(
                 if let Ok(report) = Report::parse(packet.payload) {
                     shared.reported(&report);
                     shared.send_status();
+                }
+            }
+            Kind::Shift => {
+                if let Ok(Shift(shift)) = Shift::parse(packet.payload) {
+                    shared.shift.store(shift, Relaxed);
                 }
             }
             Kind::Input => {

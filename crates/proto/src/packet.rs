@@ -33,6 +33,8 @@ pub enum Kind {
     Report = 4,
     /// Host to viewer: the answer.
     Status = 5,
+    /// Viewer to host: capture a little later or earlier. Unknown before 0.4.3, and ignored there.
+    Shift = 6,
 }
 
 impl Kind {
@@ -43,6 +45,7 @@ impl Kind {
             3 => Ok(Self::Input),
             4 => Ok(Self::Report),
             5 => Ok(Self::Status),
+            6 => Ok(Self::Shift),
             _ => Err(ProtoError::Malformed),
         }
     }
