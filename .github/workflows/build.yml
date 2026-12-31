@@ -48,6 +48,7 @@ jobs:
           $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
           cargo test --release --locked --target-dir target\portable -p proto -p net -p stream -p mouse -p panel -p tether
           cargo test --release --locked --target-dir target\portable -p clipboard --lib -- --skip shell
+          cargo test --release --locked --target-dir target\portable -p monitor --lib -- settings:: modes:: plan:: folder::
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
