@@ -1,4 +1,5 @@
-//! Gamepads: read with XInput on the viewer, and shown to the host's programs as Xbox 360 pads.
+//! Gamepads: read with XInput on the viewer, and shown to the host's programs as Xbox 360 pads, or
+//! as DualShock 4 if a phone or TV has a PlayStation controller.
 //!
 //! The host needs a driver for that, which the user installs. `vigem` talks to it.
 
@@ -25,11 +26,21 @@ pub struct PadState {
     /// Horizontal and vertical, where up and right are positive.
     pub left: (i16, i16),
     pub right: (i16, i16),
+    /// Show it as a PlayStation controller. Never so for a pad from XInput.
+    pub playstation: bool,
 }
 
 impl PadState {
     /// Strength of the large and of the small motor.
     pub const STILL: (u8, u8) = (0, 0);
+
+    /// The same pad while nobody touches it.
+    fn untouched(self) -> Self {
+        Self {
+            playstation: self.playstation,
+            ..Self::default()
+        }
+    }
 
     /// [`PadChange::Gone`] leaves it as it is.
     fn apply(&mut self, change: PadChange) {
@@ -38,6 +49,7 @@ impl PadState {
             PadChange::Triggers { left, right } => self.triggers = (left, right),
             PadChange::Stick { right: false, x, y } => self.left = (x, y),
             PadChange::Stick { right: true, x, y } => self.right = (x, y),
+            PadChange::PlayStation => self.playstation = true,
             PadChange::Gone => {}
         }
     }
@@ -84,6 +96,7 @@ mod tests {
             triggers: (1, 255),
             left: (5, 6),
             right: (i16::MIN, i16::MAX),
+            playstation: false,
         };
         for from in [None, Some(old)] {
             let mut state = from.unwrap_or_default();

@@ -74,6 +74,7 @@ impl Packet {
                         triggers: (pad[3], pad[4]),
                         left: (axis(5), axis(7)),
                         right: (axis(9), axis(11)),
+                        playstation: false,
                     })
                 });
                 let states: Vec<_> = states.collect();
@@ -233,6 +234,7 @@ mod tests {
             triggers: (1, 255),
             left: (i16::MIN, 5),
             right: (-6, i16::MAX),
+            playstation: false,
         };
         let states = [None, Some(held), Some(PadState::default()), None];
         let motors = [(1, 2), (3, 4), (0, 0), (255, 0)];

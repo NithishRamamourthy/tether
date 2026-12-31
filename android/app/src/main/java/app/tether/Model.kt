@@ -25,6 +25,9 @@ data class Pc(val id: String, val name: String)
 
 sealed interface Screen {
     data object Home : Screen
+
+    /** The games of Steam on the PC. Only on TVs. */
+    data object Steam : Screen
     data object Pair : Screen
     data object Settings : Screen
     data object Controller : Screen
@@ -84,6 +87,9 @@ class Choices(private val store: SharedPreferences) {
     /** The PC's screen gets the size of this TV while it is shown here. */
     var match by flag("match", false)
     var hdr by flag("hdr", false)
+
+    /** Games see a PlayStation controller as what it is, and not as one for the Xbox. */
+    var playstation by flag("playstation", true)
 
     /** How far a stick has to go before it counts. */
     var dead by number("dead", 0f)
@@ -258,6 +264,10 @@ object Model {
     var hasWindows by mutableStateOf(false)
     var oneWindow by mutableStateOf(false)
 
+    /** The PC can show games a PlayStation controller. */
+    var hasPlaystation by mutableStateOf(false)
+        private set
+
     /** The PC has a virtual microphone, which this device's can speak through. */
     var hears by mutableStateOf(false)
 
@@ -309,7 +319,7 @@ object Model {
     }
 
     /** The pages of the TV, in the order of their names at the top. */
-    val tabs = listOf(Screen.Home to "Home", Screen.Controller to "Controller", Screen.Settings to "Settings")
+    val tabs = listOf(Screen.Home to "Home", Screen.Steam to "Steam", Screen.Controller to "Controller", Screen.Settings to "Settings")
 
     fun turn(by: Int) {
         val now = tabs.indexOfFirst { it.first == screen }
@@ -448,6 +458,7 @@ object Model {
                 touches = news[1] == "1"
                 hears = news[2] == "1"
                 hasWindows = news[3] == "1"
+                hasPlaystation = news[4] == "1"
                 // After a pause the connection is a new one.
                 if (speaks) Core.speak(hears)
             }
@@ -482,7 +493,7 @@ object Model {
         this.game = game
         this.desktop = desktop
         this.second = second
-        before = if (screen is Screen.Panel) screen else Screen.Home
+        before = if (screen is Screen.Panel || screen == Screen.Steam) screen else Screen.Home
         Board.close()
         waking = null
         problem = null
@@ -491,6 +502,7 @@ object Model {
         touches = false
         hears = false
         hasWindows = false
+        hasPlaystation = false
         oneWindow = false
         speaks = false
         zoomed = false

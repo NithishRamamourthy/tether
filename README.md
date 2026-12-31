@@ -301,6 +301,24 @@ In the menus, the D-pad moves, A / ✕ chooses, B / ○ goes back. While connect
 
 The page **Controller** in the app changes them. A TV remote works as well: its ring moves the pointer, OK clicks, Back opens the menu.
 
+**Steam** at the top of the TV app, from 0.4.10 on, shows the Steam games that are installed on the PC. Choose one with A / ✕ or OK, and it starts on the PC and plays on the TV. LB and RB / L1 and R1 change pages. It uses the [panel](#the-panel) of the PC, so that has to be on there, as it is at first.
+
+#### PlayStation controllers
+
+With 0.4.10 on both the PC and the phone or TV, a PS5 or PS4 controller is a PlayStation controller for games as well, so those that know it show ✕ ○ □ △. The driver on the PC, ViGEmBus, can only make a PS4 controller, so that is what games see of a DualSense, too:
+
+| On the DualSense | In games |
+|---|---|
+| ✕ ○ □ △, D-pad, sticks, L1, R1, L3, R3, Options | The same |
+| L2, R2 | The same, with how far they are pressed, but without the resistance of adaptive triggers |
+| Create | **Share** of the PS4 controller. Where Android does not pass the touchpad on, it also presses the touchpad |
+| Pressing the touchpad | The same, but not where the finger is |
+| PS | The same if Android passes it on. Otherwise **Press the PS button** in the menu |
+| Vibration | Ordinary rumble, without the finer haptics |
+| Motion, light, microphone button, speaker | Nothing |
+
+Some games know only Xbox controllers and then do not react. Steam translates for its own games if **PlayStation controller support** is on in its controller settings. For others, choose **Xbox** under **What games see**, on the page **Controller** at **In games**. Older versions on either side show an Xbox controller, as before.
+
 ### Your devices
 
 Home shows every paired device. More is on the page **This PC** or **This laptop**:
@@ -325,8 +343,9 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 
 ## Known limits
 
+- PlayStation controllers in games and the Steam page of the TV app are new in 0.4.10. They have not been tried with a real controller, game or TV yet.
 - The panel has only been tried with an Android emulator and one laptop. Apple Music, Discord, Steam and Epic games, and the power buttons have not been tried for real.
-- The panel does not work while Tether runs as administrator.
+- The panel, and with it the Steam page on the TV, does not work while Tether runs as administrator.
 - Sharing the mouse has been tried with a stand-in for the second machine, not between two real ones yet. It does not work while one machine views another.
 - With several devices around one PC, the mouse and keyboard of each reach all the others, always through that PC. The clipboard goes only between that PC and each other one, and so do files. A controller goes from the PC it is plugged into to its neighbour, and programs on the first PC still see it. Phones and TVs take no controller, no clipboard and no files this way.
 - On a phone or TV, the shared mouse is one finger. The arrow keys work best on Android 13 or later.

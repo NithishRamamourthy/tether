@@ -26,6 +26,9 @@ pub enum PadError {
     Full,
     #[error("the gamepad driver failed: {0}")]
     Driver(#[from] windows::core::Error),
+    /// It can stay like that until a game starts.
+    #[error("nothing reads the gamepad now")]
+    Unread,
 }
 
 pub type Say = Arc<dyn Fn(Control) + Send + Sync>;
@@ -34,7 +37,7 @@ pub type Say = Arc<dyn Fn(Control) + Send + Sync>;
 pub trait Bus {
     type Pad: VirtualPad;
     /// Rumble for it goes to `say`, as the viewer's pad number `number`.
-    fn plug_in(&mut self, number: u8, say: &Say) -> Result<Self::Pad, PadError>;
+    fn plug_in(&mut self, number: u8, playstation: bool, say: &Say) -> Result<Self::Pad, PadError>;
 }
 
 /// Unplugged when dropped.
@@ -152,7 +155,7 @@ fn run<B: Bus>(shared: &Shared, mut slots: Slots<B>) {
             }
             wanted.changed = false;
             if wanted.let_go {
-                wanted.states.map(|pad| pad.map(|_| PadState::default()))
+                wanted.states.map(|pad| pad.map(PadState::untouched))
             } else {
                 wanted.states
             }
@@ -167,6 +170,7 @@ enum Slot<P> {
     Refused,
     In {
         pad: P,
+        playstation: bool,
         shown: Option<PadState>,
         failing_since: Option<Instant>,
     },
@@ -195,10 +199,15 @@ impl<B: Bus> Slots<B> {
                 *slot = Slot::Empty;
                 continue;
             };
+            // Another controller has taken its place before we could look.
+            if matches!(slot, Slot::In { playstation, .. } if *playstation != wanted.playstation) {
+                *slot = Slot::Empty;
+            }
             if let Slot::Empty = slot {
-                *slot = match self.bus.plug_in(number, &self.say) {
+                *slot = match self.bus.plug_in(number, wanted.playstation, &self.say) {
                     Ok(pad) => Slot::In {
                         pad,
+                        playstation: wanted.playstation,
                         shown: None,
                         failing_since: None,
                     },
@@ -212,6 +221,7 @@ impl<B: Bus> Slots<B> {
                 pad,
                 shown,
                 failing_since,
+                ..
             } = slot
             else {
                 continue;
@@ -223,6 +233,11 @@ impl<B: Bus> Slots<B> {
                 Ok(()) => {
                     *shown = Some(*wanted);
                     *failing_since = None;
+                }
+                Err(PadError::Unread) => {
+                    *shown = None;
+                    *failing_since = None;
+                    settled = false;
                 }
                 Err(error) => {
                     // The driver may have taken it anyway, so nothing is certain now.
@@ -247,7 +262,7 @@ fn refuse(say: &Say, error: &PadError) {
             "Four gamepads are in use on the other device already. This one does nothing.".into(),
         ),
         PadError::NoDriver => Control::NoGamepad { installed: false },
-        PadError::Driver(_) => Control::NoGamepad { installed: true },
+        PadError::Driver(_) | PadError::Unread => Control::NoGamepad { installed: true },
     });
 }
 
@@ -262,6 +277,7 @@ mod tests {
         pads: Vec<(u8, Option<PadState>)>,
         no_driver: bool,
         busy: bool,
+        unread: bool,
         plugged: u32,
     }
 
@@ -272,7 +288,7 @@ mod tests {
 
     impl Bus for FakeBus {
         type Pad = FakePad;
-        fn plug_in(&mut self, number: u8, _: &Say) -> Result<FakePad, PadError> {
+        fn plug_in(&mut self, number: u8, _: bool, _: &Say) -> Result<FakePad, PadError> {
             let mut world = self.0.lock().unwrap();
             if world.no_driver {
                 return Err(PadError::NoDriver);
@@ -286,6 +302,9 @@ mod tests {
     impl VirtualPad for FakePad {
         fn show(&mut self, state: &PadState) -> Result<(), PadError> {
             let mut world = self.0.lock().unwrap();
+            if world.unread {
+                return Err(PadError::Unread);
+            }
             if world.busy {
                 return Err(windows::core::Error::empty().into());
             }
@@ -313,6 +332,7 @@ mod tests {
         triggers: (0, 200),
         left: (100, 0),
         right: (0, 0),
+        playstation: false,
     };
 
     #[test]
@@ -368,6 +388,42 @@ mod tests {
         assert!(world.lock().unwrap().pads.is_empty());
         let refused = Control::NoGamepad { installed: true };
         assert_eq!(said.try_iter().collect::<Vec<_>>(), [refused]);
+    }
+
+    #[test]
+    fn a_controller_of_the_other_kind_is_plugged_in_anew() {
+        let (world, mut slots, said) = slots();
+        let now = Instant::now();
+        let sony = PadState {
+            playstation: true,
+            ..PRESSED
+        };
+        slots.update(&[Some(PRESSED), None, None, None], now);
+        slots.update(&[Some(sony), None, None, None], now);
+        assert_eq!(world.lock().unwrap().pads, [(0, Some(sony))]);
+        assert_eq!(world.lock().unwrap().plugged, 2);
+        // While nobody touches it, it is still the same one.
+        slots.update(&[Some(sony.untouched()), None, None, None], now);
+        assert_eq!(world.lock().unwrap().pads, [(0, Some(sony.untouched()))]);
+        assert_eq!(world.lock().unwrap().plugged, 2);
+        assert!(said.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_pad_that_nothing_reads_stays() {
+        let (world, mut slots, said) = slots();
+        let start = Instant::now();
+        world.lock().unwrap().unread = true;
+        for hours in 0..3 {
+            let now = start + Duration::from_secs(3600 * hours);
+            assert!(!slots.update(&[Some(PRESSED), None, None, None], now));
+        }
+        // A game starts.
+        world.lock().unwrap().unread = false;
+        assert!(slots.update(&[Some(PRESSED), None, None, None], start));
+        assert_eq!(world.lock().unwrap().pads, [(0, Some(PRESSED))]);
+        assert_eq!(world.lock().unwrap().plugged, 1);
+        assert!(said.try_recv().is_err());
     }
 
     #[test]

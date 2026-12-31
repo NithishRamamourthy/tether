@@ -154,6 +154,8 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - The keyboard hook and window procedure run on the window's thread and can be re-entered, so `Controls` uses only `Cell`s.
 - A hidden pointer on the host switches the viewer to raw movements. On a single machine this latches, because the viewer then hides the pointer itself.
 - Num Lock, Pause and right Shift need special scan codes (`keys.rs`).
+- A PlayStation controller of a phone or TV is a DualShock 4 for the host's programs (`gamepad/vigem.rs`). It is sent as one only after the host's `Abilities` said so, and its first change is `PadChange::PlayStation`. Checked against the driver's source, **never run with the real driver**. XInput does not know such a pad, so games that know only XInput need Steam's translation, or the app's choice "Xbox".
+- The driver takes a state of a DualShock 4 only while Windows waits for one. It then says "no more items", which is no failure (`PadError::Unread`).
 - Of an animated pointer only the first picture is sent.
 - Windows ignores injected input while an elevated program is in front, unless the host is elevated.
 

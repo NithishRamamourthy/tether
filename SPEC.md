@@ -192,4 +192,4 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 11. **Clipboard and files:** only what was copied is offered, and it is sent when somebody pastes. The receiver asks for files by number, never by path, and one unsafe name refuses the whole list. Transfers slow down before they delay the video.
 12. **Before sign-in:** only an installed copy in Program Files can add the service. Its agent has the rights of the system, so it never touches the clipboard or files, and only an administrator can let a new device in.
 13. **Matching:** the real display changes first, the virtual one stands in if it cannot. Nothing is saved in Windows, and a guard process restores the layout.
-14. **Gamepads:** ViGEmBus (retired, BSD-3). Tether only opens its page; the user installs it.
+14. **Gamepads:** ViGEmBus (retired, BSD-3). Tether only opens its page; the user installs it. It makes Xbox 360 pads, and DualShock 4 for PlayStation controllers on a phone or TV. It cannot make a DualSense.

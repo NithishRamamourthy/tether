@@ -94,6 +94,12 @@ class DesktopTest {
         assertEquals(listOf(PadState.X, 255, 0), listOf(other.buttons, other.leftTrigger, other.rightTrigger))
     }
 
+    @Test fun `games get the buttons that nobody can change`() {
+        val state = PadState().apply { buttons = PadState.GUIDE or PadState.TOUCHPAD }
+        assertEquals(state.buttons, forGame(state, 0, 0f) { 0 }.buttons)
+        assertEquals(PadState.GUIDE, forGame(state, PadState.TOUCHPAD, 0f) { it }.buttons)
+    }
+
     @Test fun `every row of the keyboard is equally wide`() {
         for (row in Board.layers.flatten()) assertEquals(15f, row.map { it.width }.sum(), 0.01f)
     }

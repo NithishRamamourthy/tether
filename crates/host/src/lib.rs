@@ -259,6 +259,7 @@ async fn stream(
             touch: allowed,
             // Not on a display that was made for this viewer alone.
             windows: shared.displays().is_some(),
+            playstation: allowed,
             microphone: allowed
                 && tokio::task::spawn_blocking(audio::microphone::is_installed)
                     .await

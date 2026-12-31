@@ -249,7 +249,7 @@ class Desktop(private val out: Out) {
 fun forGame(from: PadState, ignored: Int, dead: Float, task: (Int) -> Int): PadState {
     val to = PadState()
     val held = from.held and ignored.inv()
-    to.buttons = held and PadState.GUIDE
+    to.buttons = held and (PadState.GUIDE or PadState.TOUCHPAD)
     for (control in PadState.CONTROLS) {
         val target = task(control)
         // Triggers keep how far they are pressed, as long as they stay triggers.

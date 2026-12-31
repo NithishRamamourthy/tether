@@ -145,7 +145,7 @@ object Core {
     /** 16 bits, 48 kHz, left and right in turn. */
     @JvmStatic external fun screenSound(samples: ShortArray, count: Int)
 
-    /** Everything as XInput has it. */
+    /** Everything as XInput has it. Games see a PlayStation controller if [playstation] and the PC can do that. */
     @JvmStatic external fun pad(
         index: Int,
         buttons: Int,
@@ -155,6 +155,7 @@ object Core {
         leftY: Int,
         rightX: Int,
         rightY: Int,
+        playstation: Boolean,
     )
 
     @JvmStatic external fun padGone(index: Int)

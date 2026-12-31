@@ -754,6 +754,8 @@ async fn watch(
                     touch,
                     microphone,
                     windows,
+                    // XInput, where our pads come from, knows no such controller.
+                    playstation: _,
                 }) => {
                     viewer.has_windows.store(windows, Relaxed);
                     viewer.takes_touch.store(touch, Relaxed);

@@ -19,7 +19,7 @@ on-screen gamepad, type from the phone, and a TV app that a controller can opera
   types as Unicode. Android keyboards send words, corrections and emoji, not keys. This needs an
   updated Tether on the PC, and a viewer must not send it to one that does not know it.
 - **Gamepads** reach the PC through the pad events that exist already, so games see an Xbox
-  controller. The PC needs ViGEmBus, which the user installs.
+  controller, or since 0.4.10 a DualShock 4 for a PlayStation controller. The PC needs ViGEmBus, which the user installs.
 - Android 10 (API 29) or later; 64-bit ARM, plus 32-bit ARM because many TV boxes still use it.
 - Outside the shop: an APK on the GitHub release, signed with a key that stays on this
   laptop and never enters the repository. Losing it means reinstalling, so the user backs it up.

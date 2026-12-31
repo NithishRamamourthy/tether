@@ -30,6 +30,7 @@ impl Source for XInput {
             triggers: (pad.bLeftTrigger, pad.bRightTrigger),
             left: (pad.sThumbLX, pad.sThumbLY),
             right: (pad.sThumbRX, pad.sThumbRY),
+            playstation: false,
         })
     }
 

@@ -412,6 +412,7 @@ extern "system" fn Java_app_tether_Core_pad(
     left_y: jint,
     right_x: jint,
     right_y: jint,
+    playstation: jboolean,
 ) {
     let trigger = |value: jint| value.clamp(0, 255) as u8;
     let pad = Pad {
@@ -419,6 +420,7 @@ extern "system" fn Java_app_tether_Core_pad(
         triggers: (trigger(left_trigger), trigger(right_trigger)),
         left: (small(left_x), small(left_y)),
         right: (small(right_x), small(right_y)),
+        playstation: playstation != 0,
     };
     if let (Some(app), Ok(index)) = (APP.get(), usize::try_from(index)) {
         app.with_play(|play| play.pad(index, Some(pad)));
