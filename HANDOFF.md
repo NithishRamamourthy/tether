@@ -1,11 +1,12 @@
 # Handoff: Tether
 
 Last updated 2026-12-26 after the new Windows design, Start with Windows, Pause and the shared mouse. Released as 0.4.0, where the phone and TV app got the same design (release files come from `scripts/package.ps1`).
+**Much has been added since**: the [README](README.md) says what each version after 0.4.0 brought. The states below are from 0.4.0.
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
 
-One Windows app in Rust, installed on both of the user's machines, for low-latency remote desktop. It combines the features of Sunshine (host), Moonlight (viewer) and TailRemote (remote access). Latency is the top priority. "Tether" is a working name. Private use only, and no code is copied from those projects.
+One Windows app in Rust, installed on both of the user's machines, for low-latency remote desktop. It combines the features of Sunshine (host), Moonlight (viewer) and TailRemote (remote access). Latency is the top priority. It is public under the MIT licence, and no code is copied from those projects.
 
 | | PC | Laptop (where this repo lives) |
 |---|---|---|
