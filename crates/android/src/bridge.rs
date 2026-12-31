@@ -522,6 +522,13 @@ extern "system" fn Java_app_tether_Core_announce(mut env: JNIEnv, _: JClass, kin
     }
 }
 
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_search(_: JNIEnv, _: JClass) {
+    if let Some(app) = APP.get() {
+        app.search();
+    }
+}
+
 /// The ids of those that may use this device's screen, with commas in between.
 #[unsafe(no_mangle)]
 extern "system" fn Java_app_tether_Core_mayControl(mut env: JNIEnv, _: JClass, ids: JString) {

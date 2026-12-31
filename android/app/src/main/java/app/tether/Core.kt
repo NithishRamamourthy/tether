@@ -28,6 +28,9 @@ object Core {
     /** Where a device was before: addresses or names, with commas in between. */
     @JvmStatic external fun know(id: String, addresses: String)
 
+    /** Asks the network again which devices are there. */
+    @JvmStatic external fun search()
+
     /** Asks a device whether it is awake. The answer comes as news. */
     @JvmStatic external fun look(id: String)
 

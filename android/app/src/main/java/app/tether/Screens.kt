@@ -449,6 +449,14 @@ fun PairPage(brand: Brand) {
             val new = Model.found.values.filter { pc -> Model.devices.none { it.id == pc.id } && Model.kinds[pc.id] != "phone" && !(Model.tv && Model.kinds[pc.id] == "tv") }
             Section("Choose your PC", true)
             Words("Tether has to be open on the PC, with \"Allow connections\" on.", size = 15.sp, color = Look.quiet)
+            LaunchedEffect(Unit) {
+                while (true) {
+                    // Waits while nobody sees the page.
+                    withFrameNanos {}
+                    Core.search()
+                    delay(5000)
+                }
+            }
             if (new.isEmpty()) Entry("Looking for PCs", "On this network", PanelIcons.BUSY) {}
             for (pc in new.sortedBy { it.name }) {
                 val tv = Model.kinds[pc.id] == "tv"

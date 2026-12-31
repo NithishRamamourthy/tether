@@ -63,6 +63,7 @@ Not released yet, and not tried on real devices:
 
 - [PlayStation controllers](#playstation-controllers) of a phone or TV are PlayStation controllers in games.
 - The TV app has a page [Steam](#on-a-tv-or-with-a-controller), which starts your Steam games and shows them on the TV.
+- While you pair, the sign beside "Looking for PCs" moves, on the phone, the TV and Windows. The search goes on for as long as the page is open: it asks the network every five seconds, where before it soon asked only once an hour.
 - The display driver is installed with one display and an older, tried part of Windows (Direct3D 11). One PC's graphics driver crashed when it was installed with four and Direct3D 12. Whether this is the cure is not known yet.
 
 ## New in 0.4.9

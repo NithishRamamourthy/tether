@@ -163,6 +163,7 @@ struct Shared {
     share_changed: Notify,
     /// The user is about to need fresh news from Tailscale.
     ask_tailscale: Notify,
+    ask_network: Notify,
     second: host::second::SecondMonitor,
     dismiss: host::Dismiss,
     /// A viewer could not see the lock screen here.
@@ -205,6 +206,7 @@ impl Backend {
             state: Mutex::new(state),
             share_changed: Notify::new(),
             ask_tailscale: Notify::new(),
+            ask_network: Notify::new(),
             second: Default::default(),
             dismiss: Default::default(),
             shut_out: Arc::default(),
@@ -278,6 +280,11 @@ impl Backend {
 
     pub fn hide_pin(&self) {
         self.state().hide_pin();
+    }
+
+    /// Asks the network again which devices are there.
+    pub fn look_for_devices(&self) {
+        self.shared.ask_network.notify_one();
     }
 
     pub fn pair(&self, target: Target, pin: Pin) {
@@ -904,7 +911,19 @@ impl Shared {
     }
 
     async fn watch_network(self: &Arc<Self>, mut discovery: Discovery) {
-        while let Some(change) = discovery.next().await {
+        loop {
+            let change = tokio::select! {
+                // What has come already goes first, because asking again throws it away.
+                biased;
+                change = discovery.next() => change,
+                () = self.ask_network.notified() => {
+                    if let Err(error) = discovery.ask_again() {
+                        self.log(&format!("cannot look for devices: {error}"));
+                    }
+                    continue;
+                }
+            };
+            let Some(change) = change else { break };
             match change {
                 Change::Found(found) => {
                     let id = found.device.id;

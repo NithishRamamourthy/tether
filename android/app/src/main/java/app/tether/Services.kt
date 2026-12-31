@@ -217,7 +217,9 @@ fun SessionsWidget() = Shown(PanelModel.of<Ai>(Topic.AI), "Claude and Codex", "T
                 Arrangement.spacedBy(12.dp),
                 Alignment.CenterVertically,
             ) {
-                Icon(icon, 22.dp, if (waits) Look.accent else Look.quiet, 1.8f)
+                // The panel can stay open for hours.
+                if (session.state == "working") Busy(22.dp, Look.quiet, 1.8f, calm = true)
+                else Icon(icon, 22.dp, if (waits) Look.accent else Look.quiet, 1.8f)
                 Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
                     Words(session.name, Modifier.weight(1f, fill = false), size = 15.sp, lines = 1)
                     Words(session.tool, size = 15.sp, color = Look.quiet, lines = 1)

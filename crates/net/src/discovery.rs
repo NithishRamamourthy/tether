@@ -123,6 +123,14 @@ impl Discovery {
         })
     }
 
+    /// Asks the network again at once. By itself, a search soon asks only once an hour and otherwise
+    /// counts on devices that announce themselves, which Wi-Fi can lose.
+    pub fn ask_again(&mut self) -> Result<()> {
+        // What is known already comes once more, and `next` leaves that out.
+        self.events = self.daemon.browse(SERVICE)?;
+        Ok(())
+    }
+
     /// Waits for the next change. Returns `None` if discovery has stopped.
     pub async fn next(&mut self) -> Option<Change> {
         loop {
@@ -287,6 +295,10 @@ mod tests {
         assert_eq!(seen.device.name, "Laptop");
         assert_eq!(seen.addresses[0].port(), 1002);
         println!("found at {:?}", seen.addresses);
+        // Asking again tells nothing twice, and forgets nobody.
+        pc.ask_again().unwrap();
+        let again = timeout(Duration::from_secs(3), pc.next()).await;
+        assert!(again.is_err(), "told again: {again:?}");
         drop(laptop);
         timeout(limit, async {
             while !matches!(pc.next().await, Some(Change::Lost(lost)) if lost == id("b2")) {}

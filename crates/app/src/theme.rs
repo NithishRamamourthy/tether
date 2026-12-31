@@ -2,9 +2,12 @@
 
 use eframe::egui::{
     self, Button, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect,
-    Response, RichText, Sense, Shape, Stroke, StrokeKind, TextStyle, Theme, Ui, pos2, vec2,
+    Response, RichText, Sense, Shape, Stroke, StrokeKind, TextStyle, Theme, Ui, Vec2, WidgetInfo,
+    WidgetType, pos2, vec2,
 };
+use std::f32::consts::TAU;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Palette {
     pub ground: Color32,
@@ -169,6 +172,31 @@ fn fonts() -> FontDefinitions {
         fonts.families.insert(family, names);
     }
     fonts
+}
+
+/// Turns while something is going on. Without animations it takes a step each second, because a sign
+/// that stands still looks stuck.
+pub fn busy(ui: &mut Ui) {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+    response.widget_info(|| WidgetInfo::new(WidgetType::ProgressIndicator));
+    let now = ui.input(|input| input.time);
+    let turn = if crate::system::wants_animations() {
+        ui.ctx().request_repaint();
+        now * 0.8
+    } else {
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        now.floor() / 4.0
+    };
+    let colors = palette(ui);
+    let radius = rect.width() / 2.0 - 1.5;
+    ui.painter()
+        .circle_stroke(rect.center(), radius, Stroke::new(2.5, colors.soft));
+    let arc = (0..=20).map(|step| {
+        let part = turn.fract() as f32 + step as f32 / 20.0 * 0.3;
+        rect.center() + radius * Vec2::angled(part * TAU)
+    });
+    ui.painter()
+        .add(Shape::line(arc.collect(), Stroke::new(2.5, colors.accent)));
 }
 
 pub fn strong(text: impl Into<String>) -> RichText {

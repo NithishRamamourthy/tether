@@ -11,8 +11,8 @@ use crate::theme::{self, heading, main_button, palette, strong};
 use crate::{autostart, icon, system, tray};
 use eframe::egui::{
     self, Align, Button, CentralPanel, Color32, ComboBox, CornerRadius, Frame, Key, Layout, Margin,
-    Rect, RichText, ScrollArea, Spinner, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
-    ViewportBuilder, ViewportCommand, ViewportId, vec2,
+    Rect, RichText, ScrollArea, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, ViewportBuilder,
+    ViewportCommand, ViewportId, vec2,
 };
 use home::Now;
 use net::{DeviceId, Pin};
@@ -82,6 +82,8 @@ pub fn run(folder: &Path, quiet: bool) -> crate::Result<()> {
     Ok(result?)
 }
 
+/// How often to ask the network which devices are there, on the pairing page.
+const LOOK_AGAIN: Duration = Duration::from_secs(5);
 /// Pages other than Home are a sheet of this width, on the right.
 const SHEET: f32 = 600.0;
 /// Beside it, the device needs at least this. Otherwise the sheet takes all.
@@ -105,6 +107,7 @@ struct App {
     shown: Option<DeviceId>,
     /// What the user has chosen and typed so far on the pairing page.
     chosen: Option<DeviceId>,
+    looked: Option<Instant>,
     address: String,
     pin: String,
     mistake: Option<&'static str>,
@@ -151,6 +154,7 @@ impl App {
             page: Page::Home,
             shown: None,
             chosen: None,
+            looked: None,
             address: String::new(),
             pin: String::new(),
             mistake: None,
@@ -597,6 +601,12 @@ impl App {
         if self.chosen.is_none() && self.address.is_empty() && found.len() == 1 {
             self.chosen = Some(found[0].device.id);
         }
+        // Also with some in the list, since the right one may still come. Only while one looks at it.
+        if self.looked.is_none_or(|at| at.elapsed() >= LOOK_AGAIN) {
+            self.looked = Some(Instant::now());
+            self.backend.look_for_devices();
+        }
+        ui.ctx().request_repaint_after(LOOK_AGAIN);
         ui.horizontal_wrapped(|ui| {
             for one in &found {
                 let same = |f: &&net::discovery::Found| f.device.name == one.device.name;
@@ -621,7 +631,7 @@ impl App {
                 }
             }
             if found.is_empty() && strangers.is_empty() {
-                ui.add(Spinner::new().size(18.0));
+                theme::busy(ui);
                 note(ui, "Looking for devices with Tether open on this network");
             }
         });
@@ -659,7 +669,7 @@ impl App {
         let pressed = ui
             .horizontal(|ui| {
                 let pressed = if busy {
-                    ui.add(Spinner::new().size(18.0));
+                    theme::busy(ui);
                     note(ui, "Pairing");
                     false
                 } else {
