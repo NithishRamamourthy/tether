@@ -9,10 +9,10 @@ use crate::scene::{self, Desk, Link, Sky};
 use crate::settings::{Purpose, Right, Settings};
 use crate::system;
 use crate::tailscale::Route;
-use crate::theme::{self, Icon, heading, main_button, palette, strong, title};
+use crate::theme::{self, Icon, busy, heading, main_button, palette, strong, title};
 use eframe::egui::{
     self, Align, Button, Color32, CornerRadius, Frame, Key, Layout, Margin, Rect, RichText, Sense,
-    Spinner, Stroke, TextEdit, Ui, UiBuilder, vec2,
+    Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
 use mouse::Side;
 use net::discovery::{Kind, Version};
@@ -702,7 +702,7 @@ impl App {
             match found {
                 None => {
                     ui.horizontal(|ui| {
-                        ui.add(Spinner::new().size(18.0));
+                        busy(ui);
                         note(ui, "Checking the network, Tether and Tailscale");
                     });
                 }

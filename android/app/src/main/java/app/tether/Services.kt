@@ -101,10 +101,15 @@ fun GamesWidget() = Shown(PanelModel.of<List<Game>>(Topic.GAMES), "Games", "No g
 }
 
 @Composable
-private fun GameTile(game: Game, chosen: Boolean, modifier: Modifier, choose: () -> Unit) {
+private fun GameTile(game: Game, chosen: Boolean, modifier: Modifier, choose: () -> Unit) =
+    GameFace(game, modifier.selectable(chosen, remember { MutableInteractionSource() }, null, role = Role.RadioButton, onClick = choose), chosen, game.store)
+
+/** The picture and name of a game, and [about] it. */
+@Composable
+fun GameFace(game: Game, modifier: Modifier, chosen: Boolean = false, about: String? = null) {
     val picture = cover(game.picture)
     val shape = RoundedCornerShape(16.dp)
-    Column(modifier.selectable(chosen, remember { MutableInteractionSource() }, null, role = Role.RadioButton, onClick = choose)) {
+    Column(modifier) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -131,7 +136,7 @@ private fun GameTile(game: Game, chosen: Boolean, modifier: Modifier, choose: ()
             }
         }
         Words(game.name, Modifier.padding(top = 7.dp), size = 15.sp, weight = if (chosen) 600 else 400, lines = 1)
-        Words(game.store, size = 13.sp, color = Look.quiet, lines = 1)
+        if (about != null) Words(about, size = 13.sp, color = Look.quiet, lines = 1)
     }
 }
 
@@ -212,7 +217,9 @@ fun SessionsWidget() = Shown(PanelModel.of<Ai>(Topic.AI), "Claude and Codex", "T
                 Arrangement.spacedBy(12.dp),
                 Alignment.CenterVertically,
             ) {
-                Icon(icon, 22.dp, if (waits) Look.accent else Look.quiet, 1.8f)
+                // The panel can stay open for hours.
+                if (session.state == "working") Busy(22.dp, Look.quiet, 1.8f, calm = true)
+                else Icon(icon, 22.dp, if (waits) Look.accent else Look.quiet, 1.8f)
                 Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
                     Words(session.name, Modifier.weight(1f, fill = false), size = 15.sp, lines = 1)
                     Words(session.tool, size = 15.sp, color = Look.quiet, lines = 1)

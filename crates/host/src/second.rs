@@ -35,7 +35,7 @@ pub enum SecondError {
     )]
     Refused,
     #[error(
-        "the virtual display driver could not be installed; `tether display install-now 1920 1080 60` in an administrator's terminal on the host shows why"
+        "the virtual display driver could not be installed; restart the host before you try again, then `tether display install-now 1920 1080 60` in an administrator's terminal there shows why"
     )]
     Install,
     #[error(
@@ -381,10 +381,10 @@ pub(crate) fn as_administrator(arguments: &str) -> Result<()> {
         let _ = CloseHandle(info.hProcess);
         result?;
     }
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(SecondError::Install)
+    match code as i32 {
+        0 => Ok(()),
+        monitor::UNFINISHED => Err(monitor::MonitorError::Unfinished.into()),
+        _ => Err(SecondError::Install),
     }
 }
 

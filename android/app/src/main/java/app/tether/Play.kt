@@ -86,7 +86,7 @@ private val HEAD = 60.dp
 
 /** What lies on top of the picture while playing. */
 @Composable
-fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: () -> Unit) {
+fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, guide: () -> Boolean, leave: () -> Unit) {
     val choices = Model.choices
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -233,7 +233,7 @@ fun PlayOverlay(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, leave: (
                 size = 15.sp,
             )
         }
-        if (Model.panel) Menu(pc, view, realPad, { moving = true }, leave)
+        if (Model.panel) Menu(pc, view, realPad, brand, guide, { moving = true }, leave)
     }
 }
 
@@ -388,7 +388,7 @@ private fun StripKey(name: String, on: Boolean = false, press: () -> Unit) {
 
 /** What one can do besides playing. It floats over the picture. */
 @Composable
-private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, move: () -> Unit, leave: () -> Unit) {
+private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, brand: Brand, guide: () -> Boolean, move: () -> Unit, leave: () -> Unit) {
     val choices = Model.choices
     val first = remember { FocusRequester() }
     val calm = Model.calmPanel
@@ -479,9 +479,10 @@ private fun Menu(pc: Pc, view: PlayView, realPad: Boolean, move: () -> Unit, lea
                 }
             }
             if (showsPad || (calm || realPad) && !Model.desktop) {
-                Pill("Press the Xbox button", wide) {
+                val sony = realPad && brand == Brand.SONY && choices.playstation && Model.hasPlaystation
+                Pill(if (sony) "Press the PS button" else "Press the Xbox button", wide) {
                     close()
-                    view.pad.click(PadState.GUIDE)
+                    if (!guide()) view.pad.click(PadState.GUIDE)
                 }
             }
             Switch("Measurements", "", choices.measure) { choices.measure = it }

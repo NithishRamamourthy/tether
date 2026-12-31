@@ -119,6 +119,9 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
     /** Called before each frame. */
     var onFrame: () -> Unit = {}
 
+    /** The button under a controller's touchpad, while playing. */
+    var onClick: (InputDevice?, Boolean) -> Unit = { _, _ -> }
+
     var arrangement = Arrangement(false, false, 0, 0, 0, 0)
         set(value) {
             if (field != value) {
@@ -568,7 +571,13 @@ class PlayView(context: Context, private val pc: Pc, private val fps: Int) :
 
     private fun touchpad(event: MotionEvent): Boolean {
         // In games, a palm on it must not move the mouse.
-        if (Model.route != Route.DESKTOP) return true
+        if (Model.route != Route.DESKTOP) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_BUTTON_PRESS -> onClick(event.device, true)
+                MotionEvent.ACTION_BUTTON_RELEASE -> onClick(event.device, false)
+            }
+            return true
+        }
         // One swipe across is about a third of the screen, more if it is quick.
         val width = event.device?.getMotionRange(MotionEvent.AXIS_X)?.range ?: 1920f
         fun x(index: Int) = event.getX(index) * PAD_WIDTH / width

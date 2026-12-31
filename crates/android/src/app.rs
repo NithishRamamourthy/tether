@@ -15,7 +15,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
@@ -116,6 +116,7 @@ pub struct App {
     pub shown: Arc<Shown>,
     /// How this device announces itself, if it does.
     announced: watch::Sender<Option<Kind>>,
+    ask_network: Arc<Notify>,
 }
 
 impl App {
@@ -137,6 +138,7 @@ impl App {
         let others = Arc::new(Others::default());
         let shown = Arc::new(Shown::default());
         let announced = watch::Sender::new(None);
+        let ask_network = Arc::new(Notify::new());
         runtime.spawn({
             let (others, shown) = (others.clone(), shown.clone());
             let news = News(sender.clone());
@@ -166,6 +168,7 @@ impl App {
             remote: Mutex::default(),
             shown,
             announced,
+            ask_network,
             runtime,
         };
         app.runtime.spawn(watch(
@@ -174,6 +177,7 @@ impl App {
             app.news.clone(),
             name.to_owned(),
             app.announced.subscribe(),
+            app.ask_network.clone(),
         ));
         Ok(app)
     }
@@ -318,6 +322,11 @@ impl App {
         });
     }
 
+    /// Asks the network again which devices are there.
+    pub fn search(&self) {
+        self.ask_network.notify_one();
+    }
+
     /// Makes this device the remote of another one until [`App::close_remote`]. How it goes comes
     /// as news.
     pub fn open_remote(&self, id: DeviceId) {
@@ -375,6 +384,7 @@ async fn watch(
     news: News,
     name: String,
     mut announced: watch::Receiver<Option<Kind>>,
+    ask_network: Arc<Notify>,
 ) {
     loop {
         let kind = *announced.borrow_and_update();
@@ -383,7 +393,13 @@ async fn watch(
         if let Ok(mut discovery) = Discovery::start_as(node.id(), &name, port, kind) {
             loop {
                 let change = tokio::select! {
+                    // What has come already goes first, because asking again throws it away.
+                    biased;
                     change = discovery.next() => change,
+                    () = ask_network.notified() => match discovery.ask_again() {
+                        Ok(()) => continue,
+                        Err(_) => break,
+                    },
                     Ok(()) = announced.changed() => break,
                 };
                 let Some(change) = change else { break };

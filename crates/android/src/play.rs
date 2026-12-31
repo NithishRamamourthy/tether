@@ -155,6 +155,8 @@ pub struct Shared {
     /// The user wants to be heard, and the PC can hear.
     speaks: AtomicBool,
     is_heard: AtomicBool,
+    /// The PC can show games a PlayStation controller.
+    has_playstation: AtomicBool,
     news: News,
 }
 
@@ -165,6 +167,19 @@ pub struct Pad {
     pub triggers: (u8, u8),
     pub left: (i16, i16),
     pub right: (i16, i16),
+    /// Games should see a PlayStation controller, if the PC can show one.
+    pub playstation: bool,
+}
+
+impl Pad {
+    /// What a PC gets to know that can only show Xbox controllers.
+    fn xbox(self) -> Self {
+        Self {
+            buttons: self.buttons & !PadChange::TOUCHPAD,
+            playstation: false,
+            ..self
+        }
+    }
 }
 
 impl Shared {
@@ -317,6 +332,7 @@ impl Play {
             one_window: watch::Sender::new(false),
             speaks: AtomicBool::new(false),
             is_heard: AtomicBool::new(false),
+            has_playstation: AtomicBool::new(false),
             news,
         });
         let mut threads = Vec::new();
@@ -384,12 +400,29 @@ impl Play {
         let Some(sent) = pads.get_mut(index) else {
             return;
         };
-        let old = std::mem::replace(sent, new);
+        let new = new.map(|pad| {
+            if pad.playstation && self.shared.has_playstation.load(Relaxed) {
+                pad
+            } else {
+                pad.xbox()
+            }
+        });
+        let mut old = std::mem::replace(sent, new);
         let mut changes = Vec::new();
+        // One of the other kind is another controller.
+        if let (Some(before), Some(new)) = (old, new)
+            && before.playstation != new.playstation
+        {
+            changes.push(PadChange::Gone);
+            old = None;
+        }
         match (old, new) {
             (Some(_), None) => changes.push(PadChange::Gone),
             (_, Some(new)) => {
                 let before = old.unwrap_or_default();
+                if old.is_none() && new.playstation {
+                    changes.push(PadChange::PlayStation);
+                }
                 if old.is_none() || before.buttons != new.buttons {
                     changes.push(PadChange::Buttons(new.buttons));
                 }
@@ -573,6 +606,7 @@ async fn run_session(shared: &Arc<Shared>, mut session: Session) -> Result<(), S
     // The host counts from the start again, and knows no pads.
     lock(&shared.shapes).clear();
     *lock(&shared.pads) = Default::default();
+    shared.has_playstation.store(false, Relaxed);
     *lock(&shared.link) = Some(link.clone());
 
     if let Some(folder) = &wishes.clipboard {
@@ -694,10 +728,12 @@ async fn follow(
                     let [shown, count] = [shown.into(), sizes.len()].map(|n: usize| n.to_string());
                     shared.news.tell(&["displays", &shown, &count]);
                 }
-                Some(Control::Abilities { touch, microphone, windows }) => {
+                Some(Control::Abilities { touch, microphone, windows, playstation }) => {
                     shared.is_heard.store(microphone, Relaxed);
-                    let all = [touch, microphone, windows].map(|on| if on { "1" } else { "0" });
-                    shared.news.tell(&["abilities", all[0], all[1], all[2]]);
+                    shared.has_playstation.store(playstation, Relaxed);
+                    let all = [touch, microphone, windows, playstation];
+                    let all = all.map(|on| if on { "1" } else { "0" });
+                    shared.news.tell(&["abilities", all[0], all[1], all[2], all[3]]);
                 }
                 Some(Control::OneWindow(on)) => {
                     shared.has_one_window(on);

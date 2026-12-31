@@ -474,7 +474,7 @@ private fun Modifier.holdToArrange() = pointerInput(Unit) {
 
 /** What to do about a PC that does not answer. */
 @Composable
-private fun Away(pc: Pc) {
+fun Away(pc: Pc, button: Modifier = Modifier) {
     val waking = Model.waking == pc.id
     val awake = pc.id in Model.found || Model.awake[pc.id] == true
     val words = PanelModel.words
@@ -482,7 +482,7 @@ private fun Away(pc: Pc) {
     val title = when (link) {
         Link.OLD -> "${pc.name} needs an update"
         Link.OFF -> "The panel of ${pc.name} is off"
-        Link.UNPAIRED -> "${pc.name} does not know this phone"
+        Link.UNPAIRED -> "${pc.name} does not know this ${if (Model.tv) "TV" else "phone"}"
         else -> if (awake) "${pc.name} does not answer" else "${pc.name} is asleep"
     }
     val rest = when {
@@ -493,12 +493,13 @@ private fun Away(pc: Pc) {
         link == Link.OFF -> "Turn it on in Tether on the PC, on the page Panel. Somebody has to be signed in there."
         link == Link.UNPAIRED -> "Go back and pair it again."
         awake -> "It is awake, but Tether there is not reachable."
+        Model.tv -> "Or on another network."
         else -> "Or on another network. Clock, weather, timers and notes still work."
     }
     Column(Modifier.fillMaxWidth().padding(20.dp, 20.dp, 20.dp, 18.dp)) {
         Title(title, Modifier.semantics { heading() }, 25.sp)
         Words(rest, Modifier.padding(top = 4.dp), size = 15.sp, color = Look.quiet)
-        val wide = Modifier.fillMaxWidth().padding(top = 14.dp)
+        val wide = Modifier.padding(top = 14.dp).then(button).fillMaxWidth()
         if (link != Link.GONE) return@Column
         if (waking) Pill("Stop waking", wide, main = true) { Model.stopWaking() } else if (!awake) Pill("Wake it", wide, main = true) { Model.wake(pc) }
     }

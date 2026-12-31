@@ -142,6 +142,7 @@ class MainActivity : ComponentActivity() {
         val brand = pads.brand
         when (screen) {
             Screen.Home -> if (Model.tv) TvHome(brand, pads.names.size) else Home()
+            Screen.Steam -> SteamPage(brand)
             Screen.Pair -> PairPage(brand)
             Screen.Settings -> SettingsPage(brand)
             Screen.Controller -> ControllerPage(brand, pads.names)
@@ -149,7 +150,7 @@ class MainActivity : ComponentActivity() {
             Screen.Others -> OthersPage(brand)
             is Screen.Remote -> RemotePage(screen.tv)
             is Screen.Panel -> PanelScreen(screen.pc)
-            is Screen.Play -> PlayOverlay(screen.pc, stage as PlayView, pads.any, brand, ::leave)
+            is Screen.Play -> PlayOverlay(screen.pc, stage as PlayView, pads.any, brand, pads::guide, ::leave)
         }
         Box(Modifier.fillMaxSize(), Alignment.BottomCenter) { BoardView(brand, Modifier) }
     }
@@ -163,7 +164,10 @@ class MainActivity : ComponentActivity() {
         val old = stage
         stageOf = screen
         stage = when (screen) {
-            is Screen.Play -> PlayView(this, screen.pc, fastest()).apply { onFrame = pads::tick }
+            is Screen.Play -> PlayView(this, screen.pc, fastest()).apply {
+                onFrame = pads::tick
+                onClick = pads::click
+            }
             Screen.MoveButtons -> PadView(this) { _, _ -> }.apply { editing = true }
             else -> null
         }

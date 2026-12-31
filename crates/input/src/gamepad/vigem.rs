@@ -5,7 +5,7 @@
 
 use super::PadState;
 use super::host::{Bus, PadError, Say, VirtualPad};
-use proto::wire::{Control, InputEvent};
+use proto::wire::{Control, InputEvent, PadChange};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::Arc;
@@ -14,8 +14,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Foundation::{
-    CloseHandle, E_ACCESSDENIED, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE, HANDLE,
-    WAIT_OBJECT_0,
+    CloseHandle, E_ACCESSDENIED, ERROR_IO_PENDING, ERROR_NO_MORE_ITEMS, GENERIC_READ,
+    GENERIC_WRITE, HANDLE, WAIT_OBJECT_0,
 };
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
@@ -36,6 +36,9 @@ const CHECK_VERSION: u32 = code(0x803, WRITE);
 const WAIT_READY: u32 = code(0x804, WRITE);
 const NEXT_RUMBLE: u32 = code(0xA01, READ_AND_WRITE);
 const SHOW: u32 = code(0xA02, WRITE);
+const SHOW_PLAYSTATION: u32 = code(0xA03, WRITE);
+/// It does answer, although the driver's author calls it a writing request.
+const NEXT_PLAYSTATION_RUMBLE: u32 = code(0xA04, WRITE);
 
 const fn code(function: u32, access: u32) -> u32 {
     const BUS_EXTENDER: u32 = 0x2A;
@@ -45,6 +48,10 @@ const fn code(function: u32, access: u32) -> u32 {
 const XBOX_360: u32 = 0;
 const MICROSOFT: u16 = 0x045E;
 const XBOX_360_PAD: u16 = 0x028E;
+/// The driver has nothing newer, so programs take a DualSense for this one, too.
+const DUALSHOCK_4: u32 = 2;
+const SONY: u16 = 0x054C;
+const DUALSHOCK_4_PAD: u16 = 0x05C4;
 
 /// Other programs may use the first numbers.
 const MAX_SERIAL: u32 = 64;
@@ -82,6 +89,87 @@ struct Show {
     triggers: [u8; 2],
     left: [i16; 2],
     right: [i16; 2],
+}
+
+/// What a DualShock 4 reports. The driver fills in the rest: a full battery, no finger on the
+/// touchpad, and no movement.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ShowPlayStation {
+    size: u32,
+    serial: u32,
+    /// Left and right, across and down. The middle is 128.
+    sticks: [[u8; 2]; 2],
+    /// The lowest four bits are the D-pad.
+    buttons: u16,
+    special: u8,
+    triggers: [u8; 2],
+    unused: [u8; 3],
+}
+
+impl ShowPlayStation {
+    fn new(serial: u32, state: &PadState) -> Self {
+        // XInput's bits, and those of a DualShock 4: cross, circle, square, triangle, L1, R1,
+        // Share, Options, L3, R3.
+        const BUTTONS: [(u16, u16); 10] = [
+            (0x1000, 1 << 5),
+            (0x2000, 1 << 6),
+            (0x4000, 1 << 4),
+            (0x8000, 1 << 7),
+            (0x0100, 1 << 8),
+            (0x0200, 1 << 9),
+            (0x0020, 1 << 12),
+            (0x0010, 1 << 13),
+            (0x0040, 1 << 14),
+            (0x0080, 1 << 15),
+        ];
+        const GUIDE: u16 = 0x0400;
+        let is_down = |bit| state.buttons & bit != 0;
+        let (left, right) = state.triggers;
+        let mut buttons = u16::from(left > 0) << 10 | u16::from(right > 0) << 11;
+        for (bit, button) in BUTTONS {
+            if is_down(bit) {
+                buttons |= button;
+            }
+        }
+        // Clockwise from the top.
+        let across = i8::from(is_down(8)) - i8::from(is_down(4));
+        let up = i8::from(is_down(1)) - i8::from(is_down(2));
+        buttons |= match (across, up) {
+            (0, 1) => 0,
+            (1, 1) => 1,
+            (1, 0) => 2,
+            (1, -1) => 3,
+            (0, -1) => 4,
+            (-1, -1) => 5,
+            (-1, 0) => 6,
+            (-1, 1) => 7,
+            _ => 8,
+        };
+        let axis = |value: i32| ((value + 0x8000).min(0xFFFF) >> 8) as u8;
+        let stick = |(x, y): (i16, i16)| [axis(x.into()), axis(-i32::from(y))];
+        Self {
+            size: size_of::<Self>() as u32,
+            serial,
+            sticks: [stick(state.left), stick(state.right)],
+            buttons,
+            special: u8::from(is_down(GUIDE)) | u8::from(is_down(PadChange::TOUCHPAD)) << 1,
+            triggers: [left, right],
+            unused: [0; 3],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PlayStationRumble {
+    size: u32,
+    serial: u32,
+    small: u8,
+    large: u8,
+    /// Of the light. It stays with the controller's own.
+    color: [u8; 3],
+    unused: [u8; 3],
 }
 
 #[repr(C)]
@@ -248,13 +336,13 @@ pub struct ViGEm(Option<Arc<Driver>>);
 impl Bus for ViGEm {
     type Pad = Pad;
 
-    fn plug_in(&mut self, number: u8, say: &Say) -> Result<Pad, PadError> {
+    fn plug_in(&mut self, number: u8, playstation: bool, say: &Say) -> Result<Pad, PadError> {
         let driver = match &self.0 {
             Some(driver) => driver.clone(),
             None => self.0.insert(Arc::new(Driver::open()?)).clone(),
         };
         let place = PLACES.take().ok_or(PadError::Full)?;
-        let result = Pad::new(driver, place, number, say.clone());
+        let result = Pad::new(driver, place, number, playstation, say.clone());
         if result.is_err() {
             // The driver may have been replaced since.
             self.0 = None;
@@ -266,22 +354,34 @@ impl Bus for ViGEm {
 pub struct Pad {
     driver: Arc<Driver>,
     serial: u32,
+    playstation: bool,
     stop: Arc<Owned>,
     rumble: Option<JoinHandle<()>>,
     _place: Place,
 }
 
 impl Pad {
-    fn new(driver: Arc<Driver>, place: Place, number: u8, say: Say) -> Result<Self, PadError> {
+    fn new(
+        driver: Arc<Driver>,
+        place: Place,
+        number: u8,
+        playstation: bool,
+        say: Say,
+    ) -> Result<Self, PadError> {
+        let (kind, vendor, product) = if playstation {
+            (DUALSHOCK_4, SONY, DUALSHOCK_4_PAD)
+        } else {
+            (XBOX_360, MICROSOFT, XBOX_360_PAD)
+        };
         let stop = Arc::new(event(None)?);
         let mut serial = 1;
         loop {
             let mut message = PlugIn {
                 size: size_of::<PlugIn>() as u32,
                 serial,
-                kind: XBOX_360,
-                vendor: MICROSOFT,
-                product: XBOX_360_PAD,
+                kind,
+                vendor,
+                product,
             };
             match driver.call(PLUG_IN, &mut message, false, Some(ANSWER_LIMIT), None) {
                 Ok(()) => break,
@@ -294,6 +394,7 @@ impl Pad {
         let mut pad = Self {
             driver: driver.clone(),
             serial,
+            playstation,
             stop: stop.clone(),
             rumble: None,
             _place: place,
@@ -303,7 +404,7 @@ impl Pad {
         // Without the thread, only the rumble is missing.
         pad.rumble = std::thread::Builder::new()
             .name("rumble".into())
-            .spawn(move || listen(&driver, serial, &stop, number, &say))
+            .spawn(move || listen(&driver, serial, playstation, &stop, number, &say))
             .ok();
         Ok(pad)
     }
@@ -311,6 +412,21 @@ impl Pad {
 
 impl VirtualPad for Pad {
     fn show(&mut self, state: &PadState) -> Result<(), PadError> {
+        let limit = Some(ANSWER_LIMIT);
+        if self.playstation {
+            let mut message = ShowPlayStation::new(self.serial, state);
+            let result = self
+                .driver
+                .call(SHOW_PLAYSTATION, &mut message, false, limit, None);
+            // The driver only takes it while Windows waits for it.
+            return result.map_err(|error| {
+                if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() {
+                    PadError::Unread
+                } else {
+                    error.into()
+                }
+            });
+        }
         let mut message = Show {
             size: size_of::<Show>() as u32,
             serial: self.serial,
@@ -319,9 +435,7 @@ impl VirtualPad for Pad {
             left: state.left.into(),
             right: state.right.into(),
         };
-        Ok(self
-            .driver
-            .call(SHOW, &mut message, false, Some(ANSWER_LIMIT), None)?)
+        Ok(self.driver.call(SHOW, &mut message, false, limit, None)?)
     }
 }
 
@@ -338,8 +452,46 @@ impl Drop for Pad {
     }
 }
 
+/// Waits until a program changes the motors. Returns the large and the small one, and the slot in
+/// XInput.
+fn next_rumble(
+    driver: &Driver,
+    serial: u32,
+    playstation: bool,
+    stop: &Owned,
+) -> windows::core::Result<(u8, u8, u8)> {
+    if playstation {
+        let mut message = PlayStationRumble {
+            size: size_of::<PlayStationRumble>() as u32,
+            serial,
+            small: 0,
+            large: 0,
+            color: [0; 3],
+            unused: [0; 3],
+        };
+        driver.call(
+            NEXT_PLAYSTATION_RUMBLE,
+            &mut message,
+            true,
+            None,
+            Some(stop),
+        )?;
+        return Ok((message.large, message.small, u8::MAX));
+    }
+    let mut message = Rumble {
+        size: size_of::<Rumble>() as u32,
+        serial,
+        large: 0,
+        small: 0,
+        slot: u8::MAX,
+        unused: 0,
+    };
+    driver.call(NEXT_RUMBLE, &mut message, true, None, Some(stop))?;
+    Ok((message.large, message.small, message.slot))
+}
+
 /// Passes on what programs want the motors to do, until `stop` is set.
-fn listen(driver: &Driver, serial: u32, stop: &Owned, number: u8, say: &Say) {
+fn listen(driver: &Driver, serial: u32, playstation: bool, stop: &Owned, number: u8, say: &Say) {
     let mut told = PadState::STILL;
     let mut mark: Option<(u8, Owned)> = None;
     let stopped = |wait: Duration| {
@@ -348,32 +500,18 @@ fn listen(driver: &Driver, serial: u32, stop: &Owned, number: u8, say: &Say) {
         result == WAIT_OBJECT_0
     };
     while !stopped(Duration::ZERO) {
-        let mut message = Rumble {
-            size: size_of::<Rumble>() as u32,
-            serial,
-            large: 0,
-            small: 0,
-            slot: u8::MAX,
-            unused: 0,
-        };
-        if driver
-            .call(NEXT_RUMBLE, &mut message, true, None, Some(stop))
-            .is_err()
-        {
+        let Ok((large, small, slot)) = next_rumble(driver, serial, playstation, stop) else {
             if stopped(RUMBLE_RETRY) {
                 break;
             }
             continue;
-        }
-        if usize::from(message.slot) < InputEvent::PADS
-            && mark.as_ref().is_none_or(|(slot, _)| *slot != message.slot)
+        };
+        if usize::from(slot) < InputEvent::PADS
+            && mark.as_ref().is_none_or(|(marked, _)| *marked != slot)
         {
-            mark = event(Some(&mark_name(message.slot)))
-                .ok()
-                .map(|mark| (message.slot, mark));
+            mark = event(Some(&mark_name(slot))).ok().map(|mark| (slot, mark));
         }
         // The driver also reports that the pad's light has changed.
-        let (large, small) = (message.large, message.small);
         if std::mem::replace(&mut told, (large, small)) != (large, small) {
             say(Control::Rumble {
                 pad: number,
@@ -429,6 +567,46 @@ mod tests {
         assert_eq!(WAIT_READY, 0x2A_A010);
         assert_eq!(NEXT_RUMBLE, 0x2A_E804);
         assert_eq!(SHOW, 0x2A_A808);
+        assert_eq!(size_of::<ShowPlayStation>(), 20);
+        assert_eq!(size_of::<PlayStationRumble>(), 16);
+        assert_eq!(std::mem::offset_of!(ShowPlayStation, buttons), 12);
+        assert_eq!(std::mem::offset_of!(ShowPlayStation, triggers), 15);
+        assert_eq!(std::mem::offset_of!(PlayStationRumble, large), 9);
+        assert_eq!(SHOW_PLAYSTATION, 0x2A_A80C);
+        assert_eq!(NEXT_PLAYSTATION_RUMBLE, 0x2A_A810);
+    }
+
+    #[test]
+    fn a_dualshock_has_its_own_names_for_everything() {
+        let show = |state| {
+            let shown = ShowPlayStation::new(1, &state);
+            (shown.sticks, shown.buttons, shown.special, shown.triggers)
+        };
+        let middle = [[128; 2]; 2];
+        assert_eq!(show(PadState::default()), (middle, 8, 0, [0, 0]));
+        let press = |buttons| {
+            show(PadState {
+                buttons,
+                ..Default::default()
+            })
+        };
+        // A is cross, B is circle, X is square, Y is triangle.
+        let faces = [0x1000, 0x2000, 0x4000, 0x8000].map(|bit| press(bit).1 & !15);
+        assert_eq!(faces, [0x20, 0x40, 0x10, 0x80]);
+        // All around the D-pad, and then both ways at once.
+        let ways = [1, 9, 8, 10, 2, 6, 4, 5, 3, 12, 15].map(|bits| press(bits).1);
+        assert_eq!(ways, [0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 8]);
+        assert_eq!(press(0x0400 | PadChange::TOUCHPAD), (middle, 8, 3, [0, 0]));
+        assert_eq!(press(0x03F0).1, 0xF308);
+        let pushed = show(PadState {
+            triggers: (1, 255),
+            // Up is positive in XInput, and down here.
+            left: (i16::MIN, i16::MAX),
+            right: (i16::MAX, i16::MIN),
+            playstation: true,
+            ..Default::default()
+        });
+        assert_eq!(pushed, ([[0, 0], [255, 255]], 0x0C08, 0, [1, 255]));
     }
 
     #[test]

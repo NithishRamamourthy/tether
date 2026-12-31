@@ -16,7 +16,8 @@ controller in hand: cross and circle, or A and B.
 **On the PC there are two modes.** Holding Start / Options for 0.8 s opens the menu, which switches them.
 Start goes to the game at once as usual, and is let go when the menu opens.
 
-*Game:* everything goes to the game as an Xbox controller, up to four of them.
+*Game:* everything goes to the game, up to four controllers. PlayStation controllers are a DualShock 4
+there, all others an Xbox 360 one.
 
 *Desktop:*
 
@@ -83,7 +84,9 @@ The user wants all that work with the Tether already on the PC, and none that ne
 - In: the TV as another screen of the PC (`second_monitor`), the PC's screen in the TV's size
   (`match_display`), own button layout, dead zones and pointer speed, the DualSense touchpad as a
   mouse where the TV passes it on.
-- Out for now, since the PC would need a new Tether: game library, sleep and shut down, changing
-  modes by itself, a PlayStation controller for the PC, HDR, surround sound.
+- In since 0.4.11: the page Steam (`SteamPage` in `Tv.kt`, with the panel's own connection), and
+  PlayStation controllers for games (`Control::Abilities`, `PadChange::PlayStation`).
+- Out for now: sleep and shut down, changing modes by itself, surround sound.
 
-Not possible with the present driver: adaptive triggers.
+Not possible with the present driver: a DualSense for games, and so adaptive triggers and its haptics.
+Possible but not built: motion and the finger on the touchpad (`DS4_REPORT_EX` of the driver).

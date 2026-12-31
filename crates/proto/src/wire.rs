@@ -277,7 +277,7 @@ impl MouseButton {
 /// What is new about a gamepad. The first change also connects it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadChange {
-    /// Bits as in XInput.
+    /// Bits as in XInput, and [`PadChange::TOUCHPAD`].
     Buttons(u16),
     Triggers {
         left: u8,
@@ -289,8 +289,16 @@ pub enum PadChange {
         x: i16,
         y: i16,
     },
+    /// Programs should see a PlayStation controller. The first change of a pad, or none, and only
+    /// for hosts with that ability, see [`Control::Abilities`].
+    PlayStation,
     /// The pad was unplugged.
     Gone,
+}
+
+impl PadChange {
+    /// The button under the touchpad of a PlayStation controller. XInput leaves this bit unused.
+    pub const TOUCHPAD: u16 = 0x0800;
 }
 
 /// Stick positions have 14 bits on the wire.
@@ -440,6 +448,7 @@ impl InputEvent {
                     [7, pad, high, low, 1]
                 }
                 PadChange::Gone => [7, pad, 0, 0, 0],
+                PadChange::PlayStation => [14, pad, 0, 0, 0],
                 PadChange::Triggers { left, right } => [8, pad, left, right, 0],
                 PadChange::Stick { right, x, y } => {
                     let place = u32::from(pad) << 30 | u32::from(right) << 29;
@@ -557,6 +566,10 @@ impl InputEvent {
             13 => Self::PenAt {
                 x: r.u16()?,
                 y: r.u16()?,
+            },
+            14 => Self::Pad {
+                pad: pad(r.u8()?)?,
+                change: PadChange::PlayStation,
             },
             _ => return Err(ProtoError::Malformed),
         })
@@ -732,6 +745,8 @@ pub enum Control {
         microphone: bool,
         /// `OneWindow`.
         windows: bool,
+        /// `PadChange::PlayStation`.
+        playstation: bool,
     },
     /// Viewer to host: show only the window that is in front now, or the whole screen again. Host
     /// to viewer: which of these it shows from now on.
@@ -808,9 +823,10 @@ impl Control {
                 touch,
                 microphone,
                 windows,
+                playstation,
             } => {
-                let bits = [*touch, *microphone, *windows].map(u8::from);
-                out.extend([13, bits[0] | bits[1] << 1 | bits[2] << 2]);
+                let bits = [*touch, *microphone, *windows, *playstation].map(u8::from);
+                out.extend([13, bits[0] | bits[1] << 1 | bits[2] << 2 | bits[3] << 3]);
             }
             Self::OneWindow(on) => out.extend([14, u8::from(*on)]),
             Self::Unknown => out.push(0),
@@ -906,6 +922,7 @@ impl Control {
                     touch: bits & 1 != 0,
                     microphone: bits & 2 != 0,
                     windows: bits & 4 != 0,
+                    playstation: bits & 8 != 0,
                 }
             }
             14 => Self::OneWindow(r.bool()?),
@@ -998,6 +1015,7 @@ mod tests {
                 x,
                 y
             }),
+            Just(PadChange::PlayStation),
             Just(PadChange::Gone),
         ]
     }
@@ -1180,6 +1198,7 @@ mod tests {
                 touch: true,
                 microphone: false,
                 windows: true,
+                playstation: true,
             },
             Control::OneWindow(true),
             Control::Look {

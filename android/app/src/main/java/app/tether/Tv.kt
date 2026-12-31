@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -28,6 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +63,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import java.util.Date
 import kotlin.math.min
 import kotlinx.coroutines.delay
@@ -236,7 +242,27 @@ fun TvHome(brand: Brand, controllers: Int) {
 
 /** A page whose list is on the right, beside the PC and this TV. */
 @Composable
-fun TvPage(title: String?, brand: Brand, back: () -> Unit, start: FocusRequester?, content: @Composable ColumnScope.() -> Unit) {
+fun TvPage(
+    title: String?,
+    brand: Brand,
+    back: () -> Unit,
+    start: FocusRequester?,
+    content: @Composable ColumnScope.() -> Unit,
+) = TvSheet(title, brand, back, start) { first ->
+    Column(
+        Modifier
+            .weight(1f)
+            .focusRequester(first)
+            .focusGroup()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 36.dp, top = 24.dp, end = 48.dp, bottom = 40.dp),
+        content = content,
+    )
+}
+
+/** The same with anything on the sheet. The ring begins at [start], or at what is given to [content]. */
+@Composable
+private fun TvSheet(title: String?, brand: Brand, back: () -> Unit, start: FocusRequester?, content: @Composable ColumnScope.(FocusRequester) -> Unit) {
     BackHandler(onBack = back)
     val first = remember { FocusRequester() }
     val pc = Model.chosen
@@ -261,15 +287,7 @@ fun TvPage(title: String?, brand: Brand, back: () -> Unit, start: FocusRequester
                 .fillMaxHeight()
                 .background(Look.ground, RoundedCornerShape(topStart = 28.dp)),
         ) {
-            Column(
-                Modifier
-                    .weight(1f)
-                    .focusRequester(first)
-                    .focusGroup()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 36.dp, top = 24.dp, end = 48.dp, bottom = 40.dp),
-                content = content,
-            )
+            content(first)
             // The field that is typed into stays in sight.
             if (Board.open) Spacer(Modifier.height(Board.HEIGHT))
         }
@@ -280,6 +298,67 @@ fun TvPage(title: String?, brand: Brand, back: () -> Unit, start: FocusRequester
                     listOf(PadState.A to "Choose", PadState.B to "Back"),
                     Modifier.align(Alignment.BottomStart).padding(start = 48.dp, bottom = 24.dp),
                 )
+            }
+        }
+    }
+}
+
+/** What Steam has installed on the PC. A press starts a game there and shows it here. */
+@Composable
+fun SteamPage(brand: Brand) {
+    val pc = Model.chosen
+    val first = remember { FocusRequester() }
+    Looking()
+    LifecycleStartEffect(pc) {
+        pc?.let(PanelModel::start)
+        onStopOrDispose { PanelModel.stop() }
+    }
+    LaunchedEffect(pc) { PanelModel.watch(setOf(Topic.GAMES)) }
+    val told = PanelModel.of<List<Game>>(Topic.GAMES)
+    val games = (told as? Told.Here)?.value.orEmpty().filter { it.store == "Steam" }
+    val away = PanelModel.link != Link.CONNECTED && PanelModel.link != Link.CONNECTING
+    // What can be pressed is another thing then.
+    FirstFocus(first, pc, away, games.isEmpty(), Model.waking, Model.sleeps(pc))
+    TvSheet(null, brand, { Model.screen = Screen.Home }, first) {
+        val inside = Modifier.padding(start = 36.dp, top = 24.dp, end = 48.dp)
+        @Composable
+        fun Empty(words: String, button: String, press: () -> Unit) = Column(inside, Arrangement.spacedBy(14.dp)) {
+            Title("Steam", size = 25.sp)
+            Words(words, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            Pill(button, Modifier.focusRequester(first), onClick = press)
+        }
+        val home = { Model.screen = Screen.Home }
+        when {
+            pc == null -> Empty("Pair this TV with Tether on your PC once. Then your Steam games are here.", "Pair a PC") { openPairing() }
+            away -> Box(Modifier.padding(start = 16.dp, end = 28.dp)) { Away(pc, Modifier.focusRequester(first)) }
+            told == Told.Waiting -> Empty("Looking for your games on ${pc.name}.", "Back to Home", home)
+            games.isEmpty() -> Empty("No installed Steam games were found on ${pc.name}.", "Back to Home", home)
+            else -> {
+                // Back from a game, the ring is on it again.
+                val begin = remember { games.indexOfFirst { it.id == PanelModel.game }.coerceAtLeast(0) }
+                val start = games.getOrElse(begin) { games.first() }.id
+                Title("Steam", inside, 25.sp)
+                LazyVerticalGrid(
+                    GridCells.Adaptive(100.dp),
+                    Modifier.weight(1f).focusGroup(),
+                    rememberLazyGridState(begin),
+                    PaddingValues(start = 36.dp, top = 14.dp, end = 48.dp, bottom = 40.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    items(games, Game::id) { game ->
+                        val source = remember { MutableInteractionSource() }
+                        val focused by source.collectIsFocusedAsState()
+                        val place = if (game.id == start) Modifier.focusRequester(first) else Modifier
+                        GameFace(
+                            game,
+                            place.ring(focused).clickable(source, null, onClickLabel = "Play on this TV", role = Role.Button) {
+                                PanelModel.game = game.id
+                                PanelModel.playHere(game)
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -319,6 +398,8 @@ fun ControllerPage(brand: Brand, names: List<String>) {
     var edited by remember { mutableStateOf(false) }
     val mode = if (desktop) RealPads.DESKTOP else RealPads.GAME
     val shown = if (brand == Brand.NONE) Brand.OTHER else brand
+    // Whose buttons the games know.
+    val seen = if (shown == Brand.SONY && choices.playstation) Brand.SONY else Brand.OTHER
     // Read here, so that the list is drawn anew when a task changes.
     choices.changes
     val control = editing
@@ -347,11 +428,18 @@ fun ControllerPage(brand: Brand, names: List<String>) {
         if (desktop) {
             Words("Left stick moves the pointer, right stick scrolls. Hold ${nameOf(PadState.START, shown)} for the menu.", Modifier.padding(top = 10.dp), size = 14.sp, color = Look.quiet)
         } else {
-            Words("Games see an Xbox controller. Hold ${nameOf(PadState.START, shown)} for the menu.", Modifier.padding(top = 10.dp), size = 14.sp, color = Look.quiet)
+            if (shown == Brand.SONY) {
+                Choice(
+                    "What games see", listOf(true to "PlayStation", false to "Xbox"), choices.playstation,
+                    "Choose Xbox for a game that does not react. PlayStation needs Tether 0.4.11 on the PC.",
+                ) { choices.playstation = it }
+            }
+            val what = if (seen == Brand.SONY) "a PlayStation 4 controller" else "an Xbox controller"
+            Words("Games see $what. Hold ${nameOf(PadState.START, shown)} for the menu.", Modifier.padding(top = 10.dp), size = 14.sp, color = Look.quiet)
         }
         Column(Modifier.padding(vertical = 8.dp)) {
             for (each in PadState.CONTROLS) {
-                val task = if (desktop) RealPads.actionOf(each).label else nameOf(choices.task(mode, each, each), Brand.OTHER)
+                val task = if (desktop) RealPads.actionOf(each).label else nameOf(choices.task(mode, each, each), seen)
                 Task(each, shown, task, if (each == last) Modifier.focusRequester(again) else Modifier) {
                     last = each
                     edited = true

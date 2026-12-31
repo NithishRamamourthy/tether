@@ -46,8 +46,8 @@ class PadState {
         }
     }
 
-    fun send(index: Int) =
-        Core.pad(index, buttons, leftTrigger, rightTrigger, leftX, leftY, rightX, rightY)
+    fun send(index: Int, playstation: Boolean = false) =
+        Core.pad(index, buttons, leftTrigger, rightTrigger, leftX, leftY, rightX, rightY, playstation)
 
     companion object {
         const val UP = 0x1
@@ -61,6 +61,9 @@ class PadState {
         const val LB = 0x100
         const val RB = 0x200
         const val GUIDE = 0x400
+
+        /** The button under the touchpad of a PlayStation controller, in a bit that XInput does not use. */
+        const val TOUCHPAD = 0x800
         const val A = 0x1000
         const val B = 0x2000
         const val X = 0x4000
@@ -100,6 +103,7 @@ class PadState {
             KeyEvent.KEYCODE_BUTTON_START -> START
             KeyEvent.KEYCODE_BUTTON_SELECT -> BACK
             KeyEvent.KEYCODE_BUTTON_MODE -> GUIDE
+            KeyEvent.KEYCODE_BUTTON_1 -> TOUCHPAD
             KeyEvent.KEYCODE_DPAD_UP -> UP
             KeyEvent.KEYCODE_DPAD_DOWN -> DOWN
             KeyEvent.KEYCODE_DPAD_LEFT -> LEFT
@@ -132,6 +136,9 @@ private class Naming(device: InputDevice) {
     val rightTrigger = right ?: MotionEvent.AXIS_RZ.takeIf { swapped }
         ?: MotionEvent.AXIS_RY.takeIf { counted && second }
     val hat = MotionEvent.AXIS_HAT_X in ranges
+
+    /** The button under the touchpad is one of its keys. */
+    val clicks = counted || device.hasKeys(KeyEvent.KEYCODE_BUTTON_1)[0]
 
     /** Axes that have moved. Before that, Android says zero, which can be half pressed. */
     private val awake = HashSet<Int>()
@@ -177,7 +184,7 @@ enum class Brand { NONE, SONY, OTHER }
 
 /** The gamepads that are connected to this device, and a TV's remote control. */
 class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager.InputDeviceListener {
-    private class Pad(val device: Int) {
+    private class Pad(val device: Int, val sony: Boolean, val clicks: Boolean) {
         val state = PadState()
 
         /** What was down when the buttons got another meaning, until it is let go of. */
@@ -189,6 +196,9 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
     private val namings = HashMap<Int, Naming>()
     private val main = Handler(Looper.getMainLooper())
     private var route = Route.MENU
+
+    /** The slot that was used last. */
+    private var last = 0
     private val holding = Runnable {
         Model.openPanel(true)
         changed()
@@ -257,10 +267,12 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
     private fun slot(device: InputDevice): Int {
         if (brand != brandOf(device)) brand = brandOf(device)
         val known = pads.indexOfFirst { it?.device == device.id }
-        if (known >= 0) return known
-        val free = pads.indexOfFirst { it == null }
-        if (free >= 0) pads[free] = Pad(device.id)
-        return free
+        val slot = if (known >= 0) known else pads.indexOfFirst { it == null }
+        if (slot >= 0) {
+            if (known < 0) pads[slot] = Pad(device.id, device.vendorId == Naming.SONY, naming(device).clicks)
+            last = slot
+        }
+        return slot
     }
 
     /**
@@ -341,8 +353,41 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
                 action = ::actionOf
                 pad(state, held, SystemClock.uptimeMillis())
             }
-            Route.GAME -> forGame(state, pad.ignored, choices.dead) { choices.task(GAME, it, it) }.send(slot)
+            Route.GAME -> send(slot, forGame(state, pad.ignored, choices.dead) { choices.task(GAME, it, it) })
         }
+    }
+
+    private fun send(slot: Int, state: PadState) {
+        val pad = pads[slot] ?: return
+        val playstation = pad.sony && Model.choices.playstation
+        // Games have their map there. Where Android keeps the touchpad to itself, Create has to do.
+        val alone = !touchpad && !pad.clicks
+        if (playstation && alone && state.buttons and PadState.BACK != 0) state.press(PadState.TOUCHPAD, true)
+        state.send(slot, playstation)
+    }
+
+    /** The button under the touchpad, where Android has made that a [device] of its own. */
+    fun click(device: InputDevice?, down: Boolean) {
+        // Both parts of a controller have the same descriptor.
+        val same = pads.indexOfFirst { it != null && InputDevice.getDevice(it.device)?.descriptor == device?.descriptor }
+        val slot = if (same >= 0) same else pads.indexOfFirst { it?.sony == true }
+        val pad = pads.getOrNull(slot) ?: return
+        pad.state.press(PadState.TOUCHPAD, down)
+        deliver(slot)
+    }
+
+    /** Presses the Xbox or PS button of the controller that was used last. False if there is none. */
+    fun guide(): Boolean {
+        val slot = if (pads[last] != null) last else pads.indexOfFirst { it != null }
+        if (slot < 0) return false
+        changed()
+        fun press(down: Boolean) {
+            pads[slot]?.state?.press(PadState.GUIDE, down)
+            deliver(slot)
+        }
+        press(true)
+        main.postDelayed({ press(false) }, GUIDE_TIME)
+        return true
     }
 
     /** Call this after anything that may give the buttons another meaning. */
@@ -354,7 +399,7 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
         main.removeCallbacks(holding)
         when (before) {
             Route.GAME -> {
-                pads.indices.filter { pads[it] != null }.forEach { PadState().send(it) }
+                pads.indices.forEach { send(it, PadState()) }
                 remote.cancel()
             }
             Route.DESKTOP -> {
@@ -365,7 +410,13 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
             Route.MENU -> Unit
         }
         arrows = 0
-        pads.forEach { it?.run { ignored = state.held } }
+        pads.forEach {
+            it?.run {
+                // The touchpad goes back to Android with the picture, so nobody hears it being let go of.
+                state.press(PadState.TOUCHPAD, false)
+                ignored = state.held
+            }
+        }
     }
 
     /** Before each frame while playing. */
@@ -412,8 +463,8 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
         arrows = 0
         pads.indices.forEach { slot ->
             pads[slot]?.let {
-                pads[slot] = Pad(it.device)
-                if (route == Route.GAME) PadState().send(slot)
+                pads[slot] = Pad(it.device, it.sony, it.clicks)
+                if (route == Route.GAME) send(slot, PadState())
             }
         }
     }
@@ -462,6 +513,7 @@ class RealPads(context: Context, private val vibrator: Vibrator?) : InputManager
         const val DESKTOP = "desktop"
         private const val LONGEST_RUMBLE = 5000L
         private const val HOLD_TIME = 800L
+        private const val GUIDE_TIME = 80L
 
         fun actionOf(control: Int): Action {
             val usual = Desktop.usual(control)

@@ -154,6 +154,8 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - The keyboard hook and window procedure run on the window's thread and can be re-entered, so `Controls` uses only `Cell`s.
 - A hidden pointer on the host switches the viewer to raw movements. On a single machine this latches, because the viewer then hides the pointer itself.
 - Num Lock, Pause and right Shift need special scan codes (`keys.rs`).
+- A PlayStation controller of a phone or TV is a DualShock 4 for the host's programs (`gamepad/vigem.rs`). It is sent as one only after the host's `Abilities` said so, and its first change is `PadChange::PlayStation`. Checked against the driver's source, **never run with the real driver**. XInput does not know such a pad, so games that know only XInput need Steam's translation, or the app's choice "Xbox".
+- The driver takes a state of a DualShock 4 only while Windows waits for one. It then says "no more items", which is no failure (`PadError::Unread`).
 - Of an animated pointer only the first picture is sent.
 - Windows ignores injected input while an elevated program is in front, unless the host is elevated.
 
@@ -167,6 +169,8 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 
 **Second monitor**
 - The driver (Virtual Display Driver 26.12.3) is in `third_party/vdd`, fetched by `scripts/package.ps1`, and must lie in `driver/` beside `tether.exe`. Hashes are in `monitor/src/driver.rs`.
+- It is installed with one display and with Direct3D 11 (`settings.rs`). Until 0.4.9 it was four displays with the driver's new Direct3D 12, and the user's AMD graphics driver crashed at every installation. The first try ended in a driver timeout, the second froze Windows. **Which of the two was the reason, if any, is not known yet.** So `install` tries once per start of Windows (`note_try`), and only removes what an earlier try has left.
+- Never send the driver `RELOAD_DRIVER`: it takes the pipe's handle for one of its own objects and crashes (its issue 545). It reads its settings only when it starts.
 - Its display counts as plugged in from installation on. So only the layout without it is saved in Windows, and the one with it is applied without saving.
 - The viewer moves its own pointer to the host's position instead of drawing one, and starts without taking keyboard and mouse.
 - The laptop has an older copy of this driver (11.30.4.434, installed on 2026-10-31, disabled), not from Tether. "Install" would replace it and keep its settings as `vdd_settings.before-tether.xml`.
