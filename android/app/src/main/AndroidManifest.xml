@@ -33,7 +33,7 @@
         android:appCategory="game"
         android:banner="@drawable/banner"
         android:icon="@mipmap/icon"
-        android:label="Tether"
+        android:label="Tether 0.4.11 test"
         android:theme="@style/Tether">
         <activity
             android:name=".MainActivity"
@@ -61,7 +61,7 @@
         <service
             android:name=".Hands"
             android:exported="true"
-            android:label="Tether: control from another device"
+            android:label="Tether 0.4.11 test: control from another device"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />

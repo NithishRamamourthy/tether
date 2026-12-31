@@ -93,8 +93,8 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           mkdir out
-          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-Phone-$version.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-TV-$version.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-test-Phone-$version.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-test-TV-$version.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: Tether-Android
