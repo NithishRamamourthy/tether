@@ -381,10 +381,10 @@ pub(crate) fn as_administrator(arguments: &str) -> Result<()> {
         let _ = CloseHandle(info.hProcess);
         result?;
     }
-    if code == 0 {
-        Ok(())
-    } else {
-        Err(SecondError::Install)
+    match code as i32 {
+        0 => Ok(()),
+        monitor::UNFINISHED => Err(monitor::MonitorError::Unfinished.into()),
+        _ => Err(SecondError::Install),
     }
 }
 

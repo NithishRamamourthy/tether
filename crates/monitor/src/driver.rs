@@ -6,6 +6,7 @@ use std::mem::size_of;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+use windows::Win32::System::Registry::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
 const HARDWARE_ID: &str = r"Root\MttVDD";
@@ -54,6 +55,9 @@ fn checked(folder: &Path) -> Result<PathBuf> {
 /// Installs the driver from `folder`, set up for one display that offers `mode`. It is not used
 /// yet. Windows usually extends the desktop onto every new display at once, which is a lot for a
 /// graphics driver, so there are more only once a person allows several.
+///
+/// It tries only once until Windows restarts, and never on top of what an earlier try has left:
+/// on one PC the first try made the graphics driver time out, and the second froze Windows.
 pub fn install(folder: &Path, mode: Mode) -> Result<()> {
     if layout::is_installed() {
         return Ok(());
@@ -64,11 +68,12 @@ pub fn install(folder: &Path, mode: Mode) -> Result<()> {
         .and_then(|text| settings::with_mode(&text, mode))
         .ok_or_else(|| MonitorError::Settings(INF.into()))?;
     settings::create(&text)?;
-    let usual = Snapshot::take();
-    // One that is there but not running, as after a crash, would be in the way.
-    if !remove_devices()? {
-        return Err(MonitorError::RestartWindows);
+    let is_first = note_try(TRIED)?;
+    if !is_first || !our_devices()?.1.is_empty() {
+        remove_devices()?;
+        return Err(MonitorError::Unfinished);
     }
+    let usual = Snapshot::take();
     create_device()?;
     // SAFETY: strings that outlive the call.
     let installed = unsafe {
@@ -80,15 +85,48 @@ pub fn install(folder: &Path, mode: Mode) -> Result<()> {
             None,
         )
     };
-    let started = installed
+    let done = installed
         .map_err(MonitorError::from)
-        .and_then(|()| wait_until(START_LIMIT, layout::is_installed));
-    if let Err(error) = started {
+        .and_then(|()| wait_until(START_LIMIT, layout::is_installed))
+        .and_then(|()| settle(usual.ok().as_ref()));
+    if done.is_ok() {
+        forget_try(TRIED);
+    } else {
         // Otherwise Windows would start it again with every start of this machine.
         let _ = remove_devices();
-        return Err(error);
     }
-    settle(usual.ok().as_ref())
+    done
+}
+
+/// A registry key that Windows forgets when it restarts, also after a crash.
+const TRIED: PCWSTR = w!(r"SOFTWARE\TetherDisplayDriverTried");
+
+/// Notes a try. Returns whether it is the first one since Windows has started.
+fn note_try(path: PCWSTR) -> Result<bool> {
+    let mut key = HKEY::default();
+    let mut found = REG_CREATE_KEY_DISPOSITION::default();
+    // SAFETY: a static string and valid locals. The key is ours, and closed once.
+    unsafe {
+        RegCreateKeyExW(
+            HKEY_LOCAL_MACHINE,
+            path,
+            None,
+            None,
+            REG_OPTION_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            Some(&mut found),
+        )
+        .ok()?;
+        let _ = RegCloseKey(key);
+    }
+    Ok(found == REG_CREATED_NEW_KEY)
+}
+
+fn forget_try(path: PCWSTR) {
+    // SAFETY: a static string. If this fails, the next installation asks for a restart first.
+    let _ = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, path) };
 }
 
 /// Waits until all displays are there, and takes them off the desktop. Windows usually extends it
@@ -330,6 +368,19 @@ mod tests {
     fn a_folder_without_the_driver_is_refused() {
         let result = checked(&std::env::temp_dir());
         assert!(matches!(result, Err(MonitorError::BadFile(_))));
+    }
+
+    /// Needs administrator rights, which the machine that builds the releases has.
+    #[test]
+    #[ignore = "writes to the registry of the whole machine"]
+    fn a_try_counts_until_it_is_forgotten() {
+        const TEST: PCWSTR = w!(r"SOFTWARE\TetherDisplayDriverTest");
+        forget_try(TEST);
+        assert!(note_try(TEST).unwrap());
+        assert!(!note_try(TEST).unwrap());
+        forget_try(TEST);
+        assert!(note_try(TEST).unwrap());
+        forget_try(TEST);
     }
 
     /// Only reads. There may be none on this machine.

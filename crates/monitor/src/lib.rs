@@ -51,6 +51,10 @@ pub enum MonitorError {
     InUse,
     #[error("Windows has to restart before the driver can")]
     RestartWindows,
+    #[error(
+        "an earlier installation of the display driver did not finish; restart Windows before you try again"
+    )]
+    Unfinished,
     #[error(transparent)]
     Windows(#[from] windows::core::Error),
     #[error("{0}: {1}")]
@@ -73,6 +77,9 @@ impl Mode {
         .then_some(Self { width, height, hz })
     }
 }
+
+/// How the process with administrator rights tells the other one of [`MonitorError::Unfinished`].
+pub const UNFINISHED: i32 = 3;
 
 impl std::fmt::Display for Mode {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
