@@ -95,7 +95,7 @@ fn count(text: &str) -> Option<u32> {
 /// Returns the settings for [`DISPLAYS`] displays with all the usual modes, or `None` if they
 /// make no sense. Keeps what is there already.
 pub fn with_several(text: &str) -> Option<String> {
-    let mut text = text.to_owned();
+    let mut text = with_usual_modes(text)?;
     if count(&text)? < DISPLAYS {
         let bare = without_comments(&text);
         let start = bare.find("<monitors>")?;
@@ -103,6 +103,12 @@ pub fn with_several(text: &str) -> Option<String> {
         let end = start + bare[start..].find("</count>")?;
         text.replace_range(start..end, &DISPLAYS.to_string());
     }
+    Some(text)
+}
+
+/// Returns the settings with all the usual modes. How many displays there are stays as it is.
+pub fn with_usual_modes(text: &str) -> Option<String> {
+    let mut text = text.to_owned();
     for hz in RATES {
         let bare = without_comments(&text);
         if !blocks(&bare, "g_refresh_rate").any(|rate| number(Some(rate)) == Some(hz.into())) {
@@ -145,10 +151,27 @@ pub fn with_mode(text: &str, mode: Mode) -> Option<String> {
         );
     }
     // Without this the driver paints the pointer into the picture, where it would lag.
-    Some(text.replace(
+    let text = text.replace(
         "<HardwareCursor>false</HardwareCursor>",
         "<HardwareCursor>true</HardwareCursor>",
-    ))
+    );
+    with_direct3d_11(text)
+}
+
+/// Without the setting, version 26.12.3 of the driver uses Direct3D 12, which is new there. One
+/// PC's AMD graphics driver crashed at every installation. Whether this was the reason is not
+/// known, but nothing here needs it, and earlier versions only had Direct3D 11.
+fn with_direct3d_11(mut text: String) -> Option<String> {
+    let bare = without_comments(&text);
+    let (open, close) = ("<D3D12SwapChain>", "</D3D12SwapChain>");
+    if let Some(start) = bare.find(open).map(|at| at + open.len()) {
+        let end = start + bare[start..].find(close)?;
+        text.replace_range(start..end, "false");
+    } else {
+        let end = bare.rfind("</vdd_settings>")?;
+        text.insert_str(end, &format!("<iddcx>{open}false{close}</iddcx>\n"));
+    }
+    Some(text)
 }
 
 /// Blanks the comments out, so that everything else stays where it is.
@@ -204,10 +227,27 @@ mod tests {
 
     #[test]
     fn known_modes_change_nothing_but_the_pointer() {
+        let usual = with_direct3d_11(TEXT.replace(">false<", ">true<")).unwrap();
         for hz in [60, 144] {
-            let new = with_mode(TEXT, mode(1920, 1080, hz)).unwrap();
-            assert_eq!(new, TEXT.replace(">false<", ">true<"));
+            assert_eq!(with_mode(TEXT, mode(1920, 1080, hz)).unwrap(), usual);
         }
+    }
+
+    #[test]
+    fn direct3d_12_is_always_off() {
+        let off = "<D3D12SwapChain>false</D3D12SwapChain>";
+        // Without the setting the driver would use it.
+        let new = with_mode(TEXT, mode(1920, 1080, 60)).unwrap();
+        assert!(new.ends_with(&format!("<iddcx>{off}</iddcx>\n</vdd_settings>")));
+        let on =
+            "<!-- <D3D12SwapChain>true</D3D12SwapChain> --><D3D12SwapChain>true</D3D12SwapChain>";
+        let text = TEXT.replace("</vdd_settings>", &format!("{on}</vdd_settings>"));
+        let new = with_mode(&text, mode(1920, 1080, 60)).unwrap();
+        assert_eq!(without_comments(&new).matches(off).count(), 1);
+        assert!(!without_comments(&new).contains("<D3D12SwapChain>true<"));
+        assert_eq!(with_mode(&new, mode(1920, 1080, 60)).unwrap(), new);
+        // Also for those who allow several.
+        assert!(with_several(SHIPPED).unwrap().contains(off));
     }
 
     #[test]
@@ -230,6 +270,17 @@ mod tests {
         </global><resolutions>
         <resolution><width>1720</width><height>1080</height><refresh_rate>75</refresh_rate></resolution>
         </resolutions><!-- </resolutions> --></vdd_settings>";
+
+    #[test]
+    fn a_new_driver_has_one_display_until_several_are_allowed() {
+        let one = with_usual_modes(SHIPPED).unwrap();
+        assert_eq!(count(&one), Some(1));
+        let several = with_several(&one).unwrap();
+        assert_eq!(count(&several), Some(DISPLAYS));
+        // Nothing else changes then.
+        let count_of = |n: u32| format!("<count>{n}</count>");
+        assert_eq!(several, one.replacen(&count_of(1), &count_of(DISPLAYS), 1));
+    }
 
     #[test]
     fn several_displays_get_all_modes_once() {

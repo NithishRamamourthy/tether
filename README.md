@@ -352,7 +352,8 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - Some apps on the phone, such as banks and films, hide their picture and sound from the PC.
 - While a program with administrator rights is in front, the shared mouse and keyboard may not reach it, or may not leave it.
 - Up to four devices can use one machine at once, each with its own quality. They share its one mouse and keyboard. A fifth is turned away. Each sees one display at a time, and can switch.
-- A display driver installed by version 0.4.4 or older has one display, so only one device at a time can have a second monitor. **Allow several** on the page about that machine changes this.
+- The display driver starts with one display, so only one device at a time can have a second monitor. **Allow several** on the page about that machine changes this. Versions 0.4.5 to 0.4.9 installed it with four at once.
+- If a device needs a size that the display driver does not have yet, it gets the nearest one until the other machine has restarted.
 - Cut files (`Ctrl+X`) are only copied when the machine they come from has **Reach this device before sign-in** on, when they are on a network or USB drive, and when something in them could not be copied.
 - Files can be dropped on the picture, but not dragged out of it. Between two devices with a shared mouse, they are let go at the edge and pasted.
 - Pictures from the phone arrive on the PC as PNG, which a few programs cannot paste.

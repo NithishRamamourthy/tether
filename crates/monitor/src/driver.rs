@@ -2,13 +2,11 @@
 
 use crate::layout::{self, wait_until};
 use crate::{Mode, MonitorError, Result, Snapshot, settings};
-use std::io::{Read, Write};
 use std::mem::size_of;
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
-use windows::Win32::Storage::FileSystem::SECURITY_ANONYMOUS;
+use windows::Win32::System::Registry::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
 const HARDWARE_ID: &str = r"Root\MttVDD";
@@ -17,7 +15,6 @@ const START_LIMIT: Duration = Duration::from_secs(20);
 const COUNT_LIMIT: Duration = Duration::from_secs(10);
 /// How long Windows may take until it extends the desktop onto new displays.
 const EXTEND_LIMIT: Duration = Duration::from_secs(5);
-const PIPE: &str = r"\\.\pipe\MTTVirtualDisplayPipe";
 
 /// Release 26.12.3. The hashes catch a damaged or mixed-up folder. Windows itself checks the
 /// signature.
@@ -55,20 +52,28 @@ fn checked(folder: &Path) -> Result<PathBuf> {
     Ok(folder.join(INF))
 }
 
-/// Installs the driver from `folder`, set up for several displays and to offer `mode`. None of them
-/// is used yet.
+/// Installs the driver from `folder`, set up for one display that offers `mode`. It is not used
+/// yet. Windows usually extends the desktop onto every new display at once, which is a lot for a
+/// graphics driver, so there are more only once a person allows several.
+///
+/// It tries only once until Windows restarts, and never on top of what an earlier try has left:
+/// on one PC the first try made the graphics driver time out, and the second froze Windows.
 pub fn install(folder: &Path, mode: Mode) -> Result<()> {
     if layout::is_installed() {
         return Ok(());
     }
     let inf = checked(folder)?;
     let original = String::from_utf8_lossy(&read(&folder.join("vdd_settings.xml"))?).into_owned();
-    let single =
-        settings::with_mode(&original, mode).ok_or_else(|| MonitorError::Settings(INF.into()))?;
-    settings::create(&settings::with_several(&single).unwrap_or_else(|| single.clone()))?;
+    let text = settings::with_usual_modes(&original)
+        .and_then(|text| settings::with_mode(&text, mode))
+        .ok_or_else(|| MonitorError::Settings(INF.into()))?;
+    settings::create(&text)?;
+    let is_first = note_try(TRIED)?;
+    if !is_first || !our_devices()?.1.is_empty() {
+        remove_devices()?;
+        return Err(MonitorError::Unfinished);
+    }
     let usual = Snapshot::take();
-    // One that is there but not running would be in the way.
-    remove_devices()?;
     create_device()?;
     // SAFETY: strings that outlive the call.
     let installed = unsafe {
@@ -80,16 +85,48 @@ pub fn install(folder: &Path, mode: Mode) -> Result<()> {
             None,
         )
     };
-    if let Err(error) = installed {
+    let done = installed
+        .map_err(MonitorError::from)
+        .and_then(|()| wait_until(START_LIMIT, layout::is_installed))
+        .and_then(|()| settle(usual.ok().as_ref()));
+    if done.is_ok() {
+        forget_try(TRIED);
+    } else {
+        // Otherwise Windows would start it again with every start of this machine.
         let _ = remove_devices();
-        return Err(error.into());
     }
-    if wait_until(START_LIMIT, layout::is_installed).is_err() {
-        // One display is better than none.
-        settings::write(&single)?;
-        restart()?;
+    done
+}
+
+/// A registry key that Windows forgets when it restarts, also after a crash.
+const TRIED: PCWSTR = w!(r"SOFTWARE\TetherDisplayDriverTried");
+
+/// Notes a try. Returns whether it is the first one since Windows has started.
+fn note_try(path: PCWSTR) -> Result<bool> {
+    let mut key = HKEY::default();
+    let mut found = REG_CREATE_KEY_DISPOSITION::default();
+    // SAFETY: a static string and valid locals. The key is ours, and closed once.
+    unsafe {
+        RegCreateKeyExW(
+            HKEY_LOCAL_MACHINE,
+            path,
+            None,
+            None,
+            REG_OPTION_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            Some(&mut found),
+        )
+        .ok()?;
+        let _ = RegCloseKey(key);
     }
-    settle(usual.ok().as_ref())
+    Ok(found == REG_CREATED_NEW_KEY)
+}
+
+fn forget_try(path: PCWSTR) {
+    // SAFETY: a static string. If this fails, the next installation asks for a restart first.
+    let _ = unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, path) };
 }
 
 /// Waits until all displays are there, and takes them off the desktop. Windows usually extends it
@@ -146,26 +183,6 @@ pub fn uninstall(folder: &Path) -> Result<()> {
             None,
         )
     }?;
-    Ok(())
-}
-
-/// Makes the driver read its settings again.
-pub fn reload() -> Result<()> {
-    let failed = |e| MonitorError::File(PIPE.into(), e);
-    let mut pipe = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        // Whoever owns the pipe must not act in our name.
-        .security_qos_flags(SECURITY_ANONYMOUS.0)
-        .open(PIPE)
-        .map_err(failed)?;
-    let command: Vec<u8> = "RELOAD_DRIVER\0"
-        .encode_utf16()
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    pipe.write_all(&command).map_err(failed)?;
-    // It answers with log lines, or closes the pipe.
-    let _ = pipe.read(&mut [0; 1024]);
     Ok(())
 }
 
@@ -247,13 +264,20 @@ fn our_devices() -> Result<(Devices, Vec<SP_DEVINFO_DATA>)> {
     }
 }
 
-fn remove_devices() -> Result<()> {
+/// Returns whether all of them went at once. Otherwise they go when Windows restarts.
+fn remove_devices() -> Result<bool> {
     let (devices, found) = our_devices()?;
-    for device in found {
+    let mut removed: Result<bool> = Ok(true);
+    for device in &found {
         // SAFETY: the list is live, and the device is from it.
-        unsafe { SetupDiCallClassInstaller(DIF_REMOVE, devices.0, Some(&device)) }?;
+        let result = unsafe { SetupDiCallClassInstaller(DIF_REMOVE, devices.0, Some(device)) };
+        let result = result
+            .map_err(MonitorError::from)
+            .map(|()| is_done(&devices, device).unwrap_or(true));
+        // One that resists must not keep the others.
+        removed = removed.and_then(|all| Ok(result? && all));
     }
-    Ok(())
+    removed
 }
 
 /// Stops the driver and starts it again, so that it reads its settings. All its displays are
@@ -289,12 +313,8 @@ fn change(devices: &Devices, device: &SP_DEVINFO_DATA, to: SETUP_DI_STATE_CHANGE
         Scope: DICS_FLAG_GLOBAL,
         HwProfile: 0,
     };
-    let mut after = SP_DEVINSTALL_PARAMS_W {
-        cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
-        ..Default::default()
-    };
     // SAFETY: the list is live and the device is from it. The header is the first field of the
-    // structure whose whole size is given, and all structures state their sizes.
+    // structure whose whole size is given.
     unsafe {
         SetupDiSetClassInstallParamsW(
             devices.0,
@@ -303,8 +323,18 @@ fn change(devices: &Devices, device: &SP_DEVINFO_DATA, to: SETUP_DI_STATE_CHANGE
             size_of::<SP_PROPCHANGE_PARAMS>() as u32,
         )?;
         SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, devices.0, Some(device))?;
-        SetupDiGetDeviceInstallParamsW(devices.0, Some(device), &mut after)?;
     }
+    is_done(devices, device)
+}
+
+/// Whether the last change to a device needs no restart of Windows.
+fn is_done(devices: &Devices, device: &SP_DEVINFO_DATA) -> Result<bool> {
+    let mut after = SP_DEVINSTALL_PARAMS_W {
+        cbSize: size_of::<SP_DEVINSTALL_PARAMS_W>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the list is live and the device is from it. The structure states its size.
+    unsafe { SetupDiGetDeviceInstallParamsW(devices.0, Some(device), &mut after) }?;
     let later = DI_NEEDREBOOT.0 | DI_NEEDRESTART.0;
     Ok(after.Flags.0 & later == 0)
 }
@@ -338,6 +368,19 @@ mod tests {
     fn a_folder_without_the_driver_is_refused() {
         let result = checked(&std::env::temp_dir());
         assert!(matches!(result, Err(MonitorError::BadFile(_))));
+    }
+
+    /// Needs administrator rights, which the machine that builds the releases has.
+    #[test]
+    #[ignore = "writes to the registry of the whole machine"]
+    fn a_try_counts_until_it_is_forgotten() {
+        const TEST: PCWSTR = w!(r"SOFTWARE\TetherDisplayDriverTest");
+        forget_try(TEST);
+        assert!(note_try(TEST).unwrap());
+        assert!(!note_try(TEST).unwrap());
+        forget_try(TEST);
+        assert!(note_try(TEST).unwrap());
+        forget_try(TEST);
     }
 
     /// Only reads. There may be none on this machine.
