@@ -22,28 +22,28 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code, and decide what each device may do. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.4.9. **Nobody has tried what is new since 0.4.1 on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.4.11. **What is new since 0.4.1 has hardly been tried on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.9-x64.msi](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-x64.msi) |
-| Android phone | [Tether-Android-Phone-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-Android-Phone-0.4.9.apk) |
-| Android TV | [Tether-Android-TV-0.4.9.apk](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-Android-TV-0.4.9.apk) |
+| Windows PC or laptop | [Tether-0.4.11-x64.msi](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-0.4.11-x64.msi) |
+| Android phone | [Tether-Android-Phone-0.4.11.apk](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-Android-Phone-0.4.11.apk) |
+| Android TV | [Tether-Android-TV-0.4.11.apk](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-Android-TV-0.4.11.apk) |
 
-There is also a [portable Windows version](https://github.com/hawk0x/tether/releases/download/v0.4.9/Tether-0.4.9-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-0.4.11-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 ### Before you install the phone or TV app
 
-**The 0.4.9 app has a temporary key**, not the one that signed 0.4.0. Android only updates an app with the same key, so:
+**The 0.4.11 app has a temporary key of its own.** Android only updates an app with the same key, so it cannot update 0.4.9 or 0.4.0:
 
 1. **Uninstall the Tether that you have** on the phone or TV. This removes its settings and paired PCs.
-2. Install 0.4.9 and [pair it again](#android-phone-or-tv). On the PC, you can remove the old entry of the phone or TV.
+2. Install 0.4.11 and [pair it again](#android-phone-or-tv). On the PC, you can remove the old entry of the phone or TV.
 
 **You need to do the same once more** when the version with the lasting key comes. From then on, updates install over the app and keep everything.
 
-To leave 0.4.0 as it is, use [Tether test](https://github.com/hawk0x/tether/releases/tag/v0.4.9-test.1) instead. It is the same app under another name and installs beside it. [0.4.0](https://github.com/hawk0x/tether/releases/tag/v0.4.0) also works with 0.4.9 on the PC, without what is [new on phone and TV](#new-on-phone-and-tv).
+If you would rather wait for that, [0.4.9](https://github.com/hawk0x/tether/releases/tag/v0.4.9) on the phone or TV also works with 0.4.11 on the PC, without what is [new in 0.4.11](#new-in-0411). [0.4.0](https://github.com/hawk0x/tether/releases/tag/v0.4.0) works too, also without what was [new in 0.4.9](#new-on-phone-and-tv).
 
 ### If Chrome or Windows warns
 
@@ -52,23 +52,23 @@ The Windows files are not signed, and hardly anybody has downloaded them, so bot
 First make sure that it is the right file. In PowerShell:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Tether-0.4.9-x64.msi"
+Get-FileHash "$HOME\Downloads\Tether-0.4.11-x64.msi"
 ```
 
-It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.9). If it does not, or if a warning names a virus, delete the file.
+It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.11). If it does not, or if a warning names a virus, delete the file.
 
-## Coming in 0.4.11
+## New in 0.4.11
 
-Not released yet, and not tried on real devices:
+For Windows, phone and TV. The first two need it on both the PC and the phone or TV. Not tried on real devices yet:
 
 - [PlayStation controllers](#playstation-controllers) of a phone or TV are PlayStation controllers in games.
 - The TV app has a page [Steam](#on-a-tv-or-with-a-controller), which starts your Steam games and shows them on the TV.
 - While you pair, the sign beside "Looking for PCs" moves, on the phone, the TV and Windows. The search goes on for as long as the page is open: it asks the network every five seconds, where before it soon asked only once an hour.
-- The display driver is installed with one display and an older, tried part of Windows (Direct3D 11). One PC's graphics driver crashed when it was installed with four and Direct3D 12. Whether this is the cure is not known yet.
+- The display driver is installed with one display and an older, tried part of Windows (Direct3D 11). One PC's graphics driver crashed when it was installed with four and Direct3D 12. Whether this is the cure is not known yet, and it has not been tried on an AMD card. Save your work before you install that driver. Everything else works without it.
 
 ## New in 0.4.9
 
-For Windows. Settings and paired devices stay as they are. Install it on both PCs: most of this needs it on both.
+For Windows. Most of this needs 0.4.9 or newer on both PCs.
 
 | New | How to use it |
 |---|---|
@@ -84,7 +84,7 @@ For Windows. Settings and paired devices stay as they are. Install it on both PC
 
 ### New on phone and TV
 
-The 0.4.9 app has this, and 0.4.0 has none of it:
+The app has this since 0.4.9, and 0.4.0 has none of it:
 
 - the phone as a second monitor, as a remote for the TV, and its screen on the PC
 - copy and paste between phone and PC
@@ -174,7 +174,7 @@ On **Home**, choose what the other machine is for, then **Start**:
 - **Second monitor**: this screen becomes an extra display of the other machine.
 - **Control**: see and use the other machine's screen.
 
-A phone or TV has to [let this PC in](#let-a-pc-use-your-phone-or-tv) first, which needs the 0.4.9 app.
+A phone or TV has to [let this PC in](#let-a-pc-use-your-phone-or-tv) first, which needs the app from 0.4.9 on.
 
 A touch screen or pen here also works there. The settings have switches for HDR, sharper colored text and your microphone.
 
@@ -224,7 +224,7 @@ The measurements in the picture are from one laptop viewing itself.
 
 ### On a phone
 
-Pinching, switching screens, fingers, pen, microphone, the USB cable and the app lock below need the 0.4.9 app. The 0.4.0 app has the rest.
+Pinching, switching screens, fingers, pen, microphone, the USB cable and the app lock below need the app from 0.4.9 on. The 0.4.0 app has the rest.
 
 ![A game on the phone, with sticks and buttons around the picture](docs/images/phone-play.png)
 
@@ -242,7 +242,7 @@ Tether asks for your finger, face or the phone's code when you open it, and agai
 
 ### Let a PC use your phone or TV
 
-This needs the 0.4.9 app. In the app, **Settings** has these at the end:
+This needs the app from 0.4.9 on. In the app, **Settings** has these at the end:
 
 - **Let others control it** on a phone, **Phone as remote** on a TV: turn on Tether under Accessibility in Android's settings, which Tether needs to tap and type for the other device. If Android greys that out, open Tether's page in the list of apps, then the menu at the top, and choose **Allow restricted settings**. Then pair the devices with the code shown there. You can switch off each device again.
 - **Show this screen**: choose the PC, and allow it when Android asks. On that PC, choose the phone, **Control** and **Start**. The PC's mouse works as a finger if you also allow control. It goes on until you stop it here or in the notification, or lock the phone. Sound comes along from apps that allow it.
@@ -374,7 +374,7 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - HDR needs HEVC, and a screen on both sides that shows it. While another device without HDR views the same screen, nobody gets it. It has not been tried on real screens yet.
 - **Sharper colored text** is for viewing on Windows. Both graphics cards then handle twice as many pixels, which takes longer.
 - The microphone needs Steam's virtual one on the PC that should hear you.
-- HDR, sharper text, touch, pen, microphone and showing one window need Tether 0.4.9 on both devices.
+- HDR, sharper text, touch, pen, microphone and showing one window need Tether 0.4.9 or newer on both devices.
 
 ## Build it yourself
 
