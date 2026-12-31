@@ -431,7 +431,7 @@ fun ControllerPage(brand: Brand, names: List<String>) {
             if (shown == Brand.SONY) {
                 Choice(
                     "What games see", listOf(true to "PlayStation", false to "Xbox"), choices.playstation,
-                    "Choose Xbox for a game that does not react. PlayStation needs Tether 0.4.10 on the PC.",
+                    "Choose Xbox for a game that does not react. PlayStation needs Tether 0.4.11 on the PC.",
                 ) { choices.playstation = it }
             }
             val what = if (seen == Brand.SONY) "a PlayStation 4 controller" else "an Xbox controller"

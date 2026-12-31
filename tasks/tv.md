@@ -84,7 +84,7 @@ The user wants all that work with the Tether already on the PC, and none that ne
 - In: the TV as another screen of the PC (`second_monitor`), the PC's screen in the TV's size
   (`match_display`), own button layout, dead zones and pointer speed, the DualSense touchpad as a
   mouse where the TV passes it on.
-- In since 0.4.10: the page Steam (`SteamPage` in `Tv.kt`, with the panel's own connection), and
+- In since 0.4.11: the page Steam (`SteamPage` in `Tv.kt`, with the panel's own connection), and
   PlayStation controllers for games (`Control::Abilities`, `PadChange::PlayStation`).
 - Out for now: sleep and shut down, changing modes by itself, surround sound.
 

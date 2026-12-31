@@ -57,6 +57,14 @@ Get-FileHash "$HOME\Downloads\Tether-0.4.9-x64.msi"
 
 It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.9). If it does not, or if a warning names a virus, delete the file.
 
+## Coming in 0.4.11
+
+Not released yet, and not tried on real devices:
+
+- [PlayStation controllers](#playstation-controllers) of a phone or TV are PlayStation controllers in games.
+- The TV app has a page [Steam](#on-a-tv-or-with-a-controller), which starts your Steam games and shows them on the TV.
+- The display driver is installed with one display and an older, tried part of Windows (Direct3D 11). One PC's graphics driver crashed when it was installed with four and Direct3D 12. Whether this is the cure is not known yet.
+
 ## New in 0.4.9
 
 For Windows. Settings and paired devices stay as they are. Install it on both PCs: most of this needs it on both.
@@ -301,11 +309,11 @@ In the menus, the D-pad moves, A / ✕ chooses, B / ○ goes back. While connect
 
 The page **Controller** in the app changes them. A TV remote works as well: its ring moves the pointer, OK clicks, Back opens the menu.
 
-**Steam** at the top of the TV app, from 0.4.10 on, shows the Steam games that are installed on the PC. Choose one with A / ✕ or OK, and it starts on the PC and plays on the TV. LB and RB / L1 and R1 change pages. It uses the [panel](#the-panel) of the PC, so that has to be on there, as it is at first.
+**Steam** at the top of the TV app, from 0.4.11 on, shows the Steam games that are installed on the PC. Choose one with A / ✕ or OK, and it starts on the PC and plays on the TV. LB and RB / L1 and R1 change pages. It uses the [panel](#the-panel) of the PC, so that has to be on there, as it is at first.
 
 #### PlayStation controllers
 
-With 0.4.10 on both the PC and the phone or TV, a PS5 or PS4 controller is a PlayStation controller for games as well, so those that know it show ✕ ○ □ △. The driver on the PC, ViGEmBus, can only make a PS4 controller, so that is what games see of a DualSense, too:
+With 0.4.11 on both the PC and the phone or TV, a PS5 or PS4 controller is a PlayStation controller for games as well, so those that know it show ✕ ○ □ △. The driver on the PC, ViGEmBus, can only make a PS4 controller, so that is what games see of a DualSense, too:
 
 | On the DualSense | In games |
 |---|---|
@@ -343,7 +351,7 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 
 ## Known limits
 
-- PlayStation controllers in games and the Steam page of the TV app are new in 0.4.10. They have not been tried with a real controller, game or TV yet.
+- PlayStation controllers in games and the Steam page of the TV app are new in 0.4.11. They have not been tried with a real controller, game or TV yet.
 - The panel has only been tried with an Android emulator and one laptop. Apple Music, Discord, Steam and Epic games, and the power buttons have not been tried for real.
 - The panel, and with it the Steam page on the TV, does not work while Tether runs as administrator.
 - Sharing the mouse has been tried with a stand-in for the second machine, not between two real ones yet. It does not work while one machine views another.
