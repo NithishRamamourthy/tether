@@ -303,7 +303,11 @@ impl PadChange {
 
 /// Stick positions have 14 bits on the wire.
 fn stick_to_wire(value: i16) -> u32 {
-    let steps = ((i32::from(value) + 2) >> 2).min(8191);
+    // The top step stands for i16::MAX, so only values next to that may round up to it.
+    let steps = match i32::from(value) {
+        32764.. => 8191,
+        value => ((value + 2) >> 2).min(8190),
+    };
     steps as u32 & 0x3FFF
 }
 
@@ -1060,18 +1064,20 @@ mod tests {
         }
 
         #[test]
-        fn sticks_arrive_almost_exactly(value in any::<i16>()) {
-            let arrived = stick_from_wire(stick_to_wire(value));
-            prop_assert!((i32::from(arrived) - i32::from(value)).abs() <= 3);
-        }
-
-        #[test]
         fn report_round_trip(time in any::<u64>(), broken in any::<Option<u32>>(), n in any::<[u64; 3]>(), queue_us in any::<u32>()) {
             let report = Report {
                 time, broken, queue_us,
                 packets_received: n[0], packets_expected: n[1], bytes_received: n[2],
             };
             prop_assert_eq!(Report::parse(&written(|out| report.write(out))).unwrap(), report);
+        }
+    }
+
+    #[test]
+    fn sticks_arrive_almost_exactly() {
+        for value in i16::MIN..=i16::MAX {
+            let arrived = stick_from_wire(stick_to_wire(value));
+            assert!(arrived.abs_diff(value) <= 3, "{value} arrived as {arrived}");
         }
     }
 
