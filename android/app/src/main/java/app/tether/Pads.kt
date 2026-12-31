@@ -47,7 +47,9 @@ class PadState {
     }
 
     fun send(index: Int, playstation: Boolean = false) =
-        Core.pad(index, buttons, leftTrigger, rightTrigger, leftX, leftY, rightX, rightY, playstation)
+        Core.pad(index, buttons, leftTrigger, rightTrigger, leftX, leftY, rightX, rightY, playstation).also {
+            android.util.Log.i("TRY", "pad $index buttons ${buttons.toString(16)} triggers $leftTrigger $rightTrigger playstation $playstation")
+        }
 
     companion object {
         const val UP = 0x1

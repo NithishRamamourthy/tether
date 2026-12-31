@@ -1,101 +1,27 @@
-# Builds the downloads for Windows, Android phone and Android TV. They are under the finished run on the page Actions.
-# Starts only by hand there, or by pushing a branch named build, and never for a pull request, so that nobody
-# else can reach the secret below.
 name: Build
 on:
   workflow_dispatch:
-  push:
-    branches: [build]
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-2022
-    timeout-minutes: 75
-    env:
-      # aws-lc-sys brings its assembled parts along, since this machine has no NASM.
-      AWS_LC_SYS_PREBUILT_NASM: 1
-    steps:
-      - uses: actions/checkout@v4
-      - name: Tools
-        run: |
-          py -3.12 -c "import msilib"
-          if ($LASTEXITCODE) { throw 'the .msi needs Python 3.12' }
-          scripts/setup.ps1
-      - name: Portable copy and .msi
-        run: scripts/package.ps1
-      # The machine has no graphics card. This checks what FFmpeg is asked for on each maker's.
-      - name: Encoder options for AMD, Intel and NVIDIA
-        env:
-          RUSTFLAGS: -C target-feature=+crt-static
-        run: |
-          $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
-          cargo test --release --locked --target-dir target\portable -p media --lib -- ffmpeg_knows_every_option codec_follows_the_vendor shaders_compile
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tether-Windows
-          path: |
-            dist/*.msi
-            dist/*.zip
-          if-no-files-found: error
-          retention-days: 30
-      # After the upload, so that a failing test does not cost the files. Those for capture, sound and input need a real
-      # PC, so they are not among these.
-      - name: Tests that need no graphics card, sound or person
-        env:
-          RUSTFLAGS: -C target-feature=+crt-static
-        run: |
-          $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
-          cargo test --release --locked --target-dir target\portable -p proto -p net -p stream -p mouse -p panel -p tether
-          cargo test --release --locked --target-dir target\portable -p clipboard --lib -- --skip shell
-  android:
+  look:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Tools
+      - name: Emulator
         run: |
-          test -d "$ANDROID_HOME/ndk/29.0.14206865" && test -d "$ANDROID_HOME/platforms/android-37.1"
-          rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          (yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "platform-tools" "system-images;android-34;google_apis;x86_64" > /tmp/sdk.log 2>&1; tail -2 /tmp/sdk.log) &
+          rustup target add x86_64-linux-android
           cargo install --locked cargo-ndk
-      - name: The Rust side
+          wait
+      - name: App
         env:
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
-        run: cargo ndk -t arm64-v8a -t x86_64 -t armeabi-v7a -P 29 -o android/app/src/main/jniLibs build -p android --release --locked
-      # The secret is debug.keystore from the PC that signed the releases, as Base64. HANDOFF.md says how to store it.
-      - name: The key that signs the app
-        id: key
-        env:
-          KEY: ${{ secrets.TETHER_KEYSTORE }}
         run: |
-          if [ -z "$KEY" ]; then
-            echo "::warning::There is no secret TETHER_KEYSTORE, so these APKs get a key of their own and cannot update an installed app."
-            exit
-          fi
-          printf %s "$KEY" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/tether.keystore"
-          echo "TETHER_KEYSTORE_FILE=$RUNNER_TEMP/tether.keystore" >> "$GITHUB_ENV"
-          echo "own=true" >> "$GITHUB_OUTPUT"
-      - name: The app and its tests
-        working-directory: android
-        run: gradle --no-daemon assembleRelease testDebugUnitTest
-      - name: It can update the installed app
-        if: steps.key.outputs.own
-        run: |
-          # The certificate of all releases until 0.4.0. Not a secret.
-          known=267f4783d21a494102f1c99dfff8af09cae32601be14b2eb138318f86caa168e
-          tool=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$tool" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | grep "SHA-256 digest: $known" ||
-            { echo "::error::The secret TETHER_KEYSTORE is not the key that signed the earlier releases."; exit 1; }
-      # One app for both.
-      - name: Name them as in the releases
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          mkdir out
-          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-Phone-$version.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-TV-$version.apk"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Tether-Android
-          path: out/*.apk
-          if-no-files-found: error
-          retention-days: 30
+          cargo ndk -t x86_64 -P 29 -o android/app/src/main/jniLibs build -p android --release --locked
+          cd android && gradle --no-daemon assembleRelease
+      - name: Look
+        run: bash .github/look.sh

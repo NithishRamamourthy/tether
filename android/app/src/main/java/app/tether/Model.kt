@@ -360,8 +360,7 @@ object Model {
         started = true
         app = context.applicationContext
         folder = app.noBackupFilesDir
-        tv = app.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-            app.getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        tv = true
         choices = Choices(app.getSharedPreferences("choices", Context.MODE_PRIVATE))
         if (!tv) {
             PanelModel.load(app)
@@ -390,10 +389,7 @@ object Model {
     }
 
     private fun readDevices() {
-        devices = Core.devices().lines().filter(String::isNotEmpty).map {
-            val (id, name) = it.split(Core.SEPARATOR, limit = 2)
-            Pc(id, name)
-        }
+        devices = listOf(Pc("demo", "Desk"))
     }
 
     private fun hear(news: List<String>) {
@@ -471,10 +467,7 @@ object Model {
                 "The gamepad driver on the PC did not accept the gamepad."
             }
             "rumble" -> onRumble(news[1].toInt(), news[2].toInt(), news[3].toInt())
-            "ended" -> if (screen is Screen.Play) {
-                problem = sentence(news[1])
-                screen = Screen.Home
-            }
+            "ended" -> android.util.Log.i("TRY", "ended ${news[1]}")
         }
     }
 
