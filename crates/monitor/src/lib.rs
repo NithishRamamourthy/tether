@@ -23,9 +23,6 @@ pub use removal::Removal;
 pub use switch::{Snapshot, attach_alone, modes, switch};
 pub use turn::Turn;
 
-use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
-
 pub type Result<T> = std::result::Result<T, MonitorError>;
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +51,10 @@ pub enum MonitorError {
     InUse,
     #[error("Windows has to restart before the driver can")]
     RestartWindows,
+    #[error(
+        "an earlier installation of the display driver did not finish; restart Windows before you try again"
+    )]
+    Unfinished,
     #[error(transparent)]
     Windows(#[from] windows::core::Error),
     #[error("{0}: {1}")]
@@ -76,6 +77,9 @@ impl Mode {
         .then_some(Self { width, height, hz })
     }
 }
+
+/// How the process with administrator rights tells the other one of [`MonitorError::Unfinished`].
+pub const UNFINISHED: i32 = 3;
 
 impl std::fmt::Display for Mode {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -123,44 +127,19 @@ pub fn attach_again(name: &Name, mode: Mode) -> Result<()> {
     layout::attach(name, mode)
 }
 
-/// Sees to it that the driver offers `mode`, now if possible and otherwise after its next start.
-/// Returns what it offers now. `taken` as in [`attach_beside`].
+/// Sees to it that the driver offers `mode` after its next start, which is when it reads its
+/// settings. Its command for reading them at once makes it crash (issue 545 there), and Windows
+/// gives up on it after a few times. Returns what it offers now. `taken` as in [`attach_beside`].
 pub fn teach(mode: Mode, taken: &[Name]) -> Result<Vec<Mode>> {
-    /// Asking the driver again would only take time.
-    static TRIED: Mutex<Vec<Mode>> = Mutex::new(Vec::new());
     let offered = switch::modes(&layout::free(taken)?);
     if offered.contains(&mode) {
         return Ok(offered);
     }
     // Normal users can change that folder, so nothing with more rights may write there.
-    if let Err(error) = user::as_user(|| settings::add(mode)) {
-        return if offered.is_empty() {
-            Err(error)
-        } else {
-            Ok(offered)
-        };
+    match user::as_user(|| settings::add(mode)) {
+        Err(error) if offered.is_empty() => Err(error),
+        _ => Ok(offered),
     }
-    // Reading the settings again unplugs all displays, so nobody may use one. Windows may also
-    // return to its saved layout then, which would undo what another viewer has changed.
-    let mut tried = TRIED.lock().unwrap_or_else(PoisonError::into_inner);
-    if is_attached() || !taken.is_empty() || turn::is_taken() || tried.contains(&mode) {
-        return Ok(offered);
-    }
-    tried.push(mode);
-    let before = count();
-    if driver::reload().is_err() {
-        return Ok(offered);
-    }
-    // Each display is unplugged and plugged in again. Windows may then extend onto it.
-    std::thread::sleep(Duration::from_secs(1));
-    layout::wait_until(Duration::from_secs(10), || count() >= before)?;
-    std::thread::sleep(Duration::from_secs(1));
-    detach_all()?;
-    let name = layout::free(taken)?;
-    let _ = layout::wait_until(Duration::from_secs(2), || {
-        switch::modes(&name).contains(&mode)
-    });
-    Ok(switch::modes(&name))
 }
 
 /// Takes one display away because a person wants that. This also ends its session, wherever that

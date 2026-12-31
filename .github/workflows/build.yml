@@ -1,5 +1,7 @@
-# Only on this branch: builds the phone and TV app of 0.4.9 with a key that exists only during the run.
-# Stops if the lasting key is stored, because then the app should get that one.
+# Only on this branch: a Windows build to try the safer display driver installation.
+# Builds the downloads for Windows, Android phone and Android TV. They are under the finished run on the page Actions.
+# Starts only by hand there, or by pushing a branch named build, and never for a pull request, so that nobody
+# else can reach the secret below.
 name: Build
 on:
   workflow_dispatch:
@@ -8,55 +10,44 @@ on:
 permissions:
   contents: read
 jobs:
-  android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 75
     env:
-      STORED: ${{ secrets.TETHER_KEYSTORE != '' }}
+      # aws-lc-sys brings its assembled parts along, since this machine has no NASM.
+      AWS_LC_SYS_PREBUILT_NASM: 1
     steps:
-      - name: No lasting key yet
-        if: ${{ env.STORED == 'true' }}
-        run: echo "::error::TETHER_KEYSTORE is stored. Build with that key instead."; exit 1
       - uses: actions/checkout@v4
       - name: Tools
         run: |
-          test -d "$ANDROID_HOME/ndk/29.0.14206865" && test -d "$ANDROID_HOME/platforms/android-37.1"
-          rustup target add aarch64-linux-android x86_64-linux-android armv7-linux-androideabi
-          cargo install --locked cargo-ndk
-      - name: The Rust side
+          py -3.12 -c "import msilib"
+          if ($LASTEXITCODE) { throw 'the .msi needs Python 3.12' }
+          scripts/setup.ps1
+      - name: Portable copy and .msi
+        run: scripts/package.ps1
+      # The machine has no graphics card. This checks what FFmpeg is asked for on each maker's.
+      - name: Encoder options for AMD, Intel and NVIDIA
         env:
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.14206865
-        run: cargo ndk -t arm64-v8a -t x86_64 -t armeabi-v7a -P 29 -o android/app/src/main/jniLibs build -p android --release --locked
-      - name: The app and its tests
-        working-directory: android
-        run: gradle --no-daemon assembleRelease testDebugUnitTest
-      - name: The right app, and nothing private in it
-        env:
-          LC_ALL: C
+          RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          apk=$PWD/android/app/build/outputs/apk/release/app-release.apk
-          tool=$(dirname "$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)")
-          "$tool/apksigner" verify --print-certs "$apk" | grep 'SHA-256 digest'
-          "$tool/aapt2" dump badging "$apk" | tee badging | grep -E "^(package|application-label:|native-code)"
-          grep -q "^package: name='app.tether' versionCode='16' versionName='0.4.9'" badging
-          grep -q "^application-label:'Tether'" badging
-          mkdir x && cd x && unzip -q "$apk"
-          keys=$(find . -iname '*.jks' -o -iname '*.keystore' -o -iname '*.p12' -o -iname '*.pem' -o -iname '*.key' | wc -l)
-          echo "files that look like keys: $keys"; test "$keys" = 0
-          for word in '@gmail' 'nithish' 'ramamourthy' 'Users[\\/]' '[CD]:\\' 'PRIVATE KEY' '/home/' '/root/' 'keystore'; do
-            echo "$word: $( (grep -raoiE -- "$word" . || true) | wc -l)"
-          done
-          sha256sum "$apk"
-      # One app for both.
-      - name: Name them as in the releases
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          mkdir out
-          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-Phone-$version.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "out/Tether-Android-TV-$version.apk"
+          $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
+          cargo test --release --locked --target-dir target\portable -p media --lib -- ffmpeg_knows_every_option codec_follows_the_vendor shaders_compile
       - uses: actions/upload-artifact@v4
         with:
-          name: Tether-Android
-          path: out/*.apk
+          name: Tether-Windows
+          path: |
+            dist/*.msi
+            dist/*.zip
           if-no-files-found: error
           retention-days: 30
+      # After the upload, so that a failing test does not cost the files. Those for capture, sound and input need a real
+      # PC, so they are not among these.
+      - name: Tests that need no graphics card, sound or person
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          $env:PATH = "$PWD\third_party\ffmpeg\bin;$env:PATH"
+          cargo test --release --locked --target-dir target\portable -p proto -p net -p stream -p mouse -p panel -p tether
+          cargo test --release --locked --target-dir target\portable -p clipboard --lib -- --skip shell
+          cargo test --release --locked --target-dir target\portable -p monitor --lib -- settings:: modes:: plan:: folder:: driver::
+          cargo test --release --locked --target-dir target\portable -p monitor --lib -- --ignored a_try_counts

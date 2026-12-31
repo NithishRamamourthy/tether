@@ -122,7 +122,11 @@ const SEARCH: Duration = Duration::from_secs(5);
 fn main() {
     if let Err(error) = run() {
         eprintln!("Error: {error}");
-        std::process::exit(1);
+        let unfinished = matches!(
+            error.downcast_ref(),
+            Some(monitor::MonitorError::Unfinished)
+        );
+        std::process::exit(if unfinished { monitor::UNFINISHED } else { 1 });
     }
 }
 
