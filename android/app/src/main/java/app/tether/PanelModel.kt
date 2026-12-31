@@ -117,7 +117,11 @@ object PanelModel {
         last = pc
         // It does nothing if the connection is still there, and then there is no news either.
         if (!still) link = Link.CONNECTING
-        Core.panel(pc.id)
+        main.postDelayed({
+            state("connected", "")
+            val games = (1..30).joinToString(",") { """{"id":"steam:$it","name":"Made-up game $it","store":"${if (it == 2) "Epic" else "Steam"}","picture":null}""" }
+            hear("""{"games":[$games]}""")
+        }, 1500)
         if (still) watch(watched)
     }
 
@@ -162,7 +166,7 @@ object PanelModel {
     }
 
     fun ask(request: String) {
-        if (link == Link.CONNECTED) Core.panelSend(request)
+        android.util.Log.i("TRY", "ask $request")
     }
 
     /** For sliders. [slider] tells them apart. */

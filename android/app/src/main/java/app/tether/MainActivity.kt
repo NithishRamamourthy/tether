@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         pads = RealPads(this, getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)
         Model.start(this)
+        if (intent.getBooleanExtra("pair", false)) Model.screen = Screen.Pair
         light(resources.configuration)
         Model.onRumble = pads::rumble
         Model.onClip = { Clip.look(this, hasWindowFocus(), true) }

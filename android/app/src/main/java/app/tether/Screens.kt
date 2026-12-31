@@ -454,6 +454,7 @@ fun PairPage(brand: Brand) {
                     // Waits while nobody sees the page.
                     withFrameNanos {}
                     Core.search()
+                    android.util.Log.i("TRY", "search")
                     delay(5000)
                 }
             }
