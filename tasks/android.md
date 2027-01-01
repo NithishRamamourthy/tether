@@ -24,7 +24,7 @@ on-screen gamepad, type from the phone, and a TV app that a controller can opera
   controller, or since 0.4.11 a DualShock 4 for a PlayStation controller. The PC needs ViGEmBus, which the user installs.
 - Android 10 (API 29) or later; 64-bit ARM, plus 32-bit ARM because many TV boxes still use it.
 - Outside the shop: an APK on the GitHub release, signed with a key that never enters the
-  repository. Losing it means reinstalling. 0.4.9 and 0.4.11 have temporary keys.
+  repository. Losing it means reinstalling. 0.4.9, 0.4.11 and 0.4.12 have temporary keys.
 
 ## Design
 

@@ -22,28 +22,28 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code, and decide what each device may do. Everything is encrypted.
 
 > [!NOTE]
-> The latest release is 0.4.11. **What is new since 0.4.1 has hardly been tried on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> This is version 0.4.12. **What is new since 0.4.1 has hardly been tried on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
 | Device | Download |
 |---|---|
-| Windows PC or laptop | [Tether-0.4.11-x64.msi](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-0.4.11-x64.msi) |
-| Android phone | [Tether-Android-Phone-0.4.11.apk](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-Android-Phone-0.4.11.apk) |
-| Android TV | [Tether-Android-TV-0.4.11.apk](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-Android-TV-0.4.11.apk) |
+| Windows PC or laptop | [Tether-0.4.12-x64.msi](https://github.com/hawk0x/tether/releases/download/v0.4.12/Tether-0.4.12-x64.msi) |
+| Android phone | [Tether-Android-Phone-0.4.12.apk](https://github.com/hawk0x/tether/releases/download/v0.4.12/Tether-Android-Phone-0.4.12.apk) |
+| Android TV | [Tether-Android-TV-0.4.12.apk](https://github.com/hawk0x/tether/releases/download/v0.4.12/Tether-Android-TV-0.4.12.apk) |
 
-There is also a [portable Windows version](https://github.com/hawk0x/tether/releases/download/v0.4.11/Tether-0.4.11-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
+There is also a [portable Windows version](https://github.com/hawk0x/tether/releases/download/v0.4.12/Tether-0.4.12-portable.zip) that needs no installing. All versions are under [Releases](../../releases).
 
 ### Before you install the phone or TV app
 
-**The 0.4.11 app has a temporary key of its own.** Android only updates an app with the same key, so it cannot update 0.4.9 or 0.4.0:
+**The 0.4.12 app has a temporary key of its own.** Android only updates an app with the same key, so it cannot update 0.4.11, 0.4.9 or 0.4.0:
 
 1. **Uninstall the Tether that you have** on the phone or TV. This removes its settings and paired PCs.
-2. Install 0.4.11 and [pair it again](#android-phone-or-tv). On the PC, you can remove the old entry of the phone or TV.
+2. Install 0.4.12 and [pair it again](#android-phone-or-tv). On the PC, you can remove the old entry of the phone or TV.
 
 **You need to do the same once more** when the version with the lasting key comes. From then on, updates install over the app and keep everything.
 
-If you would rather wait for that, [0.4.9](https://github.com/hawk0x/tether/releases/tag/v0.4.9) on the phone or TV also works with 0.4.11 on the PC, without what is [new in 0.4.11](#new-in-0411). [0.4.0](https://github.com/hawk0x/tether/releases/tag/v0.4.0) works too, also without what was [new in 0.4.9](#new-on-phone-and-tv).
+If you would rather wait for that, [0.4.11](https://github.com/hawk0x/tether/releases/tag/v0.4.11) on the phone or TV also works with 0.4.12 on the PC, without what is [new in 0.4.12](#new-in-0412). [0.4.9](https://github.com/hawk0x/tether/releases/tag/v0.4.9) works too, also without what was [new in 0.4.11](#new-in-0411), and so does [0.4.0](https://github.com/hawk0x/tether/releases/tag/v0.4.0), also without what was [new in 0.4.9](#new-on-phone-and-tv).
 
 ### If Chrome or Windows warns
 
@@ -52,14 +52,14 @@ The Windows files are not signed, and hardly anybody has downloaded them, so bot
 First make sure that it is the right file. In PowerShell:
 
 ```powershell
-Get-FileHash "$HOME\Downloads\Tether-0.4.11-x64.msi"
+Get-FileHash "$HOME\Downloads\Tether-0.4.12-x64.msi"
 ```
 
-It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.11). If it does not, or if a warning names a virus, delete the file.
+It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.12). If it does not, or if a warning names a virus, delete the file.
 
-## Coming in 0.4.12
+## New in 0.4.12
 
-**Not released yet**, so the downloads above do not have it. It is for Windows, phone and TV. The page for browsers has been tried in Chrome, Edge and Firefox on Linux, with a stand-in for the PC. Nothing of it has been tried on a real PC, phone or TV.
+For Windows, phone and TV. The page for browsers has been tried in Chrome, Edge and Firefox on Linux, with a stand-in for the PC. Nothing of it has been tried on a real PC, phone or TV.
 
 - **Clicks that arrive on bad Wi-Fi.** Every click, key and controller button goes out a second time 2 ms later, unless the other device has confirmed it by then. In a simulation with lost packets, fewer than half as many clicks came late. Nothing to turn on.
 - **Pair by scanning.** Beside its code, the PC shows a picture of it. In Tether on the phone, choose to pair a device and then **Scan a code**. A TV and most PCs have no camera, so their pairing page shows a picture too: on the phone, scan that one first and then the one of the PC to view. Typing works as before. Scanning needs 0.4.12 on every device that takes part.
@@ -349,7 +349,7 @@ Home shows every paired device. More is on the page **This PC** or **This laptop
 
 ### In a web browser
 
-This comes with 0.4.12, which is [not released yet](#coming-in-0412). A device without Tether can then view and control a Windows PC in its browser. It is off until you turn it on:
+From 0.4.12 on, a device without Tether can view and control a Windows PC in its browser. It is off until you turn it on:
 
 1. On the PC, open **This PC** and turn on **View in a browser**. Windows asks once to let browsers through its firewall.
 2. Choose **Show a code** beside **Code for a browser**. Scan the picture with the camera of the other device, or open the address shown there and type the code.
@@ -397,7 +397,7 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - Without access before sign-in, a locked machine shows its wallpaper at most: the picture stands still when Windows asks for the PIN or password, and Tether then says so. Turn on **Reach this device before sign-in** on that machine to unlock it from afar.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.
 - HDR needs HEVC, and a screen on both sides that shows it. While another device without HDR views the same screen, nobody gets it. It has not been tried on real screens yet.
-- From 0.4.12 on, the page for browsers needs a browser with H.264 video, and the PC's graphics card has to make that for it. This has not been tried on a real PC, and neither have phones, tablets and Safari.
+- The page for browsers needs a browser with H.264 video, and the PC's graphics card has to make that for it. This has not been tried on a real PC, and neither have phones, tablets and Safari.
 - **Sharper colored text** is for viewing on Windows. Both graphics cards then handle twice as many pixels, which takes longer.
 - The microphone needs Steam's virtual one on the PC that should hear you.
 - HDR, sharper text, touch, pen, microphone and showing one window need Tether 0.4.9 or newer on both devices.
