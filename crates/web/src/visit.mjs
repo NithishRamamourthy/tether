@@ -57,6 +57,7 @@ async function visit() {
   // Whoever has not paired sees the question for the code, and nothing else.
   await open(url);
   await until('the code', () => sees('code'));
+  console.log('PICTURE', browserName + '-code', await call('GET', '/screenshot'));
   if (await sees('play')) throw new Error('a stranger sees the PC');
 
   await open(`${url}#${pin}`);
@@ -66,6 +67,10 @@ async function visit() {
   await until('the picture', () => run('return document.getElementById("picture").videoWidth === 640'));
   await until('a dark picture', async () => (await light()) < 110);
   await until('the sound', () => run('const s = document.getElementById("sound"); return !s.paused && s.currentTime > 0'));
+  await run('document.getElementById("menu").open = true');
+  await sleep(300);
+  console.log('PICTURE', browserName + '-play', await call('GET', '/screenshot'));
+  await run('document.getElementById("menu").open = false');
   await writeFile(screenshot, Buffer.from(await call('GET', '/screenshot'), 'base64'));
 
   // From the click until the picture shows what it did, which takes the input, the encoder's wait for its next picture,
