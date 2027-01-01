@@ -1,6 +1,6 @@
 # Handoff: Tether
 
-The latest release is 0.4.11, and the code is at 0.4.12, which is not released. Release files come from `scripts/package.ps1` and the workflow below.
+The latest release is 0.4.12, and the code is the same. Release files come from `scripts/package.ps1` and the workflow below.
 The [README](README.md) says what each version brought. The states and measurements under "Where things stand" are from 0.4.0 (2026-12-26) unless they say otherwise. The code map and the facts below it are current.
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
@@ -18,7 +18,7 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 
 ## Where things stand
 
-New in the code for 0.4.12: clicks and keys are sent a second time, pairing by QR code, and the PC in a web browser (`crates/web`). Automatic tests only, with a stand-in for the PC and real browsers on GitHub. **Nothing of it has run on a real PC, phone or TV.**
+New in 0.4.12: clicks and keys are sent a second time, pairing by QR code, and the PC in a web browser (`crates/web`). Automatic tests only, with a stand-in for the PC and real browsers on GitHub. **Nothing of it has run on a real PC, phone or TV.**
 
 `tether.exe` without arguments opens the window; `tether host` and `tether view` do the same from a terminal. The look is "Dusk", which the user chose; see [DESIGN.md](DESIGN.md). Both directions work over Wi-Fi and are measured (see T8 in `tasks/todo.md`): laptop to PC 9.2 ms median and 15.5 ms p95, PC to laptop 4.8 and 8.2 ms. **Open: short clusters of 115 ms freezes on Wi-Fi**, probably network scans. A wired connection is untried. The other measurements ran with both ends on the laptop.
 
@@ -83,7 +83,7 @@ To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, b
 
 `.github/workflows/build.yml` builds both apps and tries the page for browsers in Chrome, Edge and Firefox. It is started by hand on the page Actions or by pushing a branch named `build`. The repository is public, so these builds are free. Without the secret `TETHER_KEYSTORE`, its APKs have a key of their own each time, and cannot update an installed app.
 
-The secret is the file that signed the releases until 0.4.0, as Base64. The apps of 0.4.9 and 0.4.11 have temporary keys. In PowerShell on the PC that has it:
+The secret is the file that signed the releases until 0.4.0, as Base64. The apps of 0.4.9, 0.4.11 and 0.4.12 have temporary keys. In PowerShell on the PC that has it:
 
 ```powershell
 [Convert]::ToBase64String([IO.File]::ReadAllBytes('PATH\TO\debug.keystore')) | Set-Clipboard
