@@ -8,6 +8,8 @@ pub enum Error {
     WrongPin,
     #[error("a PIN is six digits")]
     NotAPin,
+    #[error("this is not a code from Tether")]
+    NoTicket,
     #[error("the other device is not showing a PIN, or the PIN has expired or been used")]
     NotPairing,
     #[error("the devices are not paired")]

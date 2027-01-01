@@ -33,6 +33,7 @@ pub async fn run(
         match event {
             Event::Paired(device) => tell(Notice::Paired(device)),
             Event::PairingFailed(error) => tell(Notice::PairingFailed(error)),
+            Event::Handed(_) => {}
             Event::Mouse(link) => share_mouse(link),
             Event::Panel(panel) => deck.open(panel, user.clone(), rights.clone()),
             Event::Connected(session) => {

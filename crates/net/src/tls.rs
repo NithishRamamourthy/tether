@@ -32,6 +32,8 @@ pub const PANEL: &[u8] = b"tether-panel/1";
 
 /// Two paired computers that share a mouse and a keyboard. It is no session either.
 pub const MOUSE: &[u8] = b"tether-mouse/1";
+/// Someone who has scanned this device's QR code hands over the offer of another one.
+pub const HANDING: &[u8] = b"tether-handing/1";
 /// Only between programs on one machine, see [`crate::local`].
 pub const LOCAL: &[u8] = b"tether-local/1";
 
@@ -45,6 +47,7 @@ pub const ALL: &[&[u8]] = &[
     WAKING,
     PANEL,
     MOUSE,
+    HANDING,
 ];
 
 #[derive(Debug)]
@@ -187,6 +190,22 @@ pub fn server(identity: &Identity, protocols: &[&[u8]]) -> Result<quinn::ServerC
     let mut config = quinn::ServerConfig::with_crypto(Arc::new(tls));
     config.transport_config(transport()?);
     Ok(config)
+}
+
+/// For browsers, which show no certificate.
+pub fn web(identity: &Identity) -> Result<rustls::ServerConfig> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut tls = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(failed)?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![identity.certificate.clone()],
+            identity.key.clone_key().into(),
+        )
+        .map_err(failed)?;
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(tls)
 }
 
 pub fn client(
