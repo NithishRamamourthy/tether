@@ -49,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -78,6 +79,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -428,11 +430,35 @@ private fun TvField(value: String, hint: String, modifier: Modifier, digits: Boo
     }
 }
 
+/** A code with which a phone with Tether brings this TV the one of the PC, since a TV has no camera. */
+@Composable
+private fun ByPhone() {
+    var request by remember { mutableStateOf<String?>(null) }
+    val pairing = Model.pairing
+    // It works once.
+    LaunchedEffect(pairing is Pairing.Failed) { request = Core.showRequest() }
+    DisposableEffect(Unit) { onDispose(Core::hideRequest) }
+    Row(Modifier.padding(bottom = 24.dp), Arrangement.spacedBy(24.dp), Alignment.CenterVertically) {
+        request?.let { Code(it, "A code for the phone's camera", 200.dp) }
+        Column(Modifier.weight(1f)) {
+            Section("With your phone", true)
+            Words("In Tether on the phone, choose to pair a PC and then \"Scan a code\". Scan this one first, and then the one on the PC.", size = 15.sp, color = Look.quiet)
+            if (pairing == Pairing.Busy) Entry("Pairing", icon = PanelIcons.BUSY) {}
+            if (pairing is Pairing.Failed) Words(pairing.reason, Modifier.padding(top = 10.dp), color = Look.bad)
+        }
+    }
+}
+
 @Composable
 fun PairPage(brand: Brand) {
     var target by remember { mutableStateOf<Pc?>(null) }
     var address by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
+    if (scanning) return ScanPage(brand) {
+        scanning = false
+        Model.pairing = Pairing.Idle
+    }
     val chosen = target
     val back = {
         if (chosen != null) {
@@ -447,6 +473,11 @@ fun PairPage(brand: Brand) {
     if (chosen == null) {
         AnyPage("Pair a PC", brand, back) {
             val new = Model.found.values.filter { pc -> Model.devices.none { it.id == pc.id } && Model.kinds[pc.id] != "phone" && !(Model.tv && Model.kinds[pc.id] == "tv") }
+            if (Model.tv) {
+                ByPhone()
+            } else if (hasCamera(LocalContext.current)) {
+                Pill("Scan a code", Modifier.fillMaxWidth().padding(bottom = 24.dp), main = true, icon = Icons.SCAN) { scanning = true }
+            }
             Section("Choose your PC", true)
             Words("Tether has to be open on the PC, with \"Allow connections\" on.", size = 15.sp, color = Look.quiet)
             LaunchedEffect(Unit) {

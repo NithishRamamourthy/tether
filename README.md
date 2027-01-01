@@ -22,7 +22,7 @@ Use one Windows PC from another, or turn your laptop into a second monitor, with
 - **Only paired devices get in.** You pair once with a six-digit code, and decide what each device may do. Everything is encrypted.
 
 > [!NOTE]
-> This is version 0.4.11. **What is new since 0.4.1 has hardly been tried on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
+> The latest release is 0.4.11. **What is new since 0.4.1 has hardly been tried on a real PC, phone or TV yet.** It compiles and its automatic tests pass. Before that, video, control, pairing and sound have run between two machines. Copy and paste between two machines, gamepads, waking and Tailscale have not been tried on real machines yet. The second monitor works, but has only been used briefly.
 
 ## Download
 
@@ -56,6 +56,14 @@ Get-FileHash "$HOME\Downloads\Tether-0.4.11-x64.msi"
 ```
 
 It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.11). If it does not, or if a warning names a virus, delete the file.
+
+## Coming in 0.4.12
+
+**Not released yet**, so the downloads above do not have it. It is for Windows, phone and TV. The page for browsers has been tried in Chrome, Edge and Firefox on Linux, with a stand-in for the PC. Nothing of it has been tried on a real PC, phone or TV.
+
+- **Clicks that arrive on bad Wi-Fi.** Every click, key and controller button goes out a second time 2 ms later, unless the other device has confirmed it by then. In a simulation with lost packets, fewer than half as many clicks came late. Nothing to turn on.
+- **Pair by scanning.** Beside its code, the PC shows a picture of it. In Tether on the phone, choose to pair a device and then **Scan a code**. A TV and most PCs have no camera, so their pairing page shows a picture too: on the phone, scan that one first and then the one of the PC to view. Typing works as before. Scanning needs 0.4.12 on every device that takes part.
+- **[View your PC in a browser](#in-a-web-browser)**, on a device without Tether.
 
 ## New in 0.4.11
 
@@ -159,7 +167,7 @@ It needs Android 10 or later. Both downloads are the same app, which shows the i
 
 1. Open the `.apk` on the phone or TV. Android asks you to allow installing from that source.
 2. On the PC, turn on **Allow connections** and choose **Show a code**.
-3. In the app, choose **Pair a PC** and type the code.
+3. In the app, choose **Pair a PC**, choose the PC or type its address, and type the code.
 
 Games need [ViGEmBus](https://github.com/nefarius/ViGEmBus) on the PC. Using the desktop does not.
 
@@ -339,6 +347,23 @@ Home shows every paired device. More is on the page **This PC** or **This laptop
 - **Disconnect** appears while another device is connected to this one. It ends that session, but the device stays paired.
 - **Why?** appears when a device cannot be reached. It checks the network, the device's last address, Tether and Tailscale, and says what to try.
 
+### In a web browser
+
+This comes with 0.4.12, which is [not released yet](#coming-in-0412). A device without Tether can then view and control a Windows PC in its browser. It is off until you turn it on:
+
+1. On the PC, open **This PC** and turn on **View in a browser**. Windows asks once to let browsers through its firewall.
+2. Choose **Show a code** beside **Code for a browser**. Scan the picture with the camera of the other device, or open the address shown there and type the code.
+3. The browser warns that it does not know the page, because your PC made the certificate itself. Go on if the address is the one on the PC. To be sure, compare the fingerprint in the browser's details about the certificate with the one on the PC.
+
+What to know about it:
+
+- The PC and the other device have to be in the same network, or both in Tailscale. Nothing goes through another server, and no port is opened in your router.
+- Only on networks that you trust, or over Tailscale: whoever controls the network could show you a page of their own, and the fingerprint is the only way to notice.
+- A browser is paired until it is closed, or for 90 days if you choose so. The list on the PC shows each one, with **Remove**.
+- Tether has to be open on the PC. A browser cannot reach the sign-in screen or windows with administrator rights, even if **Reach this device before sign-in** is on.
+- It has picture, sound, mouse, keyboard and touch. The PC plays its sound as well. Shared clipboard, files, controllers, pen pressure, microphone, HDR and a second monitor need Tether.
+- The picture has at most 120 frames a second, and browsers add some delay of their own. Tether's own apps stay the faster way.
+
 ## How fast it is
 
 Delay from capturing a frame on one machine to showing it on the other, over Wi-Fi:
@@ -372,6 +397,7 @@ Short freezes of about 0.1 seconds sometimes happened on Wi-Fi. A cable has not 
 - Without access before sign-in, a locked machine shows its wallpaper at most: the picture stands still when Windows asks for the PIN or password, and Tether then says so. Turn on **Reach this device before sign-in** on that machine to unlock it from afar.
 - Without access before sign-in, Windows ignores the viewer's input while a program with administrator rights is in front.
 - HDR needs HEVC, and a screen on both sides that shows it. While another device without HDR views the same screen, nobody gets it. It has not been tried on real screens yet.
+- From 0.4.12 on, the page for browsers needs a browser with H.264 video, and the PC's graphics card has to make that for it. This has not been tried on a real PC, and neither have phones, tablets and Safari.
 - **Sharper colored text** is for viewing on Windows. Both graphics cards then handle twice as many pixels, which takes longer.
 - The microphone needs Steam's virtual one on the PC that should hear you.
 - HDR, sharper text, touch, pen, microphone and showing one window need Tether 0.4.9 or newer on both devices.

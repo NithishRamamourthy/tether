@@ -3,6 +3,8 @@
 Every task also requires: `cargo test --workspace`, clippy and fmt pass.
 Sizes: S = 1–2 files, M = 3–5 files.
 
+This list is from building V1 in December 2025 and says what was open then. What came later is in the [README](../README.md), and what is open in newer parts in [HANDOFF.md](../HANDOFF.md).
+
 ## Phase 1: Latency proof
 
 - [x] **T1. Workspace** (S, no dependencies)
@@ -103,7 +105,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
   - Decide first: T7 encrypts the identity for the signed-in Windows user, so a service cannot read it before sign-in. Connecting at the lock screen after a reboot needs a store the service owns
   - Accept: starts at boot, launches the agent in the active session, follows user switching; clean uninstall
   - Verify: reboot, then connect without touching the host
-  - Built: the service starts an agent with the rights of the system, which owns its keys in ProgramData and runs the sessions. **Nothing of it has ever run as a service.** Open: everything by hand, and a clipboard helper with the user's rights, since the agent must not share the clipboard
+  - Built: the service starts an agent with the rights of the system, which owns its keys in ProgramData and runs the sessions. **Nothing of it has ever run as a service.** Open: everything by hand. The clipboard helper with the user's rights came in 0.4.7
 - [ ] **T16. Lock screen and UAC** (M, needs T15)
   - Accept: view and control both screens; Ctrl+Alt+Del can be sent
   - Verify: unlock and approve a UAC prompt remotely on both machines
@@ -119,7 +121,7 @@ Sizes: S = 1–2 files, M = 3–5 files.
 - [ ] **T19. File transfer** (M, needs T18)
   - Accept: drag and drop with progress and cancel; transfers never delay video; unsafe paths rejected
   - Verify: hash match on a 5 GB file while benchmarking the stream; path traversal tests
-  - Built as copy and paste of files and folders: 5.4 GB arrived intact over loopback. Open: beside a live stream over Wi-Fi. Not built: drag and drop into the viewer
+  - Built as copy and paste of files and folders: 5.4 GB arrived intact over loopback. Open: beside a live stream over Wi-Fi. Dropping files on the viewer came in 0.4.7
 - [ ] **T20. Gamepad** (M, needs T10)
   - Accept: viewer's controller appears on the host as an Xbox pad, with rumble; driver installed only with consent
   - Verify: play a game for 15 minutes

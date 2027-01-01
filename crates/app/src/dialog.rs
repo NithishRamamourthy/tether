@@ -59,6 +59,11 @@ impl Closer {
         }
     }
 
+    /// There is no box to close any more.
+    pub fn is_over(&self) {
+        self.closed.store(true, SeqCst);
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed.load(SeqCst)
     }

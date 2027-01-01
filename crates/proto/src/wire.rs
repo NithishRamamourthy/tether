@@ -63,6 +63,8 @@ impl<'a> Reader<'a> {
 pub enum VideoCodec {
     Hevc = 1,
     Av1 = 2,
+    /// For web browsers, which all know it. Only from 0.4.12 on.
+    H264 = 3,
 }
 
 impl VideoCodec {
@@ -70,6 +72,7 @@ impl VideoCodec {
         match byte {
             1 => Ok(Self::Hevc),
             2 => Ok(Self::Av1),
+            3 => Ok(Self::H264),
             _ => Err(ProtoError::Malformed),
         }
     }

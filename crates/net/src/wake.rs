@@ -206,6 +206,34 @@ pub(crate) fn own_adapters() -> Vec<Adapter> {
     all.filter(|adapter| adapter.mac != [0; 6]).collect()
 }
 
+/// The IPv4 addresses at which others may reach this device, most likely ones first. The last one is
+/// that in Tailscale, if it runs.
+pub fn own_addresses() -> Vec<Ipv4Addr> {
+    // Asks the system for a route. Nothing is sent.
+    let towards = |target: [u8; 4]| -> Option<Ipv4Addr> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+        socket.connect((Ipv4Addr::from(target), PORT)).ok()?;
+        match socket.local_addr().ok()? {
+            SocketAddr::V4(address) => Some(*address.ip()),
+            SocketAddr::V6(_) => None,
+        }
+    };
+    let in_tailscale = |ip: &Ipv4Addr| ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64;
+    let mut all: Vec<_> = towards([192, 0, 2, 1])
+        .into_iter()
+        .filter(|ip| !in_tailscale(ip))
+        .collect();
+    all.extend(own().into_iter().map(|(_, address)| address));
+    all.extend(towards([100, 100, 100, 100]).filter(in_tailscale));
+    let mut seen = Vec::new();
+    all.retain(|ip| {
+        let is_new = !ip.is_loopback() && !ip.is_unspecified() && !seen.contains(ip);
+        seen.push(*ip);
+        is_new
+    });
+    all
+}
+
 #[cfg(test)]
 pub(crate) fn example() -> Vec<Adapter> {
     vec![Adapter {

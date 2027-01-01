@@ -1,7 +1,8 @@
 //! Delivers every input event once and in order, over a network that loses packets.
 //!
 //! Each packet repeats all events that the host has not confirmed. So a lost packet costs only
-//! the time until the next one, and that is often the next mouse movement.
+//! the time until the next one, and that is often the next mouse movement. A click or a key does not
+//! wait for that: unless it is confirmed first, a second copy of it follows right away.
 
 use proto::wire::{InputEvent, InputPacket, PadChange, Phase};
 use std::collections::VecDeque;
@@ -12,6 +13,9 @@ const MOVE_INTERVAL: Duration = Duration::from_millis(1);
 /// Sticks tremble all the time, and would fill the air with packets.
 const PAD_INTERVAL: Duration = Duration::from_millis(4);
 const MIN_RESEND: Duration = Duration::from_millis(10);
+/// The second copy of a click or key. Not at the same moment, because what swallows one packet on
+/// Wi-Fi swallows its neighbours too. The caller comes by every 2 ms.
+const COPY_AFTER: Duration = Duration::from_millis(1);
 /// Beyond this many unconfirmed events, movements are dropped. Keys never are.
 const MAX_WAITING: usize = 1000;
 
@@ -26,6 +30,8 @@ pub struct Outbox {
     sent_at: Option<Instant>,
     /// Something is waiting that is not just a movement.
     urgent: bool,
+    /// The last packet was the first with something urgent in it.
+    copy: bool,
 }
 
 impl Outbox {
@@ -84,7 +90,8 @@ impl Outbox {
             };
             self.urgent || elapsed.is_none_or(|e| e >= interval)
         } else {
-            elapsed.is_none_or(|e| e >= resend)
+            let wait = if self.copy { COPY_AFTER } else { resend };
+            elapsed.is_none_or(|e| e >= wait)
         };
         if due {
             InputPacket::write(self.first, &self.events, out);
@@ -92,7 +99,7 @@ impl Outbox {
                 .sent
                 .max(self.events.len().min(InputPacket::MAX_EVENTS));
             self.sent_at = Some(now);
-            self.urgent = false;
+            self.copy = std::mem::take(&mut self.urgent);
         }
         due
     }
@@ -262,9 +269,82 @@ mod tests {
         out.clear();
         assert!(outbox.packet(RTT, now, &mut out));
         assert_eq!(InputPacket::parse(&out).unwrap().events.len(), 3);
-        // Nothing new, so wait before repeating it.
-        assert!(!outbox.packet(RTT, now + RTT, &mut out));
-        assert!(outbox.packet(RTT, now + MIN_RESEND, &mut out));
+        // The key goes twice. After that there is nothing new, so wait before repeating it.
+        let copied = now + COPY_AFTER;
+        assert!(!outbox.packet(RTT, now, &mut out));
+        out.clear();
+        assert!(outbox.packet(RTT, copied, &mut out));
+        assert_eq!(InputPacket::parse(&out).unwrap().events.len(), 3);
+        assert!(!outbox.packet(RTT, copied + RTT, &mut out));
+        assert!(outbox.packet(RTT, copied + MIN_RESEND, &mut out));
+    }
+
+    #[test]
+    fn only_an_unconfirmed_click_or_key_is_copied() {
+        let now = Instant::now();
+        let later = now + COPY_AFTER;
+        let mut outbox = Outbox::default();
+        outbox.push(key(30, true));
+        assert!(outbox.packet(RTT, now, &mut Vec::new()));
+        outbox.confirmed(1);
+        assert!(!outbox.packet(RTT, later, &mut Vec::new()));
+        // A movement has the next one to repeat it.
+        outbox.push(InputEvent::MoveTo { x: 1, y: 1 });
+        assert!(outbox.packet(RTT, later, &mut Vec::new()));
+        assert!(!outbox.packet(RTT, later + COPY_AFTER, &mut Vec::new()));
+    }
+
+    /// How late clicks arrive, in milliseconds, when a network that fails for 3 ms at a time loses
+    /// one packet in ten. Returns those over 5 ms and the packets sent, of 2000 clicks.
+    fn late_clicks(copies: bool) -> (usize, usize) {
+        let (mut outbox, mut inbox) = (Outbox::default(), Inbox::default());
+        let (mut random, mut late, mut packets) = (1u32, 0, 0);
+        let mut next = move |below: u32| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 8) % below
+        };
+        let start = Instant::now();
+        let (mut fails_until, mut confirmed) = (0, None);
+        let mut clicked_at = 0;
+        for ms in 0..200_000u32 {
+            let now = start + Duration::from_millis(ms.into());
+            if ms >= fails_until && next(27) == 0 {
+                fails_until = ms + 3;
+            }
+            if let Some((at, number)) = confirmed
+                && ms >= at
+            {
+                outbox.confirmed(number);
+                confirmed = None;
+            }
+            if ms % 100 == 0 {
+                clicked_at = ms;
+                outbox.push(key(1, true));
+            } else if ms % 2 != 0 {
+                continue;
+            }
+            outbox.copy &= copies;
+            let mut bytes = Vec::new();
+            if outbox.packet(RTT, now, &mut bytes) {
+                packets += 1;
+                if ms >= fails_until {
+                    let packet = InputPacket::parse(&bytes).unwrap();
+                    late += usize::from(!inbox.accept(&packet).is_empty() && ms - clicked_at > 5);
+                    confirmed = Some((ms + 5, inbox.next));
+                }
+            }
+        }
+        assert_eq!(inbox.next, 2000);
+        (late, packets)
+    }
+
+    #[test]
+    fn copies_halve_the_late_clicks() {
+        let (without, packets) = late_clicks(false);
+        let (with, more_packets) = late_clicks(true);
+        assert!(without > 150, "{without}");
+        assert!(with * 2 < without, "{with} instead of {without}");
+        assert!(more_packets <= packets + 2000);
     }
 
     #[test]

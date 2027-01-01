@@ -13,6 +13,7 @@ pub struct Size {
 pub enum Codec {
     Hevc,
     Av1,
+    H264,
 }
 
 impl From<VideoCodec> for Codec {
@@ -20,6 +21,7 @@ impl From<VideoCodec> for Codec {
         match codec {
             VideoCodec::Hevc => Self::Hevc,
             VideoCodec::Av1 => Self::Av1,
+            VideoCodec::H264 => Self::H264,
         }
     }
 }
@@ -40,7 +42,7 @@ pub struct FrameTimes {
 }
 
 pub struct EncodedFrame {
-    /// One complete access unit: Annex B for HEVC, OBUs for AV1.
+    /// One complete access unit: Annex B for HEVC and H.264, OBUs for AV1.
     pub data: Vec<u8>,
     pub keyframe: bool,
     /// Visible size. The coded size may be padded to satisfy the codec.

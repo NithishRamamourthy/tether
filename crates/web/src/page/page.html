@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<title>Tether</title>
+<link rel="stylesheet" href="/page.css">
+<script src="/page.js" defer></script>
+</head>
+<body>
+<main id="door">
+  <h1>Your PC in this browser</h1>
+  <form id="code" hidden>
+    <label for="pin">Type the code from the PC. In Tether there, choose This PC, and then Show a code beside "Code for a browser".</label>
+    <input id="pin" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 \-]*" maxlength="8" required>
+    <label class="tick"><input type="checkbox" id="remember"> Stay paired on this browser for 90 days</label>
+    <p class="note">Leave this off on a device that is not yours. The pairing then ends when the browser closes, and after 12 hours at the latest.</p>
+    <button class="main">Connect</button>
+  </form>
+  <p id="words" role="status"></p>
+  <button id="again" class="main" hidden>Connect</button>
+</main>
+<div id="play" hidden>
+  <video id="picture" autoplay playsinline muted tabindex="0" aria-label="The PC's screen"></video>
+  <audio id="sound" autoplay></audio>
+  <textarea id="typing" aria-label="Type on the PC" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+  <p id="toast" role="status" hidden></p>
+  <button id="hear" hidden>Turn on sound</button>
+  <details id="menu">
+    <summary>Menu</summary>
+    <div>
+      <button id="full">Full screen</button>
+      <button id="keys">Keyboard</button>
+      <button id="screen" hidden>Next screen</button>
+      <button id="stop">Disconnect</button>
+      <button id="leave">Unpair this browser</button>
+    </div>
+  </details>
+</div>
+</body>
+</html>

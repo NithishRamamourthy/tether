@@ -57,6 +57,11 @@ action. If a font is missing, the built-in one takes its place.
 - A box around every group.
 - A status shown by color alone; words say it too.
 
+## The page for browsers
+
+`crates/web/src/page` has the same colors and shapes, with the fonts that the device has. While the
+PC is shown, there is only its picture and one button, **Menu**, which is faint until it is needed.
+
 ## Android: phone and TV
 
 Chosen on 2026-12-26: "Dusk landscape", the same as on Windows. The mockup is

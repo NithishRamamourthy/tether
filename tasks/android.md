@@ -1,6 +1,6 @@
 # Plan: Tether for Android phones and Android TV
 
-Status: phone app built 2026-12-25 and tried in an emulator; not yet on a real phone. Asked for by the user: control the PC from a phone, play games with an
+Status: phone app built 2026-12-25 and tried mostly in emulators. In use on a real phone since, but most parts have not been checked there one by one. Asked for by the user: control the PC from a phone, play games with an
 on-screen gamepad, type from the phone, and a TV app that a controller can operate completely.
 
 ## Decisions
@@ -11,6 +11,8 @@ on-screen gamepad, type from the phone, and a TV app that a controller can opera
   (`error`, `media`, `store`, `wake`), which get Android versions. The platform-free parts of
   `viewer`, `input` and `audio` (assembler, link, input order, jitter buffer) move to where both
   viewers can use them. Kotlin draws the interface and handles touch, keyboard and controllers.
+- **Pairing:** by typing six digits, or from 0.4.12 on by scanning the PC's code with the camera
+  (ZXing, `Scan.kt`). A TV shows a code that the phone scans first.
 - **Video:** `MediaCodec` straight onto a `SurfaceView`, in low-latency mode where the chip has it.
   HEVC first, AV1 where the device decodes it. The device's codec list decides, not its model.
 - **Sound:** Opus decoded in Rust, played through AAudio in low-latency mode.
@@ -21,8 +23,8 @@ on-screen gamepad, type from the phone, and a TV app that a controller can opera
 - **Gamepads** reach the PC through the pad events that exist already, so games see an Xbox
   controller, or since 0.4.11 a DualShock 4 for a PlayStation controller. The PC needs ViGEmBus, which the user installs.
 - Android 10 (API 29) or later; 64-bit ARM, plus 32-bit ARM because many TV boxes still use it.
-- Outside the shop: an APK on the GitHub release, signed with a key that stays on this
-  laptop and never enters the repository. Losing it means reinstalling, so the user backs it up.
+- Outside the shop: an APK on the GitHub release, signed with a key that never enters the
+  repository. Losing it means reinstalling. 0.4.9 and 0.4.11 have temporary keys.
 
 ## Design
 

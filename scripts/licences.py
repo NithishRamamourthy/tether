@@ -87,7 +87,7 @@ def main(out):
         for text in found or [f"{FREE}: no conditions."]:
             add(text, name)
     add(standard("Apache-2.0"), "The Rust standard library")
-    add(standard("Apache-2.0"), "In the Android app: AndroidX, Jetpack Compose and Kotlin")
+    add(standard("Apache-2.0"), "In the Android app: AndroidX, Jetpack Compose, Kotlin and ZXing")
     for font in ("Figtree", "Literata"):
         add(read(ROOT / f"android/licenses/{font}-OFL.txt"), f"The font {font}, in the Android app")
     add(standard("GPL-3.0-or-later"), "FFmpeg, whose licence, the LGPL 3.0 in FFmpeg-LICENSE.txt, builds on this one")

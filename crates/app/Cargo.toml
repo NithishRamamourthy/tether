@@ -21,6 +21,7 @@ serde_json = "1"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "rt-multi-thread"] }
 viewer.workspace = true
+web.workspace = true
 windows.workspace = true
 
 [dev-dependencies]

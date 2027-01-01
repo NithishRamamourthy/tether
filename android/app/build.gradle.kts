@@ -12,8 +12,8 @@ android {
         applicationId = "app.tether"
         minSdk = 29
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.4.11"
+        versionCode = 18
+        versionName = "0.4.12"
     }
     // GitHub gets the key as a file. Elsewhere it is the usual debug.keystore of this computer. An app
     // with another key cannot update an installed one.
@@ -35,6 +35,8 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")
+    // Reads QR codes, here on the phone.
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
     // Android has this itself, but leaves it out of the library for tests on this computer.
     testImplementation("org.json:json:20261213")

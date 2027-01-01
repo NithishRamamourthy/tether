@@ -3,10 +3,12 @@
 use crate::error::Close;
 use crate::identity::Identity;
 use crate::pairing::{self, Desk};
+use crate::ticket::{self, Offer, Request, Scanned};
 use crate::{Device, DeviceId, Error, Pin, Result, Store, cable, tls, wake};
 use quinn::{Connection, Endpoint, Incoming, RecvStream, SendStream, VarInt};
+use ring::rand::{SecureRandom, SystemRandom};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
@@ -30,6 +32,8 @@ pub enum Event {
     Mouse(Mouse),
     Paired(Device),
     PairingFailed(Error),
+    /// A phone has scanned our [`Node::show_request`] and the code of this device.
+    Handed(Offer),
 }
 
 /// An open connection to a paired device.
@@ -81,6 +85,8 @@ struct Inner {
     name: String,
     store: Store,
     desk: Desk,
+    /// The secret of the request being shown, if any.
+    request: Mutex<Option<[u8; ticket::SECRET]>>,
 }
 
 impl Node {
@@ -101,6 +107,7 @@ impl Node {
             name: name.into(),
             store,
             desk: Desk::default(),
+            request: Mutex::default(),
         }));
         let (sender, events) = mpsc::channel(16);
         tokio::spawn(listen(node.0.clone(), sender));
@@ -132,6 +139,73 @@ impl Node {
     /// Withdraws the PIN.
     pub fn hide_pin(&self) {
         self.0.desk.close();
+    }
+
+    /// Where others can reach this device, for a QR code.
+    fn own_sockets(&self) -> Result<Vec<SocketAddr>> {
+        let at = self.address()?;
+        let all = match at.ip().is_unspecified() {
+            true => wake::own_addresses(),
+            false => return Ok(vec![at]),
+        };
+        Ok(all.into_iter().map(|ip| (ip, at.port()).into()).collect())
+    }
+
+    /// The QR code that goes with a PIN of [`Node::show_pin`].
+    pub fn offer(&self, pin: Pin) -> Result<Offer> {
+        Ok(Offer {
+            id: self.id(),
+            pin,
+            addresses: self.own_sockets()?,
+        })
+    }
+
+    /// For a QR code that asks a phone for the offer of another device. It works once, until the next
+    /// one or [`Node::hide_request`].
+    pub fn show_request(&self) -> Result<Request> {
+        let mut secret = [0; ticket::SECRET];
+        SystemRandom::new()
+            .fill(&mut secret)
+            .map_err(|_| Error::Crypto("no random numbers".into()))?;
+        *self.request() = Some(secret);
+        Ok(Request {
+            id: self.id(),
+            secret,
+            addresses: self.own_sockets()?,
+        })
+    }
+
+    pub fn hide_request(&self) {
+        *self.request() = None;
+    }
+
+    fn request(&self) -> std::sync::MutexGuard<'_, Option<[u8; ticket::SECRET]>> {
+        let request = &self.0.request;
+        request.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives `offer` to the device that shows `request`. That one then pairs by itself.
+    pub async fn hand_over(&self, offer: &Offer, request: &Request) -> Result<()> {
+        let node = &self.0;
+        let connection = node
+            .dial(&request.addresses, &[tls::HANDING], Some(request.id))
+            .await?;
+        let text = offer.text();
+        let talk = async {
+            let mut stream = connection.open_bi().await?;
+            stream.0.write_all(&request.secret).await?;
+            stream
+                .0
+                .write_all(&(text.len() as u16).to_be_bytes())
+                .await?;
+            stream.0.write_all(text.as_bytes()).await?;
+            read_ready(&mut stream.1).await
+        };
+        let result = timeout(HANDSHAKE_LIMIT, talk)
+            .await
+            .unwrap_or(Err(Error::Unreachable));
+        Close::Done.close(&connection);
+        result
     }
 
     /// Pairs with the device showing `pin`. Afterwards each trusts the other.
@@ -455,8 +529,44 @@ impl Inner {
                     .await
                     .unwrap_or(Err(Error::Unreachable))
             }
+            Some(tls::HANDING) => {
+                let take = async {
+                    let mut stream = connection.accept_bi().await?;
+                    let mut secret = [0; ticket::SECRET];
+                    stream.1.read_exact(&mut secret).await?;
+                    let mut len = [0; 2];
+                    stream.1.read_exact(&mut len).await?;
+                    let mut text = vec![0; u16::from_be_bytes(len).into()];
+                    if text.len() > ticket::MAX_LEN {
+                        return Err(Error::Protocol);
+                    }
+                    stream.1.read_exact(&mut text).await?;
+                    // Only who has seen our screen knows it, and it works once.
+                    let is_ours = self.take_request(&secret);
+                    let offer = match std::str::from_utf8(&text).map(Scanned::parse) {
+                        Ok(Ok(Scanned::Offer(offer))) if is_ours => Some(offer),
+                        _ => None,
+                    };
+                    let answer = if offer.is_some() { READY } else { REFUSED };
+                    stream.0.write_all(&[answer]).await?;
+                    connection.closed().await;
+                    Ok(offer.map(Event::Handed))
+                };
+                timeout(HANDSHAKE_LIMIT, take)
+                    .await
+                    .unwrap_or(Err(Error::Unreachable))
+            }
             _ => Err(Error::Protocol),
         }
+    }
+
+    fn take_request(&self, secret: &[u8; ticket::SECRET]) -> bool {
+        let mut request = self.request.lock().unwrap_or_else(PoisonError::into_inner);
+        // As numbers, so that the time it takes says nothing about how much is right.
+        let secret = u128::from_be_bytes(*secret);
+        request
+            .take_if(|shown| u128::from_be_bytes(*shown) == secret)
+            .is_some()
     }
 }
 

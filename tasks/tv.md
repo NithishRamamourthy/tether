@@ -86,6 +86,7 @@ The user wants all that work with the Tether already on the PC, and none that ne
   mouse where the TV passes it on.
 - In since 0.4.11: the page Steam (`SteamPage` in `Tv.kt`, with the panel's own connection), and
   PlayStation controllers for games (`Control::Abilities`, `PadChange::PlayStation`).
+- In from 0.4.12 on: pairing with the help of a phone that scans the TV's code and the PC's.
 - Out for now: sleep and shut down, changing modes by itself, surround sound.
 
 Not possible with the present driver: a DualSense for games, and so adaptive triggers and its haptics.

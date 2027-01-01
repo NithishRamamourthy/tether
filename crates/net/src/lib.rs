@@ -14,8 +14,10 @@ pub mod media;
 mod node;
 mod pairing;
 pub mod store;
+pub mod ticket;
 mod tls;
 mod wake;
+pub mod web;
 
 pub use error::{Error, Result};
 pub use identity::{Device, DeviceId};
@@ -25,4 +27,4 @@ pub use quinn::{Connection, ConnectionError};
 // For protocols with streams of their own on a session's connection.
 pub use quinn::{ReadError, ReadExactError, RecvStream, SendStream, WriteError};
 pub use store::Store;
-pub use wake::Sleeper;
+pub use wake::{Sleeper, own_addresses};

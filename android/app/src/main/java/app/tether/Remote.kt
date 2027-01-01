@@ -205,6 +205,10 @@ fun OthersPage(brand: Brand) {
         Section("Pair a device", Hands.running != null)
         Words("Open Tether on the other device, choose to pair one, then $here, and type:", size = 15.sp, color = Look.quiet)
         Title(code?.chunked(3)?.joinToString(" ") ?: "", Modifier.padding(vertical = 14.dp), if (Model.tv) 54.sp else 44.sp, 1)
+        remember(code) { code?.let(Core::offer) }?.let {
+            Words("Or scan this in Tether on a phone:", Modifier.padding(bottom = 10.dp), size = 15.sp, color = Look.quiet)
+            Code(it, "The same code for a camera", 200.dp)
+        }
         if (Model.devices.isEmpty()) return@AnyPage
         Section("Who may control $here")
         for (other in Model.devices) {

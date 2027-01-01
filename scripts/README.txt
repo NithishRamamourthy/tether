@@ -17,10 +17,11 @@ the network can then reach Tether, but only paired ones get in.
 
 1. On the PC, choose "This PC" at the top, then "Show a code".
 2. On the laptop, choose "Pair a device" and type the code. This is needed only once, and works
-   for both directions.
-3. On the laptop's Home page:
-     Extend to this laptop   makes the laptop a second monitor of the PC
-     Control ...             shows the PC's screen and controls it
+   for both directions. A phone with Tether can scan the picture below the code instead.
+3. On the laptop's Home page, choose one of these, then "Start":
+     Share mouse      one mouse and keyboard for both
+     Second monitor   makes the laptop an extra display of the PC
+     Control          shows the PC's screen and controls it
 
 Home also lists all paired devices, and when each was last seen:
      Rename       gives a device your own name for it, on this machine only
@@ -37,7 +38,9 @@ Second monitor
 
 The first time, Windows asks on the PC whether to install the display driver (Virtual Display
 Driver, signed by SignPath Foundation). After that there are no more questions. "This PC" also
-has buttons to remove the monitor and to uninstall the driver.
+has buttons to remove the monitor and to uninstall the driver. On one PC with an AMD graphics card,
+installing it crashed the graphics driver. It is installed in another way since 0.4.11, and whether
+that helps is not known yet. So save your work first. All else works without this driver.
 
 The laptop appears to the right of the PC's screens; move it in Windows' display settings. Keep
 using the PC's mouse and keyboard. Ctrl+Alt+Shift+Z on the laptop lets its own mouse and keyboard
@@ -57,8 +60,9 @@ Copy and paste
 --------------
 
 While one device views the other, copy text, pictures, files or folders on either, and paste them
-on the other. Files are sent only when you paste. Cut (Ctrl+X) only copies. Links to other folders
-are skipped, and whole drives cannot be copied. What a password manager marks as private stays
+on the other. Files are sent only when you paste. Files that you cut go to the recycle bin of the
+machine they came from, once all have arrived. Links to other folders are skipped, and whole drives
+cannot be copied. What a password manager marks as private stays
 where it is. "Shared clipboard" in Settings turns this off; it needs to be on at both ends.
 
 More, all in Settings or on the page "This PC"
@@ -70,6 +74,9 @@ More, all in Settings or on the page "This PC"
                       With the display driver installed, its own screens may go dark meanwhile.
   Wake                on Home, for a paired device that is off or asleep. It needs a network cable
                       there, and Wake-on-LAN turned on in its BIOS and in Windows.
+  View in a browser   lets a device without Tether view this PC in its web browser, after pairing
+                      with a code of its own. Off until you turn it on. Use it only on networks
+                      that you trust, or over Tailscale.
   Tailscale           if it is installed on both, Tether finds the other device through it.
 
 Before sign-in, lock screen and permission prompts
@@ -79,13 +86,15 @@ Only an installed Tether can show these. Choose "Reach this device before sign-i
 "This PC" of the machine to be reached. It adds a Windows service with full rights, and paired
 devices can then control everything there, so turn it on only if you need it. "Remove" on the
 same page takes it away again. While it is on, showing a pairing code needs an administrator, and
-the clipboard is not shared by that machine.
+files that you cut on that machine are only copied.
 
 While viewing, hold Ctrl+Alt+Shift and press
   Z   to give the keyboard and mouse back to this machine, or to take them again
   S   to show the delay, frame rate and more, with two buttons. The mouse then belongs to this
       machine, until you press it again to hide them
   X   to switch between the full screen and a window
+  D   to see the next screen of the other machine
+  O   to see only the window that is in front there, or everything again
   End or Delete   to press Ctrl+Alt+Del on the other machine, if it can be reached before sign-in
   Q   to pause, and to go on. Meanwhile this machine has its keyboard and mouse, and
       the connection and the second monitor stay
@@ -95,12 +104,12 @@ Known limits
   - Windows ignores the viewer's input while a program with administrator rights is in front,
     unless Tether was started as administrator too.
   - Ctrl+Alt+Del, the sign-in screen and permission prompts can be reached only with "Reach this
-    device before sign-in", which has not been tried on a real machine yet.
+    device before sign-in", and never from a browser.
   - The second monitor has only been used briefly.
-  - Both machines need the same version of Tether. Replace it on both together.
+  - Use the same version of Tether on both machines. Older ones still connect, without what is new.
 
-Measuring (this is what the project needs next)
------------------------------------------------
+Measuring
+---------
 
 Everything also works from a terminal in this folder. Play a video or drag a window around on the
 host, and run on the viewer:

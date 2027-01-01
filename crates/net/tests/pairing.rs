@@ -2,6 +2,7 @@
 
 #![allow(clippy::unwrap_used)] // Test helpers outside #[test] functions.
 
+use net::ticket::Scanned;
 use net::{Error, Event, Node, Pin, Store};
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -237,4 +238,65 @@ async fn paired_devices_greet_each_other_without_a_session() {
     let late = laptop.node.greet(&pc.at(), pc.node.id()).await;
     assert!(matches!(late, Err(Error::NotPaired)), "{late:?}");
     assert_eq!(pc.node.store().sleeper(laptop.node.id()), None);
+}
+
+#[tokio::test]
+async fn a_scanned_offer_pairs_like_a_typed_pin() {
+    let (pc, phone) = (Peer::new("PC"), Peer::new("Phone"));
+    let shown = pc.node.offer(pc.node.show_pin().unwrap()).unwrap().text();
+    let Scanned::Offer(offer) = Scanned::parse(&shown).unwrap() else {
+        panic!("another kind");
+    };
+    let pair = |peer: &Peer| {
+        let (node, offer) = (peer.node.clone(), offer.clone());
+        async move {
+            node.pair(&offer.addresses, Some(offer.id), &offer.pin)
+                .await
+        }
+    };
+    pair(&phone).await.unwrap();
+    assert!(pc.trusts(&phone) && phone.trusts(&pc));
+    // A photo of the code is worth nothing afterwards.
+    let thief = Peer::new("Thief");
+    let result = pair(&thief).await;
+    assert!(matches!(result, Err(Error::NotPairing)), "{result:?}");
+    // The code names the device, so one that only has its address is not asked to pair.
+    let impostor = Peer::new("PC");
+    impostor.node.show_pin().unwrap();
+    let result = thief
+        .node
+        .pair(&impostor.at(), Some(offer.id), &offer.pin)
+        .await;
+    assert!(matches!(result, Err(Error::WrongDevice)), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_phone_hands_an_offer_to_a_tv_once() {
+    let (pc, mut tv, phone) = (Peer::new("PC"), Peer::new("TV"), Peer::new("Phone"));
+    let offer = pc.node.offer(pc.node.show_pin().unwrap()).unwrap();
+    let scan = |text: String| match Scanned::parse(&text).unwrap() {
+        Scanned::Request(request) => request,
+        Scanned::Offer(_) => panic!("another kind"),
+    };
+    let old = scan(tv.node.show_request().unwrap().text());
+    let shown = scan(tv.node.show_request().unwrap().text());
+    // Only who sees the TV now can make it pair.
+    let refused = phone.node.hand_over(&offer, &old).await;
+    assert!(refused.is_err());
+    phone.node.hand_over(&offer, &shown).await.unwrap();
+    let Event::Handed(got) = tv.event().await else {
+        panic!("nothing was handed over");
+    };
+    assert_eq!(got, offer);
+    assert!(phone.node.hand_over(&offer, &shown).await.is_err());
+    let hidden = scan(tv.node.show_request().unwrap().text());
+    tv.node.hide_request();
+    assert!(phone.node.hand_over(&offer, &hidden).await.is_err());
+
+    let to = Some(got.id);
+    tv.node.pair(&got.addresses, to, &got.pin).await.unwrap();
+    assert!(pc.trusts(&tv) && tv.trusts(&pc));
+    // The phone was only the messenger.
+    assert!(!pc.trusts(&phone) && !tv.trusts(&phone));
+    assert!(phone.node.store().devices().unwrap().is_empty());
 }

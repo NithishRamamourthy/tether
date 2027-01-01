@@ -157,6 +157,7 @@ fn round_trip(codec: Codec, width: u32, height: u32) {
     let extension = match codec {
         Codec::Hevc => "h265",
         Codec::Av1 => "obu",
+        Codec::H264 => "h264",
     };
     let coded = coded_size(&config);
     let whole = write(&format!("{width}x{height}.{extension}"), &packets);
@@ -227,6 +228,16 @@ fn assert_colour(yuv: &[u8], size: Size, x: usize, y: usize, expected: [u8; 3]) 
             "({x}, {y}): {actual} instead of {expected}"
         );
     }
+}
+
+#[test]
+fn h264_2560x1440() {
+    round_trip(Codec::H264, 2560, 1440);
+}
+
+#[test]
+fn h264_odd_size() {
+    round_trip(Codec::H264, 1367, 769);
 }
 
 #[test]
@@ -376,12 +387,22 @@ fn codec_follows_the_vendor() {
         c"hevc_nvenc"
     );
     assert_eq!(encoder_name(Vendor::Amd, Codec::Av1).unwrap(), c"av1_amf");
+    assert_eq!(encoder_name(Vendor::Amd, Codec::H264).unwrap(), c"h264_amf");
 }
 
 /// Needs none of the hardware: FFmpeg checks names and values before it touches the driver.
 #[test]
 fn ffmpeg_knows_every_option() {
-    for name in [c"hevc_qsv", c"hevc_amf", c"av1_amf", c"hevc_nvenc"] {
+    let all = [
+        (c"hevc_qsv", Codec::Hevc),
+        (c"hevc_amf", Codec::Hevc),
+        (c"av1_amf", Codec::Av1),
+        (c"hevc_nvenc", Codec::Hevc),
+        (c"h264_qsv", Codec::H264),
+        (c"h264_amf", Codec::H264),
+        (c"h264_nvenc", Codec::H264),
+    ];
+    for (name, codec_of) in all {
         // SAFETY: the name is NUL-terminated.
         let codec = unsafe { sys::avcodec_find_encoder_by_name(name.as_ptr()) };
         assert!(!codec.is_null());
@@ -389,10 +410,10 @@ fn ffmpeg_knows_every_option() {
         for fps in [90, 480, 900] {
             let config = EncoderConfig {
                 fps,
-                ..config(Codec::Hevc, 2560, 1440)
+                ..config(codec_of, 2560, 1440)
             };
             set_options(&context, &options(name, &config)).unwrap();
-            if name != c"av1_amf" {
+            if codec_of == Codec::Hevc {
                 let look = Look {
                     hdr: true,
                     sharp: true,

@@ -50,6 +50,25 @@ jobs:
           cargo test --release --locked --target-dir target\portable -p clipboard --lib -- --skip shell
           cargo test --release --locked --target-dir target\portable -p monitor --lib -- settings:: modes:: plan:: folder:: driver::
           cargo test --release --locked --target-dir target\portable -p monitor --lib -- --ignored a_try_counts
+  # The page for browsers, in those that this machine has, with a stand-in for the PC.
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked -p web -- --skip real_browsers
+      - name: Chrome, Edge and Firefox
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          export TETHER_BROWSERS="chrome=$CHROMEWEBDRIVER/chromedriver,MicrosoftEdge=$EDGEWEBDRIVER/msedgedriver,firefox=$GECKOWEBDRIVER/geckodriver"
+          cargo test --locked -p web real_browsers -- --ignored --nocapture
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Page-in-browsers
+          path: ${{ runner.temp }}/tether-in-*.png
+          retention-days: 7
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

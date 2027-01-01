@@ -175,6 +175,7 @@ object Icons {
     const val TV = "M3 5h18v12H3ZM8 20h8"
     const val PHONE = "M8.5 3h7A1.5 1.5 0 0 1 17 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 7 19.5v-15A1.5 1.5 0 0 1 8.5 3ZM11 18h2"
     const val HOME = "M4 11.5 12 5l8 6.5M6.5 10v9h11v-9"
+    const val SCAN = "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8 8h3v3H8ZM13 13h3v3h-3ZM14.5 8.5h.01M8.5 15.5h.01"
     const val ADD = "M12 5v14M5 12h14"
     const val TRACKPAD = "M8 4h8a2.5 2.5 0 0 1 2.5 2.5v11A2.5 2.5 0 0 1 16 20H8a2.5 2.5 0 0 1-2.5-2.5v-11A2.5 2.5 0 0 1 8 4ZM5.5 14h13M12 14v6"
     const val GEAR = "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM12 3v3M12 18v3M3 12h3M18 12h3" +

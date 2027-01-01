@@ -7,6 +7,7 @@ use crate::play::{Play, Wishes};
 use crate::shown::Shown;
 use ndk::native_window::NativeWindow;
 use net::discovery::{Change, Discovery, Kind};
+use net::ticket::{Offer, Scanned};
 use net::{DeviceId, Event, Node, PORT, Pin, Result, Store};
 use proto::wire::InputEvent;
 use std::collections::BTreeMap;
@@ -119,6 +120,36 @@ pub struct App {
     ask_network: Arc<Notify>,
 }
 
+/// What a QR code was.
+#[derive(Clone, Copy)]
+pub enum Scan {
+    Nothing,
+    Offer,
+    Request,
+}
+
+async fn pair(node: Node, news: News, offer: Offer) {
+    pair_at(node, news, offer.addresses, Some(offer.id), offer.pin).await;
+}
+
+async fn pair_at(
+    node: Node,
+    news: News,
+    addresses: Vec<SocketAddr>,
+    id: Option<DeviceId>,
+    pin: Pin,
+) {
+    match node.pair(&addresses, id, &pin).await {
+        Ok(device) => {
+            let id = device.id.to_string();
+            news.tell(&["paired", &id, &device.name, &list(&addresses)]);
+            // It may tell how to wake it. If not, that can wait.
+            let _ = node.greet(&addresses, device.id).await;
+        }
+        Err(error) => news.tell(&["unpaired", &error.to_string()]),
+    }
+}
+
 impl App {
     pub fn start(folder: &str, key: &[u8; 32], name: &str) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -141,13 +172,18 @@ impl App {
         let ask_network = Arc::new(Notify::new());
         runtime.spawn({
             let (others, shown) = (others.clone(), shown.clone());
-            let news = News(sender.clone());
+            let (news, node) = (News(sender.clone()), node.clone());
             async move {
                 while let Some(event) = events.recv().await {
                     match event {
                         Event::Mouse(link) => others.let_in(link, &news),
                         Event::Paired(device) => {
                             news.tell(&["joined", &device.id.to_string(), &device.name]);
+                        }
+                        // A phone has scanned our request and the code of a PC.
+                        Event::Handed(offer) => {
+                            news.tell(&["handed"]);
+                            tokio::spawn(pair(node.clone(), news.clone(), offer));
                         }
                         Event::Connected(session) => shown.let_in(session, &others, &news),
                         // Only PCs have a panel. Dropping it closes it.
@@ -201,16 +237,31 @@ impl App {
                 Some(addresses) => addresses,
                 None => resolve(vec![target]).await,
             };
-            match node.pair(&addresses, id, &pin).await {
-                Ok(device) => {
-                    let id = device.id.to_string();
-                    news.tell(&["paired", &id, &device.name, &list(&addresses)]);
-                    // It may tell how to wake it. If not, that can wait.
-                    let _ = node.greet(&addresses, device.id).await;
-                }
-                Err(error) => news.tell(&["unpaired", &error.to_string()]),
-            }
+            pair_at(node, news, addresses, id, pin).await;
         });
+    }
+
+    /// The text of a QR code. What it says is done, and the result comes as news. With `request`, which
+    /// was scanned before, the offer is for the device that showed that.
+    pub fn scanned(&self, request: &str, text: &str) -> Scan {
+        let (node, news) = (self.node.clone(), self.news.clone());
+        match (Scanned::parse(text), Scanned::parse(request)) {
+            (Ok(Scanned::Offer(offer)), Ok(Scanned::Request(request))) => {
+                self.runtime.spawn(async move {
+                    match node.hand_over(&offer, &request).await {
+                        Ok(()) => news.tell(&["passed"]),
+                        Err(error) => news.tell(&["unpaired", &error.to_string()]),
+                    }
+                });
+                Scan::Offer
+            }
+            (Ok(Scanned::Offer(offer)), _) => {
+                self.runtime.spawn(pair(node, news, offer));
+                Scan::Offer
+            }
+            (Ok(Scanned::Request(_)), _) => Scan::Request,
+            (Err(_), _) => Scan::Nothing,
+        }
     }
 
     /// Remembers where a device was. Kotlin keeps this on disk.

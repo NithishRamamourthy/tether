@@ -63,6 +63,7 @@ fn write_report(
     let codec = match c.codec {
         Codec::Hevc => "HEVC",
         Codec::Av1 => "AV1",
+        Codec::H264 => "H.264",
     };
     let present = match c.present {
         PresentMode::Immediate => "immediate",

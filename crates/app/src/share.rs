@@ -1,6 +1,7 @@
 //! Lets paired devices view this one, for the command line and the window alike.
 
 use crate::deck::{Deck, Rights, User};
+use net::ticket::Offer;
 use net::{Device, DeviceId, Event};
 use std::collections::HashMap;
 use tokio::sync::mpsc::Receiver;
@@ -12,6 +13,8 @@ const MAX_VIEWERS: usize = 4;
 pub enum Notice {
     Paired(Device),
     PairingFailed(net::Error),
+    /// A phone has scanned the code of a device that lets us pair with it.
+    Handed(Offer),
     /// Who, and the address it came from.
     Viewing(Device, String),
     Left(Device, Option<host::HostError>),
@@ -33,6 +36,7 @@ pub async fn run(
         match event {
             Event::Paired(device) => tell(Notice::Paired(device)),
             Event::PairingFailed(error) => tell(Notice::PairingFailed(error)),
+            Event::Handed(offer) => tell(Notice::Handed(offer)),
             Event::Mouse(link) => share_mouse(link),
             Event::Panel(panel) => deck.open(panel, user.clone(), rights.clone()),
             Event::Connected(session) => {

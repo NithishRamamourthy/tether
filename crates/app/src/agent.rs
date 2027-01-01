@@ -333,6 +333,8 @@ impl Agent {
         let line = {
             let mut state = lock(&self.state);
             match notice {
+                // The window asks for those, and gets them itself.
+                Notice::Handed(_) => return,
                 Notice::Paired(device) => {
                     state.paired.number += 1;
                     state.paired.worked = true;

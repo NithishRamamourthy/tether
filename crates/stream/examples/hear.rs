@@ -41,6 +41,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             Event::Paired(device) => println!("paired with {}", device.name),
             Event::PairingFailed(error) => println!("not paired: {error}"),
+            Event::Handed(_) => {}
         }
     }
     Ok(())

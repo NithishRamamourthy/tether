@@ -1,0 +1,23 @@
+[package]
+name = "web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+net.workspace = true
+proto.workspace = true
+ring.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["std"] }
+str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"] }
+stream.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[dev-dependencies]
+proptest = "1"
+tokio = { workspace = true, features = ["macros", "process"] }
+
+[lints]
+workspace = true

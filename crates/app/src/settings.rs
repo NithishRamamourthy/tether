@@ -115,6 +115,8 @@ pub struct Settings {
     /// What single devices may not do, although others may.
     pub share_not: BTreeMap<String, Vec<Right>>,
     pub tray: bool,
+    /// Let web browsers that have paired view this device.
+    pub browsers: bool,
     /// Where each paired device was last found, for networks where discovery cannot reach.
     pub addresses: BTreeMap<String, Vec<SocketAddr>>,
     /// What the user calls a device. Tailscale and the other side know only its own name.
@@ -161,6 +163,7 @@ impl Default for Settings {
             share_mouse_pads: true,
             share_not: BTreeMap::new(),
             tray: true,
+            browsers: false,
             addresses: BTreeMap::new(),
             names: BTreeMap::new(),
             seen: BTreeMap::new(),
@@ -245,6 +248,7 @@ impl Settings {
                 "share_mouse_files" => read(value, &mut all.share_mouse_files),
                 "share_mouse_pads" => read(value, &mut all.share_mouse_pads),
                 "tray" => read(value, &mut all.tray),
+                "browsers" => read(value, &mut all.browsers),
                 _ => {
                     if let Some(id) = name.strip_prefix(ADDRESS) {
                         let addresses = value.split(',').filter_map(|a| a.parse().ok()).collect();
@@ -312,6 +316,7 @@ impl Settings {
             ("share_mouse_files", on(self.share_mouse_files)),
             ("share_mouse_pads", on(self.share_mouse_pads)),
             ("tray", on(self.tray)),
+            ("browsers", on(self.browsers)),
         ] {
             text += &format!("{key} = {value}\n");
         }
@@ -571,6 +576,7 @@ mod tests {
             share_mouse_pads: false,
             share_not: [("ab".into(), vec![Right::Control, Right::Panel])].into(),
             tray: false,
+            browsers: true,
             addresses: BTreeMap::new(),
             names: [("ab".into(), "My = PC é".into())].into(),
             seen: [("ab".into(), 1_798_000_000)].into(),
