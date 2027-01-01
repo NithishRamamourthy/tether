@@ -1,7 +1,7 @@
 # Handoff: Tether
 
-Last updated 2026-12-26 after the new Windows design, Start with Windows, Pause and the shared mouse. Released as 0.4.0, where the phone and TV app got the same design (release files come from `scripts/package.ps1`).
-**Much has been added since**: the [README](README.md) says what each version after 0.4.0 brought. The states below are from 0.4.0.
+The latest release is 0.4.11, and the code is at 0.4.12, which is not released. Release files come from `scripts/package.ps1` and the workflow below.
+The [README](README.md) says what each version brought. The states and measurements under "Where things stand" are from 0.4.0 (2026-12-26) unless they say otherwise. The code map and the facts below it are current.
 Read this first, then [SPEC.md](SPEC.md) for decisions and [tasks/todo.md](tasks/todo.md) for acceptance criteria. If this file disagrees with the code or `git log`, trust those.
 
 ## What this is
@@ -18,22 +18,23 @@ One Windows app in Rust, installed on both of the user's machines, for low-laten
 
 ## Where things stand
 
+New in the code for 0.4.12: clicks and keys are sent a second time, pairing by QR code, and the PC in a web browser (`crates/web`). Automatic tests only, with a stand-in for the PC and real browsers on GitHub. **Nothing of it has run on a real PC, phone or TV.**
+
 `tether.exe` without arguments opens the window; `tether host` and `tether view` do the same from a terminal. The look is "Dusk", which the user chose; see [DESIGN.md](DESIGN.md). Both directions work over Wi-Fi and are measured (see T8 in `tasks/todo.md`): laptop to PC 9.2 ms median and 15.5 ms p95, PC to laptop 4.8 and 8.2 ms. **Open: short clusters of 115 ms freezes on Wi-Fi**, probably network scans. A wired connection is untried. The other measurements ran with both ends on the laptop.
 
 | Task | State |
 |---|---|
 | T1 to T7, T9 loss recovery | Done |
 | T8 video, T10 input, T11 pointer, T12 sound | Built and tested on the laptop alone; checks with both machines are open |
-| **T12b second monitor** | The user's main use. Built, but never run with the real driver; see `tasks/todo.md` |
+| **T12b second monitor** | The main use. Built, and used briefly with the real driver; see `tasks/todo.md` |
 | T13 main UI | Built. Pairing, connecting, settings, tray and quitting tested with two copies on the laptop. Open: the tray menu by hand, both machines, and the second monitor from the window. Moonlight and Sunshine settings that Tether lacks come later, each only once it does something |
 | T2b, T14 to T21, T24 | Built by five agents on 2026-12-25, reviewed and merged. Automatic tests only: **no real service, installer run, mode change, sleeping machine, Tailscale, gamepad or second machine yet**. `tasks/todo.md` lists what is open for each |
 | New Home, Start with Windows, Pause | Built and tried with two copies on the laptop |
 | Shared mouse and keyboard | Built. Tried on the laptop with `crates/mouse/examples/stand_in.rs` and with two copies: crossing both ways, keys, Q, Z, silence, starting by itself. **Open: two real machines, the service's agent, games, displays of different scales, several others around one PC, gamepads that go along, phones and TVs as neighbours** |
+| Display driver | Installed on a real PC with an AMD card on 2026-12-31, with 0.4.9: it crashed the graphics driver. Since 0.4.11 it is installed with one display and Direct3D 11. **Open: whether that cures it** |
 | Phone's screen on the PC | Built, never run: Android records, `crates/android/src/{shown,encoder}.rs` and `Showing.kt` send it with `stream::serve`, and the PC uses its usual viewer. **Open: everything on a real phone** |
 | T22 security review | Code read and packages audited. The running service is still to be checked |
 | T23 soak and tuning | Not started; needs both machines |
-
-At the last commit all tests passed (`cargo test --workspace`) and clippy and fmt were clean.
 
 ### Measured on the laptop, streaming to itself through the real network path
 - 2880x1800 at 90 fps, 58 Mbit/s: 14.0 ms captured to presented (median, GPU finished), 17.1 ms p95.
@@ -53,10 +54,10 @@ Same loopback, 2560x1440 at 280 fps, one run each ([details](docs/benchmarks/REA
 - AV1: 3.9 to 4.2 ms median. One of the two runs reached only 193 fps, cause unknown.
 - Decision: HEVC in both directions. AV1 stays available for PC to laptop, but its picture quality has not been compared.
 
-### Waiting on the user
-1. Copy `dist/tether.zip` to the PC and follow its README.txt: pair, view in both directions, and measure over cable and Wi-Fi.
-2. By hand: typing, Win key, Alt+Tab, a game, pointer shapes, and switching the output device during sound.
-3. By hand, while streaming: a resolution change, a UAC prompt, Win+L.
+### Still to check by hand
+1. Measuring over a cable, in both directions.
+2. Between two machines: typing, Win key, Alt+Tab, a game, pointer shapes, and switching the output device during sound.
+3. While streaming: a resolution change, a UAC prompt, Win+L.
 
 ### Open question
 After the host's pointer was hidden and shown again, normal mouse movements once stopped reaching the viewer's window. The suspect was unregistering raw input, so it now stays registered. **Not yet confirmed**: the laptop locked first. To check: play a game that hides the pointer, close it, and see whether the mouse still works.
@@ -74,21 +75,21 @@ cargo run --release -p audio --example devices               # sound through the
 powershell -ExecutionPolicy Bypass -File scripts/package.ps1   # rebuilds dist/tether.zip and the .msi (Python 3.12)
 ```
 
-Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_other_and_leave` (net, real multicast), `animates` (bench). Hardware tests open small windows.
+Ignored tests: `long_run` and `cost_per_frame` (proto), `two_devices_see_each_other_and_leave` (net, real multicast), `animates` (bench), `real_browsers_show_the_picture` (web, needs Node and browsers with their drivers), and several that read or change the real PC (clipboard, panel, audio). Hardware tests open small windows.
 
 To test both ends on one machine, give each its own folder in `TETHER_FOLDER`, both the same `TETHER_PORT` if Tether already runs there, and run `tether view 127.0.0.1 --hide-from-capture --mute`. `bench motion` gives it something to show, `--simulate loss=2,mbps=20` makes the network bad, and `cargo run -p input --example echo` checks the input's round trip (use `--windowed`). These take the keyboard and mouse, so not while the user is working.
 
 ### On GitHub
 
-`.github/workflows/build.yml` builds both apps, started by hand on the page Actions or by pushing a branch named `build`. The repository is public, so these builds are free. Without the secret `TETHER_KEYSTORE`, its APKs have a key of their own each time, and cannot update an installed app.
+`.github/workflows/build.yml` builds both apps and tries the page for browsers in Chrome, Edge and Firefox. It is started by hand on the page Actions or by pushing a branch named `build`. The repository is public, so these builds are free. Without the secret `TETHER_KEYSTORE`, its APKs have a key of their own each time, and cannot update an installed app.
 
-The secret is the file that signed all releases, as Base64. In PowerShell on the PC that has it:
+The secret is the file that signed the releases until 0.4.0, as Base64. The apps of 0.4.9 and 0.4.11 have temporary keys. In PowerShell on the PC that has it:
 
 ```powershell
 [Convert]::ToBase64String([IO.File]::ReadAllBytes('PATH\TO\debug.keystore')) | Set-Clipboard
 ```
 
-Then on GitHub: Settings, Secrets and variables, Actions, New repository secret, with the name `TETHER_KEYSTORE`. The build fails if it is another key than that of the releases. Never put the file or its text into the repo or a message.
+Then on GitHub: Settings, Secrets and variables, Actions, New repository secret, with the name `TETHER_KEYSTORE`. The build fails if it is another key than that of those releases. Never put the file or its text into the repo or a message.
 
 ### Android
 
@@ -101,28 +102,29 @@ cd android && gradle.bat assembleRelease testDebugUnitTest
 ```
 
 `crates/stream` holds what both viewers share, `crates/android` the Rust side of the app, `android/`
-the Kotlin side. Plan and state: `tasks/android.md`. The APK is signed with
+the Kotlin side. Plan and state: `tasks/android.md`. A local build signs the APK with
 a `debug.keystore` that is not in the repo. Updates only install over the app with that same key, so
 keep a copy of it, outside the repo. TV interface: `tasks/tv.md`.
 The look is "Dusk landscape", see the end of `DESIGN.md`; built on 2026-12-26,
-tested in the emulator only.
+tested in the emulator only. Reading QR codes (`Scan.kt`) is tested without a camera: `crates/net/src/ticket.rs`
+makes the code in `android/app/src/test/resources/code.txt`, and the phone's reader reads it.
 From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before building for Windows.
 
 ## Code map
 
 | Crate | Contents |
 |---|---|
-| `crates/media` | `Gpu`, `capture::Capturer`, `encode::Encoder`, `decode::Decoder`, `present::Presenter`, `opus`, `handoff::Handoff`, `clock`. Examples: `capture_stats`, `encode_stats`, `play` |
+| `crates/media` | `Gpu`, `capture::Capturer`, `encode::Encoder` (HEVC, AV1, and H.264 for browsers), `decode::Decoder`, `present::Presenter`, `opus`, `handoff::Handoff`, `clock`. Examples: `capture_stats`, `encode_stats`, `play` |
 | `crates/proto` | `packet::{Sealer, Opener, Secret}`, `fec::{Splitter, Joiner}`, `wire` (all messages). No I/O, no unsafe |
-| `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `media` (sealed UDP), `control` (messages on QUIC) |
+| `crates/net` | `Node` (one UDP port, accepts and dials), `Session`, `Store`, `discovery::Discovery`, `ticket` (QR codes for pairing), `web` (the certificate for browsers), `media` (sealed UDP), `control` (messages on QUIC) |
 | `crates/host` | `serve(session, options)`: one thread each for video, sending, receiving, sound and the pointer. `rate.rs` chooses bitrate and parity |
 | `crates/monitor` | The virtual display: installs the driver, edits its settings, `attach`, `detach`. `host/src/second.rs` decides when, asks for administrator rights, runs a guard process that removes the display if the host dies, and brings the display back when Windows drops it. `removal.rs` tells that apart from a person's removal, so people's removals must go through `monitor::remove` |
 | `crates/web` | The PC in a web browser: `door` (who may come in), `http`, `show` (one browser: WebRTC on one side, `stream::Link` on the other), and the page in `src/page`. `app/src/backend/browsers.rs` runs it with a host of its own. Its tests have a WebRTC client and a stand-in for the PC, and run on Linux too. `real_browsers_show_the_picture` is run by GitHub with Chrome, Edge and Firefox. **Open: a real PC, its encoders in H.264, phones, iPads, HEVC in a browser** |
 | `crates/mouse` | One mouse and keyboard for several devices, one connection each (`tether-mouse/1`): `hands` (hooks, runs on its own thread), `desk` (who has the mouse, and what other hands do here), `layout` (edges), `pads` (gamepads, in QUIC datagrams), `field` (files at the edge). The messages are in `proto::mouse`. The others stand around one PC and know nothing of each other, so older versions, phones and TVs (`stream::guest`) can be among them. Whoever shares already lets nobody else in, so that no ring can form. `app/src/mice.rs` starts, accepts and reconnects; the window and the agent each have one |
-| `crates/stream` | What the Windows and Android viewers share: `link` (one connection), `assembler`, `sync`, `order`, `jitter` and `sound`, `clock`, `handoff`, `typing`. Example `hear`: a stand-in PC that only prints input, and can show one HEVC picture |
+| `crates/stream` | What the Windows and Android viewers share: `link` (one connection), `assembler`, `sync`, `order` (`Outbox`/`Inbox`: input in order over UDP, clicks and keys twice), `jitter` and `sound`, `clock`, `handoff`, `typing`. Example `hear`: a stand-in PC that only prints input, and can show one HEVC picture |
 | `crates/viewer` | `run(...)`: window, `controls.rs` (hook, raw input, pointer), `render.rs`, reconnecting in `lib.rs` |
 | `crates/android` | The Rust side of the Android app: `app`, `play`, `video` (MediaCodec), `sound` (AAudio), `others` (who may work here, and the remote for a TV), `shown` and `encoder` (this phone's screen on a PC), `bridge` (JNI) |
-| `crates/input` | `Injector`, `Outbox`/`Inbox` (reliable order over UDP), `keys`, `cursor` |
+| `crates/input` | `Injector`, `keys`, `cursor`, `touch`, `gamepad` (XInput, and ViGEmBus on the host) |
 | `crates/audio` | `programs` (records programs before the volume applies; the output device is only the fallback, because its recording is as quiet as the PC), `capture`, `playback`, `Sound` (decoder and jitter buffer) |
 | `crates/clipboard` | `board` (Windows' clipboard), `link` (requests on the connection), `files` and `names` (what may be read and created), `object` (what Explorer pastes), `pace` (keeps transfers from delaying the video) |
 | `crates/panel` | What a phone's panel shows and does. `MESSAGES.md` has the messages, `source.rs` runs one thread per topic. Runs as `tether panel`, always with the rights of the signed-in user |
@@ -186,7 +188,7 @@ From the emulator this machine is `10.0.2.2`. Unset `CMAKE` again before buildin
 - Each direction needs its own `Secret` and exactly one `Sealer`, or nonces repeat.
 - `Joiner` returns frames in completion order, not id order, and cannot see a frame of which nothing arrived.
 - Trust is the certificate hash (`DeviceId`), never the name. Pairing is mutual.
-- IPv4 only. Control on UDP port 48710; media on a port the host picks per session. The viewer sends first, so only the host needs a firewall rule.
+- IPv4 only. Control on UDP port 48710; media on a port the host picks per session. The viewer sends first, so only the host needs a firewall rule for UDP. Browsers use TCP port 48711 for the page, with a rule of its own that is added when the user turns that on, and UDP on a port for each session.
 - Reading a control message must not be cancelled halfway, so it has its own task.
 - Do not poll a UDP socket with a short timeout: Windows can lose the packet that arrives just then.
 - The user's keys are encrypted for the signed-in Windows user (DPAPI). The service's agent has its own copy in `%ProgramData%\Tether`, protected by that folder's access list (`app/src/vault.rs`).
@@ -236,4 +238,4 @@ sc.exe stop Tether
 sc.exe delete Tether
 ```
 
-Then delete `%ProgramData%\Tether`, `%ProgramFiles%\Tether`, the firewall rule "Tether (incoming)", `Tether.lnk` in the common Start menu, and `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Tether`. The value `SoftwareSASGeneration` in `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` goes back to what `HKLM\SOFTWARE\Tether` notes as `SoftwareSASGenerationBefore` (4294967295 means: delete it); then delete that key too. In safe mode the service does not start.
+Then delete `%ProgramData%\Tether`, `%ProgramFiles%\Tether`, the firewall rules "Tether (incoming)" and "Tether in a browser (incoming)", `Tether.lnk` in the common Start menu, and `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Tether`. The value `SoftwareSASGeneration` in `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` goes back to what `HKLM\SOFTWARE\Tether` notes as `SoftwareSASGenerationBefore` (4294967295 means: delete it); then delete that key too. In safe mode the service does not start.

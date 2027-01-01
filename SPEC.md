@@ -54,7 +54,7 @@ The GUI framework must not sit in the video path. The stream gets its own Win32 
 | Concern | Choice | Note |
 |---|---|---|
 | Windows APIs | `windows` | Capture, D3D11, input, audio, services |
-| Encode and decode | FFmpeg (LGPL shared build): `hevc_amf`, `av1_amf`, `hevc_qsv`, `hevc_nvenc`, D3D11VA | Sunshine uses this route for AMD and Intel; Moonlight uses it to decode. The Rust crates `shiguredo_amf` and `shiguredo_vpl` support Linux only. |
+| Encode and decode | FFmpeg (LGPL shared build): `hevc_amf`, `av1_amf`, `hevc_qsv`, `hevc_nvenc`, D3D11VA; for browsers also `h264_amf`, `h264_qsv`, `h264_nvenc` | Sunshine uses this route for AMD and Intel; Moonlight uses it to decode. The Rust crates `shiguredo_amf` and `shiguredo_vpl` support Linux only. |
 | Control channel | `quinn` (QUIC, TLS 1.3) | Pairing, settings, clipboard, files |
 | Media and input | Raw UDP, AES-GCM | Avoids QUIC congestion control delaying frames. Keys derive from the QUIC session. |
 | Loss recovery | `reed-solomon-simd` | Forward error correction |
@@ -69,9 +69,10 @@ One executable with several roles, so a crash or stall in the UI cannot affect a
 
 ```
 tether.exe               UI: devices, pairing, settings
-tether.exe --service     Windows service: starts the agent, lock screen, UAC
-tether.exe --agent       Host: capture -> convert -> encode -> send; receives input
-tether.exe --view <id>   Viewer: receive -> decode -> present; sends input
+                         without the service also the host, and the page for browsers
+tether.exe service run   Windows service: starts the agent, lock screen, UAC
+tether.exe agent         Host: capture -> convert -> encode -> send; receives input
+tether.exe view          Viewer: receive -> decode -> present; sends input
 ```
 
 ### Capability map
@@ -169,14 +170,16 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 7. A two-hour session has no crash, no growing memory use and no audio drift above 50 ms.
 8. Second monitor: one click adds the laptop as an extra display of the PC at 2880x1800 and 90 Hz, with a delay within 2 ms of plain viewing. Disconnecting restores the layout.
 
-## Out of scope (deferred)
+## Out of scope of V1 (deferred)
 
-- macOS and Linux clients: not needed for these machines. Browsers can view a PC since 2027-01-01, see decision 15. Android phones and TVs are planned in `tasks/android.md`.
+This is the list from 2025-12-25. Some of it was built later, which each line says.
+
+- macOS and Linux clients: not needed for these machines. Browsers can view a PC since 2027-01-01, see decision 15. Android phones and TVs were added later, see `tasks/android.md`.
 - Compatibility with existing Sunshine or Moonlight installs: ties us to the GameStream protocol.
-- HDR: adds colour work to every stage.
-- 4:4:4 colour: Sunshine offers no 4:4:4 mode for AMD, so small coloured text will be slightly soft.
+- HDR: adds colour work to every stage. Built in 0.4.9, between two Windows PCs and for the phone, and not tried on real screens yet.
+- 4:4:4 colour: Sunshine offers no 4:4:4 mode for AMD, so small coloured text is slightly soft. Since 0.4.9 "Sharper colored text" sends the missing colour as a second half of the picture.
 - Built-in Tailscale: the official Rust library is a preview, and its documentation called it unstable and insecure (v0.5.0 page; latest is 0.8.1).
-- Microphone passthrough, multi-monitor, multiple viewers.
+- Microphone passthrough, multi-monitor, multiple viewers. Built: up to four viewers (0.4.2), switching between screens (0.4.7), the microphone through Steam's virtual one (0.4.9).
 
 ## Decisions (2026-12-25)
 
@@ -186,10 +189,10 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 4. **Trust:** a device is its TLS key, not its name. Pairing trusts both ways. The PIN is six digits and works once, for two minutes and three attempts.
 5. **Cryptography:** TLS 1.3 with post-quantum key exchange enabled (`aws-lc-rs`) for control, AES-256-GCM (`ring`) for media with a new key every 2^24 packets, SPAKE2 for the PIN.
 6. **Addresses:** IPv4 only for now, which covers LAN and Tailscale. Control uses UDP port 48710; each session's media uses a port that the host picks and announces.
-7. **Codec:** HEVC in both directions. AV1 stays an option when the PC is the host.
+7. **Codec:** HEVC in both directions. AV1 stays an option when the PC is the host. H.264 is for browsers only.
 8. **Bad networks:** parity grows with random loss, and the bitrate falls when packets start to queue. The bitrate changes in few, coarse steps, because each step costs a keyframe, and on AMD a new encoder. A keyframe is requested only when repair fails.
 9. **Pointer:** the viewer's own pointer takes the host's image, so it never waits for video. If a program on the host hides the pointer, raw movements are sent instead of positions.
-10. **Sound:** Opus at 160 kbit/s in 5 ms slices, each packet with a copy of the slice before it. The host stays audible.
+10. **Sound:** Opus at 160 kbit/s in 5 ms slices, each packet with a copy of the slice before it. While a machine is controlled, its sound goes to Steam's virtual speaker if that is installed, so it is heard only at the viewer. Otherwise, as a second monitor and for a browser, the host stays audible.
 11. **Clipboard and files:** only what was copied is offered, and it is sent when somebody pastes. The receiver asks for files by number, never by path, and one unsafe name refuses the whole list. Transfers slow down before they delay the video.
 12. **Before sign-in:** only an installed copy in Program Files can add the service. Its agent has the rights of the system, so it never touches the clipboard or files, and only an administrator can let a new device in.
 13. **Matching:** the real display changes first, the virtual one stands in if it cannot. Nothing is saved in Windows, and a guard process restores the layout.
