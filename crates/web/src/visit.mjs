@@ -25,7 +25,7 @@ const actions = (type, list, parameters) => call('POST', '/actions', { actions: 
 async function until(what, isSo, limit = 20000) {
   const end = Date.now() + limit;
   while (!(await isSo())) {
-    if (Date.now() > end) throw new Error(`waited in vain for ${what}; the page says "${await run('return document.body.innerText')}"`);
+    if (Date.now() > end) throw new Error(`waited in vain for ${what}; the page says "${await run('return document.body.innerText')}", the picture is ${await light().catch(() => "missing")}`);
     await sleep(50);
   }
 }
@@ -33,10 +33,10 @@ async function until(what, isSo, limit = 20000) {
 /** From 0, black, to 255. */
 const LIGHT = `const light = () => {
   const video = document.getElementById('picture'), canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 8;
+  canvas.width = canvas.height = 90;
   const context = canvas.getContext('2d');
-  context.drawImage(video, 0, 0, 8, 8);
-  return context.getImageData(0, 0, 8, 8).data.reduce((sum, value) => sum + value, 0) / 256;
+  context.drawImage(video, 0, 0, 90, 90);
+  return context.getImageData(0, 0, 90, 90).data.reduce((sum, value, n) => sum + (n % 4 < 3 ? value : 0), 0) / 24300;
 };`;
 const light = () => run(`${LIGHT} return light()`);
 
