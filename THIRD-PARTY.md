@@ -9,6 +9,7 @@ Tether's own code is under the [MIT License](LICENSE). It uses the following, ea
 | [ViGEmBus](https://github.com/nefarius/ViGEmBus) | BSD 3-Clause | Not included. Tether only opens its page |
 | Steam Streaming Speakers, by Valve | Proprietary | Not included. Tether installs the copy that Steam has put on the machine |
 | Rust libraries, listed in `Cargo.lock` | Mostly MIT or Apache 2.0; also BSD, ISC, Zlib, BSL 1.0, Unicode 3.0 and WTFPL | Built into the program |
+| [ZXing](https://github.com/zxing/zxing) core 3.5.3 | Apache 2.0 | Built into the Android app. Reads QR codes |
 | AndroidX and Jetpack Compose, Kotlin | Apache 2.0 | Built into the Android app |
 | [Open-Meteo](https://open-meteo.com) | CC BY 4.0 for its data | Not included. The Android app asks it for the weather in the city that the user typed, and names it there |
 | Fonts Figtree and Literata | SIL Open Font License 1.1 | Built into the Android app, with their licences in `android/licenses` |

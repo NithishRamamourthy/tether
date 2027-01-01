@@ -48,11 +48,18 @@ async function visit() {
     chrome: { 'goog:chromeOptions': { args: ['--headless=new', '--window-size=1000,640'] } },
     // Ubuntu lets Chrome have its sandbox, but not Edge.
     MicrosoftEdge: { 'ms:edgeOptions': { args: ['--headless=new', '--no-sandbox', '--window-size=1000,640'] } },
-    firefox: { 'moz:firefoxOptions': { args: ['-headless', '-width', '1000', '-height', '640'] } },
+    firefox: { 'moz:firefoxOptions': {
+      args: ['-headless', '-width', '1000', '-height', '640'],
+      // Its driver keeps it from fetching H.264, which it otherwise does by itself.
+      prefs: { 'media.gmp-manager.updateEnabled': true },
+    } },
   }[browserName];
   const { sessionId } = await call('POST', '/session', { capabilities: { alwaysMatch: { browserName, acceptInsecureCerts: true, ...options } } });
   session = `/session/${sessionId}`;
   await call('POST', '/timeouts', { script: 30000 });
+
+  await open(url);
+  await until('H.264', () => run('return RTCRtpReceiver.getCapabilities("video").codecs.some((codec) => codec.mimeType === "video/H264")'), 180000);
 
   // Whoever has not paired sees the question for the code, and nothing else.
   await open(url);

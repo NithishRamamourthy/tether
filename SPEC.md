@@ -85,7 +85,8 @@ tether.exe --view <id>   Viewer: receive -> decode -> present; sends input
 | `audio` | Loopback capture, Opus, playback | `proto` |
 | `host` | Agent and service | all above |
 | `viewer` | Stream window and overlay | all above |
-| `app` | egui UI and entry point | `host`, `viewer` |
+| `web` | The PC in a web browser | `net`, `stream`, `proto` |
+| `app` | egui UI and entry point | `host`, `viewer`, `web` |
 
 ### Latency rules
 
@@ -170,7 +171,7 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 
 ## Out of scope (deferred)
 
-- macOS, Linux and browser clients: not needed for these machines. Android phones and TVs are planned in `tasks/android.md`.
+- macOS and Linux clients: not needed for these machines. Browsers can view a PC since 2027-01-01, see decision 15. Android phones and TVs are planned in `tasks/android.md`.
 - Compatibility with existing Sunshine or Moonlight installs: ties us to the GameStream protocol.
 - HDR: adds colour work to every stage.
 - 4:4:4 colour: Sunshine offers no 4:4:4 mode for AMD, so small coloured text will be slightly soft.
@@ -193,3 +194,10 @@ Targets, not measurements. Phase 1 confirms or corrects them.
 12. **Before sign-in:** only an installed copy in Program Files can add the service. Its agent has the rights of the system, so it never touches the clipboard or files, and only an administrator can let a new device in.
 13. **Matching:** the real display changes first, the virtual one stands in if it cannot. Nothing is saved in Windows, and a guard process restores the layout.
 14. **Gamepads:** ViGEmBus (retired, BSD-3). Tether only opens its page; the user installs it. It makes Xbox 360 pads, and DualShock 4 for PlayStation controllers on a phone or TV. It cannot make a DualSense.
+15. **Browsers** (2027-01-01, asked for by the user): `crates/web` is a gateway in the window's process, off until the user turns it on. To the PC it is an ordinary viewer, so a browser pairs with the usual PIN, and the host decides what it may see and do. It has a host of its own on the loopback interface, never the service's: a browser's key has to lie where the user's other programs can read it, and with the service it would open the lock screen and permission prompts to them.
+    - *To the browser:* HTTPS on TCP port 48711 with a certificate of its own, and WebRTC (`str0m`, ICE-lite) straight to the address that the browser used. No STUN, TURN or other server, and nothing in the router.
+    - *Who gets in:* a browser keeps a random token in a cookie that scripts cannot read, and the PC keeps its hash. Before the token is found and the host has agreed, nothing of a browser's WebRTC offer is read, and no media port is open. Requests count only from the page itself (`Origin`, a header of our own, `SameSite=Strict`).
+    - *What remains:* the certificate is not signed by anyone, so someone who controls the network can stand in between, unless the user compares the fingerprint. Programs of the same user can use a browser's key, but reach nothing with it that they could not reach before.
+    - *Codec:* H.264, or HEVC where the browser decodes it in hardware. No clipboard, files or gamepads.
+16. **QR codes** (2027-01-01): they replace typing and nothing else. The PC's code holds its id, the PIN and its addresses, and pairing is the same SPAKE2 as with typed digits, with the id pinned. A device without a camera shows a request with a secret of its own; a phone that has scanned both hands the PC's code over, and gets no access by that. `net/src/ticket.rs`.
+17. **Clicks twice** (2027-01-01): a click, key or button that is still unconfirmed goes out again 2 ms later. Not at once, because what loses one packet on Wi-Fi often loses the next one too. Movements are not repeated that early.
