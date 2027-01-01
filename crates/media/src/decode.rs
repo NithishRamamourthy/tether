@@ -229,6 +229,7 @@ impl Context {
         let name = match codec {
             Codec::Hevc => c"hevc",
             Codec::Av1 => c"av1",
+            Codec::H264 => c"h264",
         };
         // SAFETY: the name is NUL-terminated. The context is private to us until it is opened,
         // and `Context` frees it on every path after allocation.
@@ -329,6 +330,7 @@ pub(crate) mod tests {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let encoder: &[&str] = match codec {
+            Codec::H264 => unimplemented!("only browsers decode it"),
             Codec::Hevc => &[
                 "-c:v",
                 "libkvazaar",
@@ -368,6 +370,7 @@ pub(crate) mod tests {
         let bytes = std::fs::read(&file).unwrap();
         let _ = std::fs::remove_file(&file);
         let units = match codec {
+            Codec::H264 => unreachable!(),
             Codec::Hevc => split::hevc(&bytes),
             Codec::Av1 => split::ivf(&bytes),
         };

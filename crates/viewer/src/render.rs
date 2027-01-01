@@ -9,7 +9,6 @@ use media::decode::Decoder;
 use media::handoff::Taken;
 use media::present::Presenter;
 use media::{Codec, DecodedFrame, Gpu};
-use proto::wire::VideoCodec;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
@@ -47,10 +46,7 @@ pub fn run(viewer: &Arc<Viewer>) -> Result<()> {
 fn show(viewer: &Arc<Viewer>, mut must_start_over: bool) -> Result<()> {
     let options = &viewer.options;
     let gpu = Gpu::for_display(options.display)?;
-    let codec = match options.codec {
-        VideoCodec::Hevc => Codec::Hevc,
-        VideoCodec::Av1 => Codec::Av1,
-    };
+    let codec = Codec::from(options.codec);
     let mut decoder = Decoder::new(&gpu, codec)?;
     let mut presenter = Presenter::new(&gpu, HWND(viewer.window as *mut _), options.present)?;
     // The newest decoded frame, until it is shown.

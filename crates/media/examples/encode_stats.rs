@@ -72,6 +72,7 @@ fn parse_args() -> Result<Args> {
                 args.config.codec = match value.as_str() {
                     "hevc" => Codec::Hevc,
                     "av1" => Codec::Av1,
+                    "h264" => Codec::H264,
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -85,6 +86,7 @@ fn parse_args() -> Result<Args> {
         args.out = std::env::temp_dir().join(match args.config.codec {
             Codec::Hevc => "encode_stats.h265",
             Codec::Av1 => "encode_stats.obu",
+            Codec::H264 => "encode_stats.h264",
         });
     }
     Ok(args)

@@ -127,9 +127,8 @@ impl Encoder {
     /// so make few changes.
     pub fn set_bitrate(&mut self, bitrate_bps: u64) -> bool {
         // FFmpeg passes changes on to Quick Sync and NVENC only.
-        let nvenc = self.name == c"hevc_nvenc";
-        if !(nvenc || self.name == c"hevc_qsv") || bitrate_bps == 0 || bitrate_bps > i32::MAX as u64
-        {
+        let nvenc = is(self.name, "nvenc");
+        if !(nvenc || is(self.name, "qsv")) || bitrate_bps == 0 || bitrate_bps > i32::MAX as u64 {
             return false;
         }
         // SAFETY: the context is open, and FFmpeg compares these fields before every frame.
@@ -218,6 +217,9 @@ fn encoder_name(vendor: Vendor, codec: Codec) -> Result<&'static CStr> {
         (Vendor::Amd, Codec::Hevc) => Ok(c"hevc_amf"),
         (Vendor::Amd, Codec::Av1) => Ok(c"av1_amf"),
         (Vendor::Nvidia, Codec::Hevc) => Ok(c"hevc_nvenc"),
+        (Vendor::Intel, Codec::H264) => Ok(c"h264_qsv"),
+        (Vendor::Amd, Codec::H264) => Ok(c"h264_amf"),
+        (Vendor::Nvidia, Codec::H264) => Ok(c"h264_nvenc"),
         (Vendor::Intel | Vendor::Nvidia, Codec::Av1) => Err(MediaError::Unsupported(
             "AV1 encoding on Intel and NVIDIA; use HEVC".into(),
         )),
@@ -225,6 +227,11 @@ fn encoder_name(vendor: Vendor, codec: Codec) -> Result<&'static CStr> {
             "encoding on GPU vendor {id:#06x}; only AMD, Intel and NVIDIA are supported"
         ))),
     }
+}
+
+/// Whose encoder that is, by the end of its name.
+fn is(name: &CStr, maker: &str) -> bool {
+    name.to_bytes().ends_with(maker.as_bytes())
 }
 
 /// 4:2:0 video has even dimensions, so an odd edge is repeated once. Two pictures in one have whole
@@ -391,7 +398,7 @@ struct RateControl {
 impl RateControl {
     fn new(name: &CStr, config: &EncoderConfig) -> Self {
         let max = config.bitrate_bps as i64;
-        if name == c"hevc_qsv" {
+        if is(name, "qsv") {
             // `low_delay_brc` holds each frame to its share of the bitrate, but the driver only
             // honours it in VBR, which FFmpeg selects when the target is below the maximum. The
             // buffer then adds no delay. It only caps the packet, and a packet over the cap
@@ -411,7 +418,7 @@ impl RateControl {
                 max,
                 buffer: frame_share(max, config.fps as c_int),
                 // Each one's value for "never". To NVENC, 0 would mean "always".
-                gop: if name == c"hevc_nvenc" { c_int::MAX } else { 0 },
+                gop: if is(name, "nvenc") { c_int::MAX } else { 0 },
             }
         }
     }
@@ -449,8 +456,9 @@ fn options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'static 
 }
 
 fn usual_options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'static CStr)> {
-    if name == c"hevc_nvenc" {
-        return vec![
+    let h264 = config.codec == Codec::H264;
+    if is(name, "nvenc") {
+        let mut options = vec![
             (c"preset", c"p1"),
             (c"tune", c"ull"),
             (c"rc", c"cbr"),
@@ -460,17 +468,25 @@ fn usual_options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'s
             (c"delay", c"0"),
             (c"zerolatency", c"1"),
             (c"forced-idr", c"1"),
-            // The level follows the size and rate by itself. Main tier would cap the bitrate.
-            (c"tier", c"high"),
         ];
+        // The level follows the size and rate by itself. Main tier would cap the bitrate.
+        options.push(if h264 {
+            (c"profile", c"high")
+        } else {
+            (c"tier", c"high")
+        });
+        return options;
     }
     let mut options = vec![(c"async_depth", c"1"), (c"forced_idr", c"1")];
-    if name == c"hevc_qsv" {
+    if is(name, "qsv") {
         options.extend([
             (c"preset", c"veryfast"),
             (c"low_power", c"1"),
             (c"low_delay_brc", c"1"),
         ]);
+        if h264 {
+            options.push((c"profile", c"high"));
+        }
         return options;
     }
     options.extend([
@@ -479,11 +495,19 @@ fn usual_options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'s
         (c"rc", c"cbr"),
         (c"enforce_hrd", c"1"),
         (c"filler_data", c"0"),
-        (c"skip_frame", c"0"),
         (c"preencode", c"0"),
         (c"preanalysis", c"0"),
         (c"level", amf_level(config)),
     ]);
+    if h264 {
+        options.extend([
+            (c"latency", c"1"),
+            (c"frame_skipping", c"0"),
+            (c"profile", c"constrained_high"),
+        ]);
+        return options;
+    }
+    options.push((c"skip_frame", c"0"));
     if name == c"av1_amf" {
         options.extend([
             (c"latency", c"lowest_latency"),
@@ -502,10 +526,19 @@ fn usual_options(name: &CStr, config: &EncoderConfig) -> Vec<(&'static CStr, &'s
 }
 
 /// AMF raises the level for the frame size but not for the frame rate. HEVC and AV1 have the
-/// same limits on luma samples per second.
+/// same limits on luma samples per second. Those of H.264 are about half as high.
 fn amf_level(config: &EncoderConfig) -> &'static CStr {
     let size = coded_size(config);
-    match size.width as u64 * size.height as u64 * config.fps as u64 {
+    let samples = size.width as u64 * size.height as u64 * config.fps as u64;
+    if config.codec == Codec::H264 {
+        return match samples {
+            0..=530_841_600 => c"5.2",
+            530_841_601..=1_069_547_520 => c"6.0",
+            1_069_547_521..=2_139_095_040 => c"6.1",
+            _ => c"6.2",
+        };
+    }
+    match samples {
         0..=1_069_547_520 => c"5.2",
         1_069_547_521..=2_139_095_040 => c"6.1",
         _ => c"6.2",

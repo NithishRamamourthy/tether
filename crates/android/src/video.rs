@@ -124,6 +124,7 @@ fn open(shared: &Arc<Shared>, window: &NativeWindow, frame: &Frame) -> Result<De
     let mime = match wishes.codec {
         VideoCodec::Hevc => "video/hevc",
         VideoCodec::Av1 => "video/av01",
+        VideoCodec::H264 => "video/avc",
     };
     let size = (frame.header.width, frame.header.height);
     let hdr = is_ten_bit(&frame.data);
