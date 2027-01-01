@@ -150,7 +150,12 @@ impl Shared {
             }),
         })
         .await?;
-        let link = web::link(own_address(), page.port(), None);
+        // The last one is that in Tailscale, if it runs.
+        let (first, last) = (own_address(), net::own_addresses().pop());
+        let mut link = web::link(first, page.port(), None);
+        if let Some(last) = last.filter(|&last| last != first) {
+            link += &format!(" or {}", web::link(last, page.port(), None));
+        }
         let kept_out = !install::browsers_are_let_in();
         self.update(|state| {
             state.browsers = Browsers {
