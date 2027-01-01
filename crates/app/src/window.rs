@@ -1,5 +1,7 @@
 //! The window. It draws what the backend knows, and passes on what the user wants.
 
+mod browsers;
+pub mod code;
 mod home;
 mod panel;
 mod reach;
@@ -175,6 +177,9 @@ impl App {
     fn open(&mut self, page: Page) {
         if page != Page::Why {
             self.backend.state().why = None;
+        }
+        if page == Page::Pair || self.page == Page::Pair {
+            self.backend.show_request(page == Page::Pair);
         }
         self.page = page;
         self.jump = None;
@@ -700,12 +705,22 @@ impl App {
                 (_, Err(_)) => self.mistake = Some("The code has six digits."),
             }
         }
+        let request = self.backend.state().request.clone();
+        if let Some(request) = request.filter(|_| !busy) {
+            ui.add_space(20.0);
+            ui.label(strong("Or let a phone do it"));
+            let words = "In Tether on the phone, scan this, and then the picture beside the other \
+                         device's code.";
+            note(ui, words);
+            ui.add_space(4.0);
+            code::qr(ui, &request, words);
+        }
     }
 
     fn this_device(&mut self, ui: &mut Ui, now: &Now) {
         let mut settings = self.backend.settings();
         let before = settings.clone();
-        let (explanation, can_pair, pin, monitor, gamepad_driver) = {
+        let (explanation, can_pair, code, monitor, gamepad_driver) = {
             let state = self.backend.state();
             let explanation = match (&state.share_problem, &state.viewers[..]) {
                 _ if !settings.share => format!("Nobody can view {}.", self.this()),
@@ -721,33 +736,22 @@ impl App {
             (
                 explanation,
                 can_pair,
-                state.pin.clone(),
+                state.code.clone(),
                 state.monitor,
                 state.gamepad_driver,
             )
         };
         section(ui, &crate::own_name(), "");
         switch(ui, "Allow connections", &explanation, &mut settings.share);
-        let left = pin.map(|(pin, until)| (pin, until.saturating_duration_since(Instant::now())));
-        match left {
-            Some((pin, left)) if !left.is_zero() => {
-                let digits = pin.to_string();
-                let words = format!("Type this on the other device within {} s.", left.as_secs());
-                row(ui, "Pairing code", &words, |ui| {
-                    if ui.button("Hide").clicked() {
-                        self.backend.hide_pin();
-                    }
-                });
-                let size = vec2(digits_width(), DIGIT.y);
-                let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-                draw_digits(ui, rect.min, &digits, false);
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &digits)
-                });
-                ui.separator();
-                ui.ctx().request_repaint_after(Duration::from_secs(1));
+        match code.filter(|code| !code.is_over()) {
+            Some(code) => {
+                let how = "Type this on the other device";
+                let scan = "Or scan this in Tether on a phone.";
+                if code::show(ui, "Pairing code", &code, how, scan) {
+                    self.backend.hide_pin();
+                }
             }
-            _ => row(ui, "Pairing code", "Lets one new device pair.", |ui| {
+            None => row(ui, "Pairing code", "Lets one new device pair.", |ui| {
                 let button = ui.add_enabled(can_pair, Button::new("Show a code"));
                 if button.clicked() {
                     self.backend.show_pin();
@@ -762,6 +766,7 @@ impl App {
         for device in &now.devices {
             self.device_row(ui, now, device);
         }
+        self.browser_rows(ui, &mut settings);
         section(ui, "Parts", "");
         let words = if monitor.in_use {
             "In use. It goes away when the other device leaves."

@@ -46,7 +46,8 @@ async function visit() {
   }
   const options = {
     chrome: { 'goog:chromeOptions': { args: ['--headless=new', '--window-size=1000,640'] } },
-    MicrosoftEdge: { 'ms:edgeOptions': { args: ['--headless=new', '--window-size=1000,640'] } },
+    // Ubuntu lets Chrome have its sandbox, but not Edge.
+    MicrosoftEdge: { 'ms:edgeOptions': { args: ['--headless=new', '--no-sandbox', '--window-size=1000,640'] } },
     firefox: { 'moz:firefoxOptions': { args: ['-headless', '-width', '1000', '-height', '640'] } },
   }[browserName];
   const { sessionId } = await call('POST', '/session', { capabilities: { alwaysMatch: { browserName, acceptInsecureCerts: true, ...options } } });

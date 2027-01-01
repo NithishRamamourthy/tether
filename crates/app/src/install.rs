@@ -11,10 +11,13 @@ mod registry;
 
 use crate::dialog::{self, Outcome};
 use crate::service::{self, State};
-use crate::{Arguments, Result, rights, tray, vault};
+use crate::{Arguments, Result, rights, tray, vault, window};
+use net::ticket::Offer;
 use net::{Device, Store};
 use plan::{Choices, Step, Undo};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
@@ -216,6 +219,23 @@ pub fn uninstall(mut arguments: Arguments) -> Result<()> {
         }
         Ok(())
     })())
+}
+
+/// `tether browsers let-in`, for our own use after Windows has asked.
+pub fn browsers(mut arguments: Arguments) -> Result<()> {
+    let action = arguments.next();
+    arguments.end()?;
+    if action.as_deref() != Some("let-in") {
+        return Err("see tether help".into());
+    }
+    shown((|| {
+        need_administrator()?;
+        Ok(firewall::let_browsers_in(&std::env::current_exe()?)?)
+    })())
+}
+
+pub fn browsers_are_let_in() -> bool {
+    std::env::current_exe().is_ok_and(|program| firewall::lets_browsers_in(&program))
 }
 
 /// `tether service ...`
@@ -544,27 +564,47 @@ fn show_code() -> Result<()> {
     need_administrator()?;
     let runtime = tokio::runtime::Runtime::new()?;
     let ask = |request| runtime.block_on(ask(Kind::Administrator, &request));
-    let attempts = |answer| match answer {
+    let attempts = |answer: &std::result::Result<Answer, _>| match answer {
         Ok(Answer::Status(status)) => Some(status.paired.number),
         _ => None,
     };
     // The administrator's pipe also tells how things are, so one identity check covers both.
-    let before = attempts(ask(Request::Status));
+    let status = ask(Request::Status);
+    let before = attempts(&status);
     let Answer::Pin(pin) = ask(Request::ShowPin)? else {
         return Err("Tether's service gave no code".into());
     };
+    let qr = match status {
+        Ok(Answer::Status(status)) => Offer {
+            id: status.id,
+            pin: pin.parse()?,
+            addresses: net::own_addresses()
+                .into_iter()
+                .map(|ip| (ip, net::PORT).into())
+                .collect(),
+        }
+        .text(),
+        _ => String::new(),
+    };
     let closer = dialog::Closer::default();
+    let over = Arc::new(AtomicBool::new(false));
     let shown = std::thread::scope(|scope| {
         scope.spawn(|| {
             let start = Instant::now();
             while !closer.is_closed() {
                 std::thread::sleep(Duration::from_millis(500));
-                let used = attempts(ask(Request::Status)).is_some_and(|n| Some(n) != before);
+                let used = attempts(&ask(Request::Status)).is_some_and(|n| Some(n) != before);
                 if used || start.elapsed() > LIFETIME {
+                    over.store(true, Relaxed);
                     closer.close();
                 }
             }
         });
+        if window::code::show_alone(&pin, &qr, over.clone()).is_ok() {
+            closer.is_over();
+            return Ok(());
+        }
+        // Without a picture, if this graphics driver has no window for it.
         let (first, second) = pin.split_at_checked(3).unwrap_or((&pin, ""));
         dialog::show_secret(
             &format!(

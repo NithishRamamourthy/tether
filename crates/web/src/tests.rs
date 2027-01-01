@@ -357,6 +357,7 @@ async fn turning_it_off_ends_what_runs() {
 #[ignore = "needs browsers"]
 async fn real_browsers_show_the_picture() {
     let browsers = std::env::var("TETHER_BROWSERS").unwrap();
+    let mut failed = Vec::new();
     for browser in browsers.split(',') {
         let (name, driver) = browser.split_once('=').unwrap();
         let place = Place::new(name);
@@ -376,11 +377,15 @@ async fn real_browsers_show_the_picture() {
             .status()
             .await
             .unwrap();
-        assert!(status.success(), "{name}");
+        if !status.success() {
+            failed.push(name);
+            continue;
+        }
         let events = place.pc.heard.events.lock().unwrap();
         let is_a = |event: &InputEvent| matches!(event, InputEvent::Key { scan: 0x1e, .. });
         assert_eq!(events.iter().filter(|event| is_a(event)).count(), 2);
         let is_click = |event: &InputEvent| matches!(event, InputEvent::Button { .. });
         assert_eq!(events.iter().filter(|event| is_click(event)).count(), 60);
     }
+    assert!(failed.is_empty(), "{failed:?}");
 }

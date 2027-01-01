@@ -10,9 +10,10 @@ use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, EnumThreadWindows, EnumWindows, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, MB_ICONERROR, MessageBoxW, SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    AllowSetForegroundWindow, EnumThreadWindows, EnumWindows, GetWindowTextLengthW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, MB_ICONERROR, MessageBoxW,
+    SPI_GETCLIENTAREAANIMATION, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SetWindowDisplayAffinity, SystemParametersInfoW, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR,
 };
 use windows::core::{BOOL, HSTRING, w};
 
@@ -95,6 +96,34 @@ impl WindowThread {
         let _ =
             unsafe { EnumThreadWindows(self.0, Some(cloak_one), LPARAM(&raw const on as isize)) };
     }
+}
+
+impl WindowThread {
+    /// Keeps the thread's windows out of screenshots, and so from someone who views this screen from
+    /// afar. Returns whether that worked.
+    pub fn hide_from_capture(self) -> bool {
+        let mut hidden = None;
+        // SAFETY: the callback gets the address of a local that outlives the call.
+        let _ =
+            unsafe { EnumThreadWindows(self.0, Some(hide_one), LPARAM(&raw mut hidden as isize)) };
+        hidden == Some(true)
+    }
+}
+
+unsafe extern "system" fn hide_one(window: HWND, hidden: LPARAM) -> BOOL {
+    // SAFETY: plain calls for a window of this thread, and the address that `hide_from_capture`
+    // passes.
+    unsafe {
+        // Others are only there to receive messages.
+        if GetWindowTextLengthW(window) > 0 {
+            let done = SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE)
+                .or_else(|_| SetWindowDisplayAffinity(window, WDA_MONITOR))
+                .is_ok();
+            let hidden = hidden.0 as *mut Option<bool>;
+            *hidden = Some(done && *hidden != Some(false));
+        }
+    }
+    BOOL(1)
 }
 
 unsafe extern "system" fn cloak_one(window: HWND, on: LPARAM) -> BOOL {

@@ -194,6 +194,7 @@ fn run() -> Result<()> {
         "install" => install::install(arguments),
         "uninstall" => install::uninstall(arguments),
         "service" => install::service(arguments),
+        "browsers" => install::browsers(arguments),
         // For the package for Windows Installer.
         "msi" => install::msi::run(arguments),
         "quit" => {
@@ -449,6 +450,7 @@ async fn serve(options: host::Options) -> Result<()> {
         // That needs the window.
         net::Mouse::refuse,
         |notice| match notice {
+            Notice::Handed(_) => {}
             Notice::Paired(device) => println!("Paired with {}", device.name),
             Notice::PairingFailed(error) => println!("Pairing failed: {error}"),
             Notice::Viewing(device, address) => {

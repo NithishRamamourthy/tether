@@ -2,6 +2,7 @@
 //! results in [`State`], which the window draws.
 
 mod away;
+pub mod browsers;
 mod mouse_link;
 pub mod reach;
 pub mod why;
@@ -12,9 +13,10 @@ use crate::settings::{Purpose, Right, Settings};
 use crate::share::{self, Notice};
 use crate::{anywhere, own_name, report, vault};
 use away::Away;
+use browsers::Browsers;
 use mouse::Side;
 use net::discovery::{Change, Discovery, Found, Kind};
-use net::{Device, DeviceId, Node, PORT, Pin, Store};
+use net::{Device, DeviceId, Event, Node, PORT, Pin, Store};
 use reach::{Changes, Reach};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
@@ -46,8 +48,11 @@ pub struct State {
     pub share_problem: Option<String>,
     /// Who views this device now.
     pub viewers: Vec<Device>,
-    pub pin: Option<(Pin, Instant)>,
+    pub code: Option<PairingCode>,
+    /// For the QR code with which a phone can bring us the code of another device.
+    pub request: Option<String>,
     pub pairing: Pairing,
+    pub browsers: Browsers,
     pub viewing: Option<Viewing>,
     pub monitor: Monitor,
     pub gamepad_driver: bool,
@@ -61,6 +66,21 @@ pub struct State {
     pub twins: Option<(DeviceId, DeviceId)>,
     pub why: Option<Why>,
     node: Option<Node>,
+}
+
+/// What lets one new device pair with this one.
+#[derive(Clone)]
+pub struct PairingCode {
+    pub pin: Pin,
+    pub until: Instant,
+    /// The same, for a camera.
+    pub qr: String,
+}
+
+impl PairingCode {
+    pub fn is_over(&self) -> bool {
+        Instant::now() >= self.until
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -161,6 +181,7 @@ struct Shared {
     state: Mutex<State>,
     /// The user allowed or forbade connections.
     share_changed: Notify,
+    browsers_changed: Notify,
     /// The user is about to need fresh news from Tailscale.
     ask_tailscale: Notify,
     ask_network: Notify,
@@ -205,6 +226,7 @@ impl Backend {
             folder,
             state: Mutex::new(state),
             share_changed: Notify::new(),
+            browsers_changed: Notify::new(),
             ask_tailscale: Notify::new(),
             ask_network: Notify::new(),
             second: Default::default(),
@@ -216,6 +238,7 @@ impl Backend {
         shared.log(concat!("Tether ", env!("CARGO_PKG_VERSION"), " started"));
         let runtime = Runtime::new()?;
         runtime.spawn(shared.clone().stay_online());
+        runtime.spawn(shared.clone().serve_browsers());
         runtime.spawn(shared.clone().watch_monitor());
         runtime.spawn(shared.clone().watch_presence());
         runtime.spawn(shared.clone().watch_tailscale());
@@ -255,6 +278,12 @@ impl Backend {
                 self.shared.mice.stop(Some(mouse.id));
             }
         }
+        if old.browsers != new.browsers {
+            self.shared.browsers_changed.notify_one();
+            if new.browsers && !crate::install::browsers_are_let_in() {
+                self.let_browsers_in();
+            }
+        }
         if old.share_text() != new.share_text() && self.tell_agent() {
             return;
         }
@@ -269,9 +298,13 @@ impl Backend {
         }
         let mut state = self.state();
         let Some(node) = &state.node else { return };
-        match node.show_pin() {
-            Ok(pin) => {
-                state.pin = Some((pin, Instant::now() + PIN_LIFETIME));
+        let code = node
+            .show_pin()
+            .and_then(|pin| Ok((pin.clone(), node.offer(pin)?.text())));
+        match code {
+            Ok((pin, qr)) => {
+                let until = Instant::now() + PIN_LIFETIME;
+                state.code = Some(PairingCode { pin, until, qr });
                 state.message = None;
             }
             Err(error) => state.fail(error),
@@ -282,37 +315,30 @@ impl Backend {
         self.state().hide_pin();
     }
 
+    /// Waits for a phone that hands us the code of another device, or no longer.
+    pub fn show_request(&self, on: bool) {
+        let mut state = self.state();
+        let Some(node) = &state.node else { return };
+        if on {
+            state.request = node.show_request().ok().map(|request| request.text());
+        } else {
+            node.hide_request();
+            state.request = None;
+        }
+    }
+
     /// Asks the network again which devices are there.
     pub fn look_for_devices(&self) {
         self.shared.ask_network.notify_one();
     }
 
     pub fn pair(&self, target: Target, pin: Pin) {
-        let mut state = self.state();
-        let Some(node) = state.node.clone() else {
-            return;
+        let (addresses, id, kind) = match target {
+            Target::Found(found) => (found.addresses, Some(found.device.id), found.kind),
+            Target::Address(ip) => (vec![SocketAddr::from((ip, PORT))], None, None),
         };
-        state.pairing = Pairing::Busy;
-        let shared = self.shared.clone();
-        self.runtime.spawn(async move {
-            let (addresses, id, kind) = match target {
-                Target::Found(found) => (found.addresses, Some(found.device.id), found.kind),
-                Target::Address(ip) => (vec![SocketAddr::from((ip, PORT))], None, None),
-            };
-            let result = node.pair(&addresses, id, &pin).await;
-            let pairing = match result {
-                Ok(device) => {
-                    shared.remember(device.id, addresses.clone(), kind);
-                    shared.greet(device.id, addresses);
-                    Pairing::Done(device.name)
-                }
-                Err(error) => Pairing::Failed(error.to_string()),
-            };
-            shared.update(|state| {
-                state.pairing = pairing;
-                state.read_devices();
-            });
-        });
+        let pairing = self.shared.clone().pair(addresses, id, kind, pin);
+        self.runtime.spawn(pairing);
     }
 
     pub fn rename(&self, device: &Device, name: &str) {
@@ -605,7 +631,7 @@ impl State {
         if let Some(node) = &self.node {
             node.hide_pin();
         }
-        self.pin = None;
+        self.code = None;
     }
 
     fn read_devices(&mut self) {
@@ -652,8 +678,9 @@ impl State {
 
     fn notice(&mut self, notice: Notice) {
         match notice {
+            Notice::Handed(_) => {}
             Notice::Paired(device) => {
-                self.pin = None;
+                self.code = None;
                 self.read_devices();
                 self.tell(format!("Paired with {}.", device.name));
             }
@@ -664,7 +691,7 @@ impl State {
                         "Pairing failed: {error}. The code can still be used."
                     ));
                 } else {
-                    self.pin = None;
+                    self.code = None;
                     self.fail(format!("Pairing failed: {error}."));
                 }
             }
@@ -835,20 +862,6 @@ impl Shared {
             }
             state.read_wakeable();
         });
-        let options = |id| {
-            let settings = lock(&self.settings);
-            settings.allows(id, Right::See).then(|| host::Options {
-                display: settings.share_display,
-                max_fps: settings.share_fps,
-                max_mbps: settings.share_mbps,
-                view_only: !settings.allows(id, Right::Control),
-                clipboard: settings.allows(id, Right::Clipboard),
-                clipboard_helper: None,
-                second: self.second.clone(),
-                dismiss: self.dismiss.clone(),
-                shut_out: self.shut_out.clone(),
-            })
-        };
         let rights = {
             let shared = self.clone();
             move |id| {
@@ -869,6 +882,7 @@ impl Shared {
                         shared.log(&format!("{} is viewing, from {address}", device.name));
                     }
                     Notice::Left(device, _) => shared.log(&format!("{} has left", device.name)),
+                    Notice::Handed(offer) => shared.take(offer.clone()),
                     _ => {}
                 }
                 shared.update(|state| state.notice(notice));
@@ -894,9 +908,14 @@ impl Shared {
         // Without sharing, nobody knows the port. Refuse all the same.
         let serve = async {
             if share {
+                let options = self.viewer_options();
                 share::run(&mut events, options, user, rights, share_mouse, tell).await;
             } else {
-                while events.recv().await.is_some() {}
+                while let Some(event) = events.recv().await {
+                    if let Event::Handed(offer) = event {
+                        self.take(offer);
+                    }
+                }
             }
         };
         let _offline = Offline(&self);
@@ -908,6 +927,58 @@ impl Shared {
         }
         let _ = timeout(GOODBYE_LIMIT, node.shut_down()).await;
         Ok(())
+    }
+
+    /// How a viewer sees this device, if it may.
+    fn viewer_options(&self) -> impl Fn(DeviceId) -> Option<host::Options> {
+        |id| {
+            let settings = lock(&self.settings);
+            settings.allows(id, Right::See).then(|| host::Options {
+                display: settings.share_display,
+                max_fps: settings.share_fps,
+                max_mbps: settings.share_mbps,
+                view_only: !settings.allows(id, Right::Control),
+                clipboard: settings.allows(id, Right::Clipboard),
+                clipboard_helper: None,
+                second: self.second.clone(),
+                dismiss: self.dismiss.clone(),
+                shut_out: self.shut_out.clone(),
+            })
+        }
+    }
+
+    async fn pair(
+        self: Arc<Self>,
+        addresses: Vec<SocketAddr>,
+        id: Option<DeviceId>,
+        kind: Option<Kind>,
+        pin: Pin,
+    ) {
+        let Some(node) = lock(&self.state).node.clone() else {
+            return;
+        };
+        self.update(|state| state.pairing = Pairing::Busy);
+        let pairing = match node.pair(&addresses, id, &pin).await {
+            Ok(device) => {
+                self.remember(device.id, addresses.clone(), kind);
+                self.greet(device.id, addresses);
+                Pairing::Done(device.name)
+            }
+            Err(error) => Pairing::Failed(error.to_string()),
+        };
+        self.update(|state| {
+            state.pairing = pairing;
+            state.read_devices();
+        });
+    }
+
+    /// A phone has brought the code of another device.
+    fn take(self: &Arc<Self>, offer: net::ticket::Offer) {
+        self.update(|state| state.request = None);
+        let pairing = self
+            .clone()
+            .pair(offer.addresses, Some(offer.id), None, offer.pin);
+        tokio::spawn(pairing);
     }
 
     async fn watch_network(self: &Arc<Self>, mut discovery: Discovery) {
@@ -1051,7 +1122,8 @@ impl Drop for Offline<'_> {
     fn drop(&mut self) {
         self.0.update(|state| {
             state.node = None;
-            state.pin = None;
+            state.code = None;
+            state.request = None;
             state.found.clear();
             state.viewers.clear();
             state.away.awake.clear();
