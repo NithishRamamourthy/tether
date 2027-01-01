@@ -268,9 +268,13 @@ impl Backend {
         };
         self.shared.save(&new);
         // What a device has lost must not go on until its session ends by itself.
-        for device in &self.state().viewers {
-            if new.takes_from(&old, device.id) {
-                self.shared.dismiss.ask(Some(device.id));
+        {
+            let state = self.state();
+            let browsers = state.browsers.viewers.iter().copied();
+            for id in state.viewers.iter().map(|d| d.id).chain(browsers) {
+                if new.takes_from(&old, id) {
+                    self.shared.dismiss.ask(Some(id));
+                }
             }
         }
         for mouse in self.shared.mice.all() {

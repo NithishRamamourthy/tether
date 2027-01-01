@@ -57,6 +57,14 @@ Get-FileHash "$HOME\Downloads\Tether-0.4.11-x64.msi"
 
 It has to show the same SHA-256 as the [release page](https://github.com/hawk0x/tether/releases/tag/v0.4.11). If it does not, or if a warning names a virus, delete the file.
 
+## Coming in 0.4.12
+
+For Windows, phone and TV, and not released yet. The page for browsers has been tried in Chrome, Edge and Firefox with a stand-in for the PC. The rest has not been tried on real devices.
+
+- **Clicks that arrive on bad Wi-Fi.** Every click, key and controller button goes out a second time 2 ms later, unless the other device has confirmed it by then. In a simulation with lost packets, fewer than half as many clicks came late. Nothing to turn on.
+- **Pair by scanning.** Beside its code, the PC shows a picture of it. In Tether on the phone, choose to pair a PC and then **Scan a code**. A TV and most PCs have no camera, so they show a picture too: on the phone, scan that one first and then the one of the PC to view. Typing works as before.
+- **[View your PC in a browser](#in-a-web-browser)**, on a device without Tether.
+
 ## New in 0.4.11
 
 For Windows, phone and TV. The first two need it on both the PC and the phone or TV. Not tried on real devices yet:
@@ -338,6 +346,23 @@ Home shows every paired device. More is on the page **This PC** or **This laptop
 - **Replace** is offered when a device pairs under a name that is already in the list, for example after setting up that device again.
 - **Disconnect** appears while another device is connected to this one. It ends that session, but the device stays paired.
 - **Why?** appears when a device cannot be reached. It checks the network, the device's last address, Tether and Tailscale, and says what to try.
+
+### In a web browser
+
+From 0.4.12 on, a device without Tether can view and control a Windows PC in its browser. It is off until you turn it on:
+
+1. On the PC, open **This PC** and turn on **View in a browser**. Windows asks once to let browsers through its firewall.
+2. Choose **Show a code** beside **Code for a browser**. Scan the picture with the camera of the other device, or open the address shown there and type the code.
+3. The browser warns that it does not know the page, because your PC made the certificate itself. Go on if the address is the one on the PC. To be sure, compare the fingerprint in the browser's details about the certificate with the one on the PC.
+
+What to know about it:
+
+- The PC and the other device have to be in the same network, or both in Tailscale. Nothing goes through another server, and no port is opened in your router.
+- Only on networks that you trust, or over Tailscale: whoever controls the network could show you a page of their own, and the fingerprint is the only way to notice.
+- A browser is paired until it is closed, or for 90 days if you choose so. The list on the PC shows each one, with **Remove**.
+- Tether has to be open on the PC. A browser cannot reach the sign-in screen and windows with administrator rights, also if **Reach this device before sign-in** is on.
+- It has picture, sound, mouse, keyboard and touch. Shared clipboard, files, controllers, pen pressure, microphone, HDR and a second monitor need Tether.
+- The picture has at most 120 frames a second, and browsers add some delay of their own. Tether's own apps stay the faster way.
 
 ## How fast it is
 
