@@ -39,6 +39,8 @@ pub struct Link {
     assembler: Mutex<Assembler>,
     pub clock: Mutex<HostClock>,
     totals: Mutex<Totals>,
+    /// What happens behind this viewer, if it passes the stream on.
+    beyond: Mutex<(Totals, Duration)>,
     /// When anything authentic last arrived.
     heard: AtomicU64,
     stop: AtomicBool,
@@ -63,6 +65,7 @@ impl Link {
             assembler: Mutex::new(Assembler::new()),
             clock: Mutex::default(),
             totals: Mutex::default(),
+            beyond: Mutex::default(),
             heard: AtomicU64::new(clock::now()),
             stop: AtomicBool::new(false),
             paused: AtomicBool::new(false),
@@ -139,6 +142,12 @@ impl Link {
         lock(&self.assembler).breaks
     }
 
+    /// For a viewer that passes the stream on: what arrived at its end so far, and how long packets
+    /// wait on the way there. The host then adjusts to that network as well.
+    pub fn beyond(&self, totals: Totals, queueing: Duration) {
+        *lock(&self.beyond) = (totals, queueing);
+    }
+
     /// The decoder could not use this frame.
     pub fn rejected(&self, id: u64) {
         lock(&self.assembler).rejected(id as u32);
@@ -161,13 +170,14 @@ impl Link {
             expected,
             bytes,
         } = self.totals();
+        let (beyond, queueing) = *lock(&self.beyond);
         let report = Report {
             time: clock::now(),
             broken: lock(&self.assembler).broken(),
-            packets_received: received,
-            packets_expected: expected,
+            packets_received: received + beyond.received,
+            packets_expected: expected + beyond.expected,
             bytes_received: bytes,
-            queue_us: lock(&self.clock).queueing.as_micros() as u32,
+            queue_us: lock(&self.clock).queueing.max(queueing).as_micros() as u32,
         };
         let mut payload = Vec::with_capacity(64);
         report.write(&mut payload);

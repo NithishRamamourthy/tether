@@ -97,6 +97,11 @@ pub fn open(
     ))
 }
 
+/// Makes room in a socket for streaming.
+pub fn make_room(socket: &UdpSocket) {
+    tune(socket);
+}
+
 /// Makes room in the socket, and returns whether it cuts large sends into packets.
 #[cfg(windows)]
 fn tune(socket: &UdpSocket) -> bool {
