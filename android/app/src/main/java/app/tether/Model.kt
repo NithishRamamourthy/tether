@@ -371,7 +371,7 @@ object Model {
             Weather.load(app)
             Timers.load(app)
         }
-        val name = Global.getString(app.contentResolver, Global.DEVICE_NAME) ?: Build.MODEL
+        val name = (Global.getString(app.contentResolver, Global.DEVICE_NAME) ?: Build.MODEL) + " (0.4.12 test)"
         val key = try {
             Secret.key(app)
         } catch (error: Exception) {
