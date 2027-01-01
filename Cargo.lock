@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "android"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "clipboard",
  "jni 0.21.1",
@@ -454,7 +454,7 @@ dependencies = [
 
 [[package]]
 name = "audio"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "media",
  "proto",
@@ -506,7 +506,7 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bench"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "media",
  "thiserror 2.0.24",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "clipboard"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "net",
  "ring",
@@ -1886,7 +1886,7 @@ dependencies = [
 
 [[package]]
 name = "host"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "audio",
  "clipboard",
@@ -2059,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "input"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "proto",
  "stream",
@@ -2310,7 +2310,7 @@ dependencies = [
 
 [[package]]
 name = "media"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "ffmpeg-sys-next",
  "stream",
@@ -2382,7 +2382,7 @@ dependencies = [
 
 [[package]]
 name = "monitor"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "ring",
  "thiserror 2.0.24",
@@ -2391,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "mouse"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "clipboard",
  "host",
@@ -2447,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "net"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "if-addrs",
  "mdns-sd",
@@ -2887,7 +2887,7 @@ dependencies = [
 
 [[package]]
 name = "panel"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "serde",
  "serde_json",
@@ -3159,7 +3159,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "proptest",
  "reed-solomon-simd",
@@ -3963,7 +3963,7 @@ dependencies = [
 
 [[package]]
 name = "stream"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "net",
  "proto",
@@ -4036,7 +4036,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "audio",
  "clipboard",
@@ -4377,7 +4377,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "viewer"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "audio",
  "clipboard",
@@ -4616,7 +4616,7 @@ dependencies = [
 
 [[package]]
 name = "web"
-version = "0.4.11"
+version = "0.4.12"
 dependencies = [
  "net",
  "proptest",

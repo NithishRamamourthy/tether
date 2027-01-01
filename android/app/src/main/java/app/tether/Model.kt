@@ -44,6 +44,9 @@ sealed interface Pairing {
     data object Idle : Pairing
     data object Busy : Pairing
     data class Failed(val reason: String) : Pairing
+
+    /** Another device has got the code that was scanned for it. */
+    data object Passed : Pairing
 }
 
 /** What the user chose. Every change is kept. */
@@ -429,6 +432,8 @@ object Model {
             "remote" -> remote = news[1] to news[2]
             "hand" -> Hands.running?.take(news.drop(1))
             "draw", "hear", "watched" -> Showing.take(news)
+            "handed" -> pairing = Pairing.Busy
+            "passed" -> pairing = Pairing.Passed
             "unpaired" -> pairing = Pairing.Failed(sentence(news[1]))
             "connected" -> {
                 choices.seenAt(news[1], news[3].split(','))

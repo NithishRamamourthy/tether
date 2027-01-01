@@ -9,6 +9,8 @@
     <!-- For the low-latency mode of Wi-Fi. -->
     <!-- Only asked for when the PC should hear this device. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Only asked for when the user wants to scan a code. -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <!-- To show this phone's screen on a PC, after Android has asked. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
@@ -24,6 +26,8 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- The identity must never leave this device, so nothing is backed up. -->

@@ -119,6 +119,23 @@ object Core {
 
     @JvmStatic external fun hidePin()
 
+    /** What a QR code says that goes with the digits of [showPin]. */
+    @JvmStatic external fun offer(pin: String): String?
+
+    /** What a QR code says with which a phone can bring this device the code of a PC. */
+    @JvmStatic external fun showRequest(): String?
+
+    @JvmStatic external fun hideRequest()
+
+    /** The squares of a QR code, row by row, where 1 is dark. */
+    @JvmStatic external fun code(value: String): ByteArray?
+
+    /**
+     * 1 if this is the code of a device to pair with. Then that is done, for this device or for the one
+     * that showed the [request]. 2 if it is such a request itself, and 0 if it is something else.
+     */
+    @JvmStatic external fun scanned(request: String, value: String): Int
+
     /** Lets devices on this network find this one, as a "phone" or "tv", or no longer. */
     @JvmStatic external fun announce(kind: String)
 

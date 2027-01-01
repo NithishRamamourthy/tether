@@ -184,6 +184,24 @@ mod tests {
         }
     }
 
+    /// The phone's tests read that file with the phone's own reader.
+    #[test]
+    fn the_phone_is_tested_with_our_codes() {
+        let offer = Offer {
+            id: id(),
+            pin: "012345".parse().unwrap(),
+            addresses: addresses(4),
+        };
+        let (side, dark) = code(&offer.text()).unwrap();
+        let rows = dark.chunks(side).map(|row| {
+            let signs = row.iter().map(|&dark| if dark { '#' } else { '.' });
+            signs.collect::<String>()
+        });
+        let text = offer.text() + "\n" + &rows.collect::<Vec<_>>().join("\n") + "\n";
+        let file = include_str!("../../../android/app/src/test/resources/code.txt");
+        assert_eq!(file.replace('\r', ""), text);
+    }
+
     proptest! {
         #[test]
         fn any_text_can_be_read(text in ".{0,320}") {

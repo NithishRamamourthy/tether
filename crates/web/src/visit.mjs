@@ -10,7 +10,7 @@ const process_ = spawn(driver, [`--port=${port}`], { stdio: 'ignore' });
 let session = '';
 
 async function call(method, path, body) {
-  const answer = await fetch(`http://127.0.0.1:${port}${session}${path}`, { method, body: body && JSON.stringify(body) });
+  const answer = await fetch(`http://127.0.0.1:${port}${session}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
   const { value } = await answer.json();
   if (!answer.ok) throw new Error(`${path}: ${value.error} ${value.message}`);
   return value;

@@ -8,7 +8,7 @@ use crate::play::{Pad, Wishes};
 use clipboard::Content;
 use jni::JNIEnv;
 use jni::objects::{JByteArray, JClass, JObject, JShortArray, JString};
-use jni::sys::{jboolean, jfloatArray, jint, jintArray, jlong, jobject, jstring};
+use jni::sys::{jboolean, jbyteArray, jfloatArray, jint, jintArray, jlong, jobject, jstring};
 use ndk::native_window::NativeWindow;
 use net::discovery::Kind;
 use proto::wire::{InputEvent, MouseButton, Pen, Phase, VideoCodec};
@@ -511,6 +511,57 @@ extern "system" fn Java_app_tether_Core_hidePin(_: JNIEnv, _: JClass) {
     if let Some(app) = APP.get() {
         app.node.hide_pin();
     }
+}
+
+/// What a QR code says that goes with these digits of `showPin`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_offer(mut env: JNIEnv, _: JClass, pin: JString) -> jstring {
+    let pin = text(&mut env, &pin).parse().ok();
+    let offer = APP.get().zip(pin);
+    let offer = offer.and_then(|(app, pin)| app.node.offer(pin).ok());
+    give(&env, offer.map(|offer| offer.text()))
+}
+
+/// What a QR code says with which a phone can bring us the code of a PC.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_showRequest(env: JNIEnv, _: JClass) -> jstring {
+    let request = APP.get().and_then(|app| app.node.show_request().ok());
+    give(&env, request.map(|request| request.text()))
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_hideRequest(_: JNIEnv, _: JClass) {
+    if let Some(app) = APP.get() {
+        app.node.hide_request();
+    }
+}
+
+/// The squares of a QR code, row by row, where 1 is dark.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_code(
+    mut env: JNIEnv,
+    _: JClass,
+    value: JString,
+) -> jbyteArray {
+    let squares = net::ticket::code(&text(&mut env, &value));
+    let bytes: Option<Vec<u8>> =
+        squares.map(|(_, squares)| squares.into_iter().map(u8::from).collect());
+    bytes
+        .and_then(|bytes| env.byte_array_from_slice(&bytes).ok())
+        .map_or(null_mut(), |array| array.into_raw())
+}
+
+/// 1 if `value` is the code of a device to pair with, 2 if it asks for one, and else 0.
+#[unsafe(no_mangle)]
+extern "system" fn Java_app_tether_Core_scanned(
+    mut env: JNIEnv,
+    _: JClass,
+    request: JString,
+    value: JString,
+) -> jint {
+    let (request, value) = (text(&mut env, &request), text(&mut env, &value));
+    let scan = APP.get().map(|app| app.scanned(&request, &value));
+    scan.map_or(0, |scan| scan as jint)
 }
 
 /// `kind` is `phone` or `tv`, or anything else for not being seen.
