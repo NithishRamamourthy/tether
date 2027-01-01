@@ -5,8 +5,9 @@
 
 const $ = (id) => document.getElementById(id);
 const INPUT = 3, REPORT = 4, STATUS = 5;
-const SHAPE = 3, FAILED = 4, SECURE = 7, NOTICE = 9, DISPLAYS = 10, SHOW = 11, ABILITIES = 13;
+const SHAPE = 3, FAILED = 4, NOTICE = 9, DISPLAYS = 10, SHOW = 11, ABILITIES = 13;
 const PROBLEM = 'The connection to the PC was lost.';
+const NO_CODEC = 'This browser cannot show H.264 video. Firefox learns it about a minute after its first start, so try again then, or use another browser.';
 const NO_ANSWER = 'The PC did not answer. Is Tether open there, with "View in a browser" on?';
 
 // Scan codes by the names that browsers give to keys. 0x100 marks the extended ones.
@@ -125,6 +126,7 @@ class Show {
     const mime = this.codec === 'h265' ? 'video/h265' : 'video/h264';
     const all = RTCRtpReceiver.getCapabilities('video').codecs;
     const usable = all.filter((codec) => [mime, 'video/rtx'].includes(codec.mimeType.toLowerCase()));
+    if (!usable.length || usable.every((codec) => codec.mimeType.toLowerCase() === 'video/rtx')) throw new Error(NO_CODEC);
     if (video.setCodecPreferences) video.setCodecPreferences(usable);
     this.now = pc.createDataChannel('now', { ordered: false, maxRetransmits: 0 });
     this.sure = pc.createDataChannel('sure');
@@ -521,9 +523,10 @@ function listen() {
     await navigator.keyboard?.lock?.().catch(() => {});
     return $('picture').focus();
   });
+  // iPhones have none.
+  $('full').hidden = !document.fullscreenEnabled;
   $('keys').addEventListener('click', () => { $('menu').open = false; $('typing').focus(); });
   $('screen').addEventListener('click', () => show?.tell(SHOW, (show.displays.shown + 1) % show.displays.count));
-  $('secure').addEventListener('click', () => show?.tell(SECURE));
   $('stop').addEventListener('click', () => show?.end('', false));
   $('leave').addEventListener('click', async () => {
     if (!confirm('Unpair this browser? It then needs a new code from the PC.')) return;

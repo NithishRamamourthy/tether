@@ -543,9 +543,7 @@ impl Show {
 
     /// A message for the PC. The browser may say only what its page can.
     fn sure(&self, bytes: &[u8]) {
-        if let Ok(message @ (Control::Show(_) | Control::SecureAttention | Control::OneWindow(_))) =
-            Control::parse(bytes)
-        {
+        if let Ok(message @ (Control::Show(_) | Control::OneWindow(_))) = Control::parse(bytes) {
             let _ = self.to_pc.try_send(message);
         }
     }
